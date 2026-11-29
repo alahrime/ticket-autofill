@@ -7,7 +7,7 @@ import type { Express } from 'express';
 import { parse } from 'yaml';
 import { createApp } from '../src/app';
 import { loadContract, specPath, validRequest } from '../src/http/contract';
-import { CAR, makeServer, type TestServer } from './helpers';
+import { CAR, makeServer, send, type TestServer } from './helpers';
 import { tempDir } from './py';
 
 jest.setTimeout(60_000);
@@ -119,7 +119,9 @@ describe('the OpenAPI contract', () => {
     s.config.ownBilling = true;
     s.nightly.importWait = () => Promise.resolve('ok');
     const check = responseChecker();
-    for (const [method, path, op] of operations()) {
+    // in file order, the deletes last: a delete removes what the other examples read (ticket 1's bill)
+    const ordered = [...operations()].sort(([m1], [m2]) => Number(m1 === 'delete') - Number(m2 === 'delete'));
+    for (const [method, path, op] of ordered) {
       const params: J[] = (op.parameters ?? []).map((p: J) =>
         p.$ref ? SPEC.components.parameters[String(p.$ref).replace('#/components/parameters/', '')] : p,
       );
@@ -131,11 +133,19 @@ describe('the OpenAPI contract', () => {
       const query = params.filter((x) => x.in === 'query' && x.example !== undefined);
       if (query.length) url += `?${new URLSearchParams(query.map((x): [string, string] => [x.name, String(x.example)])).toString()}`;
       let body: unknown;
-      if (method === 'post') {
+      if (method !== 'get') {
         body = op.requestBody?.content?.['application/json']?.example;
         if (body === undefined) throw new Error(`${method} ${path}: no request example`);
       }
-      const r = await s.call(url, body, a);
+      const raw = Buffer.from(JSON.stringify(body ?? null));
+      const r =
+        method === 'get' || method === 'post'
+          ? await s.call(url, body, a)
+          : await send(s.base, method.toUpperCase(), url, raw, {
+              Cookie: a,
+              'Content-Type': 'application/json',
+              'Content-Length': String(raw.length), // Node's client sends a DELETE body only with it
+            });
       const where = `${method.toUpperCase()} ${url} -> ${r.status}`;
       expect([where, r.status === 404]).toEqual([where, false]);
       expect([where, r.status]).toEqual([where, EXPECT[`${method.toUpperCase()} ${path}`] ?? 200]); // good input, in file order

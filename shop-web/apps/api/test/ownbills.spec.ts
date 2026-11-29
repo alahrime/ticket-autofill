@@ -10,7 +10,7 @@ import { History } from '../src/history/bills';
 import { LinkStore } from '../src/history/links';
 import { openImDb } from '../src/invomax/imdb';
 import { TicketStore } from '../src/store';
-import { makeServer, type TestServer } from './helpers';
+import { ADMIN, makeServer, send, type TestServer } from './helpers';
 import { tempDir } from './py';
 
 jest.setTimeout(60_000);
@@ -422,6 +422,123 @@ describe('fix', () => {
   });
 });
 
+describe('delete', () => {
+  beforeEach(() => own.confirmFirst('9000010', BY));
+  const deletions = (): Record<string, unknown>[] => db.prepare('SELECT * FROM own_bill_deletions').all() as never;
+
+  it('removes the bill and all its revisions and puts the ticket back to approved', () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    own.fix('9000010', { first: 'john' }, 2, BY, LATER);
+    const before = stored(id);
+    expect(revisions()).toHaveLength(2);
+    const t = own.remove('9000010', 3, 'no sale', 'admin#2', LATER);
+    expect(t).toMatchObject({ id, status: 'approved', version: 4, back_note: '' });
+    expect(t.lines).toEqual(before.lines);
+    expect(t.deposits).toEqual(before.deposits);
+    expect(stored(id)).toMatchObject({ status: 'approved', version: 4, first: 'JOHN' });
+    expect(finals()).toEqual([]);
+    expect(revisions()).toEqual([]);
+    expect(own.latest('9000010')).toBeNull();
+    expect(own.ofTicket(id)).toBeNull();
+    expect(deletions()).toEqual([
+      { invoice_no: '9000010', ticket_id: id, deleted_at: '2026-11-24T09:05:00', deleted_by: 'admin#2', total: 23856, reason: 'no sale' },
+    ]);
+  });
+
+  it('the deleted bill leaves Bill history (the ticket is approved, not filled)', () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    own.remove('9000010', 2, '', BY, NOW);
+    const h = new History(join(tmp.dir, 'tickets.db'), join(tmp.dir, 'invomax.db'), own);
+    try {
+      expect(h.search({ from: '2026-11-23', to: '2026-11-23' }).rows.filter((r) => r.ticket_id === id)).toEqual([]);
+      expect(h.bill(`t${id}`)?.own ?? null).toBeNull();
+    } finally {
+      h.close();
+    }
+    expect(links.needsBill().map((n) => n.ticket_id)).not.toContain(id);
+  });
+
+  it('a deleted newest number is never issued again, even with the counter set back', () => {
+    own.approve(ticket(), 1, BY, NOW);
+    own.remove('9000010', 2, '', BY, NOW);
+    expect(own.firstNumber()).toMatchObject({ proposed: '9000011' });
+    db.prepare('UPDATE own_bill_counter SET next_no = 9000010').run();
+    expect(own.approve(ticket(), 1, BY, NOW).invoice_no).toBe('9000011');
+    own.remove('9000011', 2, '', BY, NOW);
+    expect(own.approve(ticket(), 1, BY, NOW).invoice_no).toBe('9000012'); // the counter as approve left it
+  });
+
+  it('delete then approve the same ticket gives a new number', () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    own.remove('9000010', 2, '', BY, NOW);
+    const again = own.approve(id, 3, BY, LATER);
+    expect(again).toMatchObject({ invoice_no: '9000011', revision: 1, date: '2026-11-24' });
+    expect(finals()).toMatchObject([{ ticket_id: id, invoice_no: '9000011', source: 'ours' }]);
+    expect(revisions().map((r) => [r.invoice_no, r.revision])).toEqual([['9000011', 1]]);
+  });
+
+  it('a stale version changes nothing', () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    expect(() => own.remove('9000010', 1, '', BY, NOW)).toThrow(Stale);
+    expect(finals()).toHaveLength(1);
+    expect(revisions()).toHaveLength(1);
+    expect(deletions()).toEqual([]);
+    expect(stored(id)).toMatchObject({ status: 'filled', version: 2 });
+  });
+
+  it('two deletes: the second is 404 and one note is written, from a second connection too', () => {
+    own.approve(ticket(), 1, BY, NOW);
+    const id2 = ticket();
+    own.approve(id2, 1, BY, NOW);
+    own.remove('9000010', 2, '', BY, NOW);
+    expect(() => own.remove('9000010', 3, '', BY, NOW)).toThrow(NotFound);
+    const other = openDb(join(tmp.dir, 'tickets.db'));
+    try {
+      const own2 = new OwnBills(other, im, SHOP, () => NOW);
+      own2.remove('9000011', 2, '', BY, NOW);
+      expect(() => own.remove('9000011', 3, '', BY, NOW)).toThrow(NotFound);
+    } finally {
+      other.close();
+    }
+    expect(deletions().map((d) => d['invoice_no'])).toEqual(['9000010', '9000011']);
+  });
+
+  it('the note: newest first, the total in cents, the reason trimmed', () => {
+    own.approve(ticket(), 1, BY, NOW);
+    own.approve(ticket(), 1, BY, NOW);
+    own.remove('9000010', 2, '  test bill  ', BY, NOW);
+    own.remove('9000011', 2, '', 'admin#2', LATER);
+    expect(own.deletions()).toEqual([
+      { invoice_no: '9000011', ticket_id: expect.any(Number), deleted_at: '2026-11-24T09:05:00', deleted_by: 'admin#2', total: 23856, reason: '' },
+      { invoice_no: '9000010', ticket_id: expect.any(Number), deleted_at: '2026-11-23T14:22:05', deleted_by: BY, total: 23856, reason: 'test bill' },
+    ]);
+  });
+
+  it('the reason: at most 200 characters, no control characters', () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    for (const bad of ['x'.repeat(201), 'no\tsale', 'no sale\n', 'a\x7fb'])
+      expect(() => own.remove('9000010', 2, bad, BY, NOW)).toThrow(BadInput);
+    expect(finals()).toHaveLength(1);
+    expect(own.remove('9000010', 2, ` ${'x'.repeat(200)} `, BY, NOW).status).toBe('approved');
+  });
+
+  it('refuses a number that is not ours: a typed final, an InvoMax bill, an unknown one (404)', () => {
+    const f = ticket();
+    tickets.save({ ...stored(f), status: 'filled' }, 1);
+    links.typedFinal(f, { invoice_no: '9000009', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
+    expect(() => own.remove('9000009', 2, '', BY, NOW)).toThrow(NotFound);
+    expect(() => own.remove('9000001', 1, '', BY, NOW)).toThrow(NotFound);
+    expect(() => own.remove('9000099', 1, '', BY, NOW)).toThrow(NotFound);
+    expect(finals()).toHaveLength(1);
+    expect(deletions()).toEqual([]);
+  });
+});
+
 describe('the invoice_finals CHECK migration', () => {
   it("an old table keeps its rows and its UNIQUE invoice_no, and takes 'ours'", () => {
     const file = join(tmp.dir, 'old.db');
@@ -677,5 +794,125 @@ describe('the /api/own-bills routes', () => {
     expect((await s.call('/api/own-bills/9000010?rev=3', undefined, a)).status).toBe(404);
     expect((await s.call('/api/own-bills/9000010?rev=0', undefined, a)).status).toBe(400);
     expect((await s.call('/api/own-bills/9000010?rev=x', undefined, a)).status).toBe(400);
+  });
+
+  describe('delete a bill', () => {
+    /** DELETE with a JSON body (Node's client sends a DELETE body only with its Content-Length, as browsers do). */
+    const del = (path: string, data?: unknown, cookie?: string): ReturnType<TestServer['call']> => {
+      const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
+      return send(s.base, 'DELETE', path, body, {
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(body ? { 'Content-Type': 'application/json', 'Content-Length': String(body.length) } : {}),
+      });
+    };
+    /** Own billing on, the first number confirmed, one ticket billed as 9000010 (its version now 2). */
+    const billed = async (): Promise<{ a: string; id: number }> => {
+      on();
+      const d = await desk();
+      expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, d.a)).status).toBe(204);
+      expect((await s.call(`/api/tickets/${d.id}/bill`, { version: 1 }, d.a)).status).toBe(201);
+      return d;
+    };
+
+    it('removes the bill and its revisions and puts the ticket back to approved (200 {ticket})', async () => {
+      const { a, id } = await billed();
+      expect((await s.call('/api/own-bills/9000010/fix', { version: 2, fields: { first: 'john' } }, a)).status).toBe(200);
+      const before = (await s.call(`/api/tickets/${id}`, undefined, a)).body as J;
+      const r = await del('/api/own-bills/9000010', { version: 3 }, a);
+      expect(r.status).toBe(200);
+      const t = (r.body as J).ticket;
+      expect(t).toMatchObject({ id, status: 'approved', version: 4, first: 'JOHN' });
+      expect(t.lines).toEqual(before.lines);
+      expect(t.deposits).toEqual(before.deposits);
+      expect((await s.call('/api/own-bills/9000010', undefined, a)).status).toBe(404);
+      expect((await s.call(`/api/own-bills/by-ticket/${id}`, undefined, a)).status).toBe(404);
+      expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_revisions').get()).toEqual({ n: 0 });
+      expect(s.db.prepare('SELECT COUNT(*) AS n FROM invoice_finals').get()).toEqual({ n: 0 });
+      // the same ticket billed again gets a new number
+      const again = await s.call(`/api/tickets/${id}/bill`, { version: 4 }, a);
+      expect([again.status, (again.body as J).invoice_no]).toEqual([201, '9000011']);
+    });
+
+    it('the note: GET /api/own-bills/deleted, newest first, in dollars, the reason trimmed', async () => {
+      const { a } = await billed();
+      expect((await s.call('/api/own-bills/deleted', undefined, a)).body).toEqual({ deletions: [] });
+      expect((await del('/api/own-bills/9000010', { version: 2, reason: '  customer said no  ' }, a)).status).toBe(200);
+      const g = await s.call('/api/own-bills/deleted', undefined, a);
+      expect(g.status).toBe(200);
+      expect(g.body).toEqual({
+        deletions: [
+          {
+            invoice_no: '9000010',
+            ticket_id: expect.any(Number),
+            deleted_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/),
+            deleted_by: `admin#${String(s.ids[ADMIN])}`,
+            total: 238.56,
+            reason: 'customer said no',
+          },
+        ],
+      });
+    });
+
+    it('the reason: 201 characters or a control character is 400; none is fine', async () => {
+      const { a } = await billed();
+      expect((await del('/api/own-bills/9000010', { version: 2, reason: 'x'.repeat(201) }, a)).status).toBe(400);
+      expect((await del('/api/own-bills/9000010', { version: 2, reason: 'a\u0007b' }, a)).status).toBe(400);
+      expect((await del('/api/own-bills/9000010', { version: 2, reason: 7 }, a)).status).toBe(400);
+      expect((await del('/api/own-bills/9000010', { version: 'x' }, a)).status).toBe(400);
+      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(200);
+      expect(((await s.call('/api/own-bills/deleted', undefined, a)).body as J).deletions[0].reason).toBe('');
+    });
+
+    it('a stale version changes nothing (409 with the ticket)', async () => {
+      const { a, id } = await billed();
+      const r = await del('/api/own-bills/9000010', { version: 1 }, a);
+      expect([r.status, (r.body as J).ticket?.version, (r.body as J).ticket?.status]).toEqual([409, 2, 'filled']);
+      expect((await s.call('/api/own-bills/9000010', undefined, a)).status).toBe(200);
+      expect((await s.call('/api/own-bills/deleted', undefined, a)).body).toEqual({ deletions: [] });
+      expect(s.deps.store.get(id)?.status).toBe('filled');
+    });
+
+    it('two deletes: the second is 404, one note', async () => {
+      const { a } = await billed();
+      const [x, y] = await Promise.all([
+        del('/api/own-bills/9000010', { version: 2 }, a),
+        del('/api/own-bills/9000010', { version: 2 }, a),
+      ]);
+      expect([x.status, y.status].sort()).toEqual([200, 404]);
+      expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 1 });
+    });
+
+    it('refusals: 404 while off, 401 signed out, 403 for a mechanic, 404 for a number not ours', async () => {
+      const { a, id } = await billed();
+      const m = await s.tech('Al Fixit');
+      expect((await del('/api/own-bills/9000010', { version: 2 }, m)).status).toBe(403);
+      expect((await s.call('/api/own-bills/deleted', undefined, m)).status).toBe(403);
+      expect((await del('/api/own-bills/9000010', { version: 2 })).status).toBe(401);
+      expect((await s.call('/api/own-bills/deleted')).status).toBe(401);
+      s.config.ownBilling = false;
+      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(404);
+      expect((await s.call('/api/own-bills/deleted', undefined, a)).status).toBe(404);
+      expect((await del('/api/own-bills/9000010', { version: 2 })).status).toBe(401);
+      s.config.ownBilling = true;
+      // a typed final's number
+      const other = await desk();
+      await s.call(`/api/tickets/${other.id}/move`, { version: 1, to: 'approved' }, a);
+      await s.call(`/api/tickets/${other.id}/move`, { version: 2, to: 'filled' }, a);
+      const money = { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null };
+      expect((await s.call(`/api/invoices/t${other.id}/final`, { ...money, invoice_no: '9000009' }, a)).status).toBe(200);
+      expect((await del('/api/own-bills/9000009', { version: 3 }, a)).status).toBe(404);
+      expect((await del('/api/own-bills/9000099', { version: 2 }, a)).status).toBe(404);
+      expect((await del('/api/own-bills/abc', { version: 2 }, a)).status).toBe(404);
+      expect(s.deps.store.get(id)?.status).toBe('filled');
+      expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 0 });
+    });
+
+    it('the ticket can be deleted again once its bill is gone', async () => {
+      const { a, id } = await billed();
+      expect((await s.call(`/api/tickets/${id}/delete`, { version: 2 }, a)).status).toBe(409);
+      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(200);
+      const r = await s.call(`/api/tickets/${id}/delete`, { version: 3 }, a);
+      expect([r.status, (r.body as J).status]).toEqual([200, 'deleted']);
+    });
   });
 });

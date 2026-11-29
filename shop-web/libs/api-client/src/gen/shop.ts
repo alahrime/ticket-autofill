@@ -28,6 +28,7 @@ import type {
   AlreadyBilled,
   BadRequestResponse,
   Bill,
+  BillDelete,
   BillFix,
   BillNowResponse,
   BillSnapshot,
@@ -38,6 +39,7 @@ import type {
   CopyBackups200,
   Customer,
   DeleteJobRule200,
+  DeleteOwnBill200,
   Edit,
   Error,
   FinalIn,
@@ -70,6 +72,7 @@ import type {
   NotFoundResponse,
   Nothing,
   OwnBill,
+  OwnBillDeletions,
   PutJobRule200,
   SignInResponse,
   StartImport202,
@@ -4543,6 +4546,271 @@ export function useGetOwnBillOfTicket<TData = Awaited<ReturnType<typeof getOwnBi
 
 
 
+
+export type getDeletedOwnBillsResponse200 = {
+  data: OwnBillDeletions
+  status: 200
+}
+
+export type getDeletedOwnBillsResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type getDeletedOwnBillsResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type getDeletedOwnBillsResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type getDeletedOwnBillsResponseSuccess = (getDeletedOwnBillsResponse200) & {
+  headers: Headers;
+};
+export type getDeletedOwnBillsResponseError = (getDeletedOwnBillsResponse401 | getDeletedOwnBillsResponse403 | getDeletedOwnBillsResponse404) & {
+  headers: Headers;
+};
+
+export type getDeletedOwnBillsResponse = (getDeletedOwnBillsResponseSuccess | getDeletedOwnBillsResponseError)
+
+export const getGetDeletedOwnBillsUrl = () => {
+
+
+
+
+  return `/api/own-bills/deleted`
+}
+
+/**
+ * Own billing (404 while off). A deleted bill's number is never issued again; its note keeps the number,
+ * when and who, the total (dollars) and the reason.
+ * @summary The notes our deleted bills left, newest first (admin)
+ */
+export const getDeletedOwnBills = async ( options?: Parameters<typeof shopFetch>[1]): Promise<getDeletedOwnBillsResponse> => {
+
+  return shopFetch<getDeletedOwnBillsResponse>(getGetDeletedOwnBillsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDeletedOwnBillsQueryKey = () => {
+    return [
+    `/api/own-bills/deleted`
+    ] as const;
+    }
+
+
+export const getGetDeletedOwnBillsQueryOptions = <TData = Awaited<ReturnType<typeof getDeletedOwnBills>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDeletedOwnBillsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDeletedOwnBills>>> = ({ signal }) => getDeletedOwnBills({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDeletedOwnBillsQueryResult = NonNullable<Awaited<ReturnType<typeof getDeletedOwnBills>>>
+export type GetDeletedOwnBillsQueryError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>
+
+
+export function useGetDeletedOwnBills<TData = Awaited<ReturnType<typeof getDeletedOwnBills>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDeletedOwnBills>>,
+          TError,
+          Awaited<ReturnType<typeof getDeletedOwnBills>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDeletedOwnBills<TData = Awaited<ReturnType<typeof getDeletedOwnBills>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDeletedOwnBills>>,
+          TError,
+          Awaited<ReturnType<typeof getDeletedOwnBills>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDeletedOwnBills<TData = Awaited<ReturnType<typeof getDeletedOwnBills>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The notes our deleted bills left, newest first (admin)
+ */
+
+export function useGetDeletedOwnBills<TData = Awaited<ReturnType<typeof getDeletedOwnBills>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeletedOwnBills>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDeletedOwnBillsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type deleteOwnBillResponse200 = {
+  data: DeleteOwnBill200
+  status: 200
+}
+
+export type deleteOwnBillResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type deleteOwnBillResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type deleteOwnBillResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type deleteOwnBillResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type deleteOwnBillResponse409 = {
+  data: ConflictResponse
+  status: 409
+}
+
+export type deleteOwnBillResponseSuccess = (deleteOwnBillResponse200) & {
+  headers: Headers;
+};
+export type deleteOwnBillResponseError = (deleteOwnBillResponse400 | deleteOwnBillResponse401 | deleteOwnBillResponse403 | deleteOwnBillResponse404 | deleteOwnBillResponse409) & {
+  headers: Headers;
+};
+
+export type deleteOwnBillResponse = (deleteOwnBillResponseSuccess | deleteOwnBillResponseError)
+
+export const getDeleteOwnBillUrl = (no: string,) => {
+
+
+
+
+  return `/api/own-bills/${no}`
+}
+
+/**
+ * Own billing (404 while off). Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
+ * already): 404. In one transaction: checks the version (the ticket's), puts the ticket back to approved
+ * with its lines and deposits, removes the bill and all its revisions, and keeps a note (GET
+ * /api/own-bills/deleted). The number is never issued again. Another version: 409 with the stored ticket.
+ * `reason`: optional, at most 200 characters once trimmed, no control characters (else 400).
+ * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+ */
+export const deleteOwnBill = async (no: string,
+    billDelete: BillDelete, options?: Parameters<typeof shopFetch>[1]): Promise<deleteOwnBillResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return shopFetch<deleteOwnBillResponse>(getDeleteOwnBillUrl(no),
+  {
+    ...options,
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(billDelete)
+  }
+);}
+
+
+
+
+
+export const getDeleteOwnBillMutationKey = () => ['deleteOwnBill'] as const;
+
+export const getDeleteOwnBillMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext> => {
+
+const mutationKey = getDeleteOwnBillMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteOwnBill>>, DeleteOwnBillMutationVariables> = (props) => {
+          const {no,data} = props ?? {};
+
+          return  deleteOwnBill(no,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteOwnBillMutationResult = NonNullable<Awaited<ReturnType<typeof deleteOwnBill>>>
+    export type DeleteOwnBillMutationBody = BodyType<BillDelete>
+    export type DeleteOwnBillMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>
+    export type DeleteOwnBillMutationVariables = {no: string;data: BodyType<BillDelete>}
+
+    /**
+ * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+ */
+export const useDeleteOwnBill = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteOwnBill>>,
+        TError,
+        DeleteOwnBillMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteOwnBillMutationOptions(options), queryClient);
+    }
 
 export type getOwnBillResponse200 = {
   data: OwnBill

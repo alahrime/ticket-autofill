@@ -1,6 +1,7 @@
 // Our own bills (billing/ownbills.ts): the first invoice number, Approve (POST /api/tickets/:id/bill), a bill's
-// latest revision and Fix. Admin only, and 404 for everyone while shop-settings.json leaves ownBilling off (no
-// session: 401, as every /api/ path). by-ticket: a filled ticket's own bill number, for Reprint and Fix bill.
+// latest revision, Fix and Delete (with the deleted bills' notes). Admin only, and 404 for everyone while
+// shop-settings.json leaves ownBilling off (no session: 401, as every /api/ path). by-ticket: a filled ticket's
+// own bill number, for Reprint and Fix bill.
 // Money in the replies is in dollars; the database keeps cents.
 import { type RequestHandler, type Response, Router } from 'express';
 import { Stale } from '@shop/domain';
@@ -106,6 +107,12 @@ export function ownBillRoutes(): Router {
     res.json({ invoice_no: no });
   });
 
+  // the deleted bills' notes, newest first (before /:no)
+  r.get('/api/own-bills/deleted', ownBilling, admin, (req, res) => {
+    const deletions = depsOf(req).ownBills.deletions().map((d) => ({ ...d, total: dollars(d.total) }));
+    res.json({ deletions });
+  });
+
   // ?rev=N: that revision as stored (read-only, what that print showed); else the latest
   r.get('/api/own-bills/:no', ownBilling, admin, validNo, validRequest, (req, res) => {
     const no = String(req.params['no']);
@@ -130,6 +137,20 @@ export function ownBillRoutes(): Router {
       f['mechanic'] = mechanicNamed(accounts, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? ''); // as the edit route
     try {
       res.json(inDollars(ownBills.fix(no, f, v, byOf(res), new Date())));
+    } catch (e) {
+      staleReply(res, e);
+    }
+  });
+
+  // delete our bill: the ticket goes back to approved; the number is skipped and noted
+  r.delete('/api/own-bills/:no', ownBilling, admin, validNo, jsonBody, validRequest, (req, res) => {
+    const d = req.body as Body;
+    const v = version(d['version']);
+    const reason = d['reason'] ?? '';
+    if (typeof reason !== 'string') throw new BadInput('reason must be text');
+    try {
+      const t = depsOf(req).ownBills.remove(String(req.params['no']), v, reason, byOf(res), new Date());
+      res.json({ ticket: asJson(t, 'admin') });
     } catch (e) {
       staleReply(res, e);
     }

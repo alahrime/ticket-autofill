@@ -1,6 +1,7 @@
 // Our own bills (own billing): the invoice number, Approve (number, fill, store) and Fix (a new revision under the
 // same number), all in tickets.db. A bill is an invoice_finals row with source 'ours' plus one snapshot per
-// revision in own_bill_revisions, only ever inserted: what a reprint prints. Money is integer cents here.
+// revision in own_bill_revisions, only ever inserted: what a reprint prints. Delete removes both and keeps a note
+// in own_bill_deletions (insert-only), so its number is never issued again. Money is integer cents here.
 import type { DatabaseSync } from 'node:sqlite';
 import {
   billAmounts,
@@ -38,6 +39,14 @@ CREATE TABLE IF NOT EXISTS own_bill_counter (
   confirmed_at TEXT NOT NULL,
   confirmed_by TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS own_bill_deletions (
+  invoice_no TEXT PRIMARY KEY,
+  ticket_id INTEGER NOT NULL,
+  deleted_at TEXT NOT NULL,
+  deleted_by TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  reason TEXT NOT NULL
+);
 `;
 
 /** Everything a bill prints, as stored for one revision (cents). */
@@ -58,6 +67,13 @@ export type BillSnapshot = {
 };
 
 export type BillRevision = { revision: number; at: string; by: string };
+/** The note a deleted bill leaves (cents): its number is never issued again. */
+export type Deletion = { invoice_no: string; ticket_id: number; deleted_at: string; deleted_by: string; total: number; reason: string };
+
+/** A delete's reason, at most this many characters once trimmed. */
+export const REASON_MAX = 200;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x1f\x7f]/;
 type StoredRevision = BillRevision & { snapshot: string };
 /** One revision's snapshot, every revision's when and who, and the bill's ticket. */
 export type OwnBill = { bill: BillSnapshot; revisions: BillRevision[]; ticket_id: number };
@@ -168,8 +184,9 @@ export class OwnBills {
   /**
    * The highest number used and where it came from: InvoMax's exactly-7-digit numbers on bills dated within
    * INVOMAX_DAYS, but none more than INVOMAX_OUTLIER above their median; every all-digit number of a typed final
-   * or ours; and the counter's last (next_no - 1). Numbers are text, compared as numbers. `now` dates the window
-   * (approve's own time; else the clock). On a tie the first of InvoMax, a final, the counter names it.
+   * or ours, and of a deleted bill of ours; and the counter's last (next_no - 1). Numbers are text, compared as
+   * numbers. `now` dates the window (approve's own time; else the clock). On a tie the first of InvoMax, a
+   * final, the counter names it.
    */
   private highestUsed(now: Date = this.clock()): { n: number; from: HighestFrom } {
     const since = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - INVOMAX_DAYS));
@@ -181,12 +198,14 @@ export class OwnBills {
       .all(since) as { n: number; invoice_no: string; date: string }[];
     const median = run.length ? (run[Math.floor((run.length - 1) / 2)] as { n: number }).n : 0;
     const im = run.filter((r) => r.n <= median + INVOMAX_OUTLIER).at(-1);
+    const digits = "invoice_no GLOB '[0-9]*' AND invoice_no NOT GLOB '*[^0-9]*' AND length(invoice_no) <= 15";
     const fin = this.db
       .prepare(
-        `SELECT CAST(invoice_no AS INTEGER) AS n, invoice_no, source, ticket_id FROM invoice_finals
-         WHERE source IN ('typed', 'ours') AND invoice_no GLOB '[0-9]*' AND invoice_no NOT GLOB '*[^0-9]*'
-           AND length(invoice_no) <= 15
-         ORDER BY n DESC LIMIT 1`,
+        `SELECT CAST(invoice_no AS INTEGER) AS n, invoice_no, source, ticket_id FROM (
+           SELECT invoice_no, source, ticket_id FROM invoice_finals WHERE source IN ('typed', 'ours') AND ${digits}
+           UNION ALL
+           SELECT invoice_no, 'ours', ticket_id FROM own_bill_deletions WHERE ${digits}
+         ) ORDER BY n DESC LIMIT 1`,
       )
       .get() as { n: number; invoice_no: string; source: 'typed' | 'ours'; ticket_id: number } | undefined;
     const next = this.counter()?.next_no;
@@ -199,11 +218,12 @@ export class OwnBills {
     return best;
   }
 
-  /** Whether any bill anywhere (InvoMax's, of any date, or a final) already has this number. */
+  /** Whether any bill anywhere (InvoMax's, of any date, a final, or a deleted bill of ours) already has this number. */
   private taken(no: string): boolean {
     return (
       this.im.prepare('SELECT 1 AS x FROM im_invoices WHERE invoice_no = ?').get(no) !== undefined ||
-      this.db.prepare('SELECT 1 AS x FROM invoice_finals WHERE invoice_no = ?').get(no) !== undefined
+      this.db.prepare('SELECT 1 AS x FROM invoice_finals WHERE invoice_no = ?').get(no) !== undefined ||
+      this.db.prepare('SELECT 1 AS x FROM own_bill_deletions WHERE invoice_no = ?').get(no) !== undefined
     );
   }
 
@@ -382,6 +402,47 @@ export class OwnBills {
       this.putRevision(bill, at, by);
       return bill;
     });
+  }
+
+  /**
+   * Deletes our bill: in one transaction it checks the version, puts the ticket back to approved (its lines and
+   * deposits as they are, back_note empty), removes the invoice_finals row and every revision, and writes the
+   * note (the final's total). The number is never issued again. NotFound unless `no` is ours (a second delete
+   * too); Stale for another version; BadInput for a reason over REASON_MAX characters or with a control character.
+   */
+  remove(no: string, version: number, reason: string, by: string, now: Date): Ticket {
+    if (typeof reason !== 'string' || CONTROL.test(reason)) throw new BadInput('the reason must be plain text on one line');
+    const why = reason.trim();
+    if (why.length > REASON_MAX) throw new BadInput(`the reason must be at most ${REASON_MAX} characters`);
+    return this.transaction(() => {
+      const { ticket_id } = this.ours(no);
+      const { t } = this.ticketRow(ticket_id);
+      if (t.version !== version) throw new Stale(t);
+      const fin = this.db.prepare("SELECT total FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as {
+        total: number | null;
+      };
+      // set directly, as approve does: the domain's move refuses filled -> approved
+      t.status = 'approved';
+      t.back_note = '';
+      const saved = this.tickets.saveTx(t, version);
+      this.db.prepare('DELETE FROM own_bill_revisions WHERE invoice_no = ?').run(no);
+      this.db.prepare("DELETE FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").run(no);
+      this.db
+        .prepare(
+          'INSERT INTO own_bill_deletions (invoice_no, ticket_id, deleted_at, deleted_by, total, reason) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(no, ticket_id, nowIso(now), by, fin.total ?? 0, why);
+      return saved;
+    });
+  }
+
+  /** Every deleted bill's note, newest first (cents). */
+  deletions(): Deletion[] {
+    return this.db
+      .prepare(
+        'SELECT invoice_no, ticket_id, deleted_at, deleted_by, total, reason FROM own_bill_deletions ORDER BY deleted_at DESC, rowid DESC',
+      )
+      .all() as Deletion[];
   }
 
   /** The ticket's own bill number (ours, source 'ours'), or null: no bill, or one InvoMax made. */

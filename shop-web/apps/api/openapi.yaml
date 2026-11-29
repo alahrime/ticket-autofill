@@ -997,7 +997,58 @@ paths:
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/own-bills/deleted:
+    get:
+      operationId: getDeletedOwnBills
+      tags: [bills]
+      summary: The notes our deleted bills left, newest first (admin)
+      description: |
+        Own billing (404 while off). A deleted bill's number is never issued again; its note keeps the number,
+        when and who, the total (dollars) and the reason.
+      responses:
+        '200':
+          description: Every note, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnBillDeletions' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/own-bills/{no}:
+    delete:
+      operationId: deleteOwnBill
+      tags: [bills]
+      summary: Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+      description: |
+        Own billing (404 while off). Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
+        already): 404. In one transaction: checks the version (the ticket's), puts the ticket back to approved
+        with its lines and deposits, removes the bill and all its revisions, and keeps a note (GET
+        /api/own-bills/deleted). The number is never issued again. Another version: 409 with the stored ticket.
+        `reason`: optional, at most 200 characters once trimmed, no control characters (else 400).
+      parameters:
+        - $ref: '#/components/parameters/OwnBillNo'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillDelete' }
+            example: { version: 7, reason: no sale }
+      responses:
+        '200':
+          description: The ticket, now approved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket: { $ref: '#/components/schemas/Ticket' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
     get:
       operationId: getOwnBill
       tags: [bills]
@@ -1982,6 +2033,35 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OwnBillRevision' }
         ticket_id: { type: integer }
+
+    BillDelete:
+      type: object
+      required: [version]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        reason:
+          description: Why (optional). At most 200 characters once trimmed, no control characters.
+          x-checked-in: domain
+          type: string
+
+    OwnBillDeletion:
+      type: object
+      required: [invoice_no, ticket_id, deleted_at, deleted_by, total, reason]
+      properties:
+        invoice_no: { type: string, examples: ['9000006'] }
+        ticket_id: { type: integer }
+        deleted_at: { type: string, description: 'YYYY-MM-DDTHH:MM:SS, local.' }
+        deleted_by: { type: string, description: 'admin#<user id>' }
+        total: { type: number, description: "The bill's total when deleted, in dollars." }
+        reason: { type: string, description: Trimmed; empty when none was given. }
+
+    OwnBillDeletions:
+      type: object
+      required: [deletions]
+      properties:
+        deletions:
+          type: array
+          items: { $ref: '#/components/schemas/OwnBillDeletion' }
 
     OwnBillRevision:
       type: object
