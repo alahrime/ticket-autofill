@@ -63,7 +63,10 @@ test('tech new customer', async ({ browser }) => {
   await form.getByLabel('Plate').fill(c['plate'] as string);
   await form.getByLabel('What the customer wants done').fill(c['request'] as string);
   await expect(form.getByLabel('Phone')).toHaveAttribute('inputmode', 'tel');
-  await expect(page.locator('#make-list option[value="CADILLAC"]')).toHaveCount(1); // /api/vehicles, as the desk
+  await form.getByLabel('Make').fill('cad'); // the make list is /api/vehicles, as the desk's
+  await expect(form.getByRole('listbox').getByRole('option', { name: 'CADILLAC', exact: true })).toHaveCount(1);
+  await form.getByLabel('Make').fill(c['make'] as string);
+  await form.getByLabel('Make').press('Escape');
 
   // A poll that started before the create answers after it, with the board from before (a fresh 200, not a
   // 304). While it is out, the page's own poll() after the create is skipped: the card must survive it.
