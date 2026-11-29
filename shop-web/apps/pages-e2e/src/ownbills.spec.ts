@@ -343,9 +343,20 @@ test.describe('own billing on', () => {
     // the confirm box: the number, the customer, the total and a reason; Cancel does nothing
     const got = (await (await context.request.get(`/api/own-bills/${no}`)).json()) as { bill: { amounts: { total: number } } };
     const total = `$${got.bill.amounts.total.toFixed(2)}`;
+    // two taps while the bill is being asked for: asked once, one box
+    let asked = 0;
+    await page.route(`**/api/own-bills/${no}`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      asked += 1;
+      await new Promise((ok) => setTimeout(ok, 400));
+      await route.continue();
+    });
+    await page.getByRole('button', { name: 'Delete bill' }).click();
     await page.getByRole('button', { name: 'Delete bill' }).click();
     const dlg = page.getByRole('dialog', { name: new RegExp(`Delete bill #${no}`) });
     await expect(dlg).toBeVisible();
+    expect(asked).toBe(1);
+    await page.unroute(`**/api/own-bills/${no}`);
     await expect(dlg).toContainText(t.last);
     await expect(dlg).toContainText(total);
     await expect(dlg.getByLabel('Reason (optional)')).toHaveAttribute('maxlength', '200');

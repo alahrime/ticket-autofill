@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Bill } from '@shop/api-client';
@@ -149,16 +149,44 @@ describe('BillDetail', () => {
   });
 
   describe('Delete bill', () => {
-    /** OURS in the API, its ticket (#12) at version 5, and the DELETE answered with `del`. */
-    function oursApi(del: () => [number, unknown] = () => [200, { ticket: { id: 12, status: 'approved', version: 6 } }]): Call[] {
+    type Opts = {
+      /** The DELETE's answer (a promise: answered when it settles). */
+      del?: () => [number, unknown] | Promise<[number, unknown]>;
+      /** GET /api/tickets/12's answer, likewise. */
+      ticket?: () => [number, unknown] | Promise<[number, unknown]>;
+      /** The upkeep status's ownBilling, asked on each GET. */
+      own?: () => boolean;
+      bill?: Bill;
+    };
+    /** `bill` (OURS) in the API, its ticket (#12) at version 5, own billing on, and the DELETE answered with `del`. */
+    function oursApi({
+      del = () => [200, { ticket: { id: 12, status: 'approved', version: 6 } }],
+      ticket = () => [200, { id: 12, status: 'filled', version: 5 }],
+      own = () => true,
+      bill = OURS,
+    }: Opts = {}): Call[] {
       return mockFetch((method, url) => {
-        if (method === 'GET' && url === '/api/invoices/t12') return [200, OURS];
-        if (method === 'GET' && url === '/api/tickets/12') return [200, { id: 12, status: 'filled', version: 5 }];
+        if (method === 'GET' && url === '/api/invoices/t12') return [200, bill];
+        if (method === 'GET' && url === '/api/tickets/12') return ticket();
+        if (method === 'GET' && url === '/api/upkeep/status') return [200, { ownBilling: own() }];
         if (method === 'DELETE' && url === '/api/own-bills/9000010') return del();
         return undefined;
       });
     }
     const deletes = (calls: Call[]) => callsTo(calls, 'DELETE', '/api/own-bills/9000010');
+    /** An answer held until release() is called. */
+    function held(answer: [number, unknown]): { wait: () => Promise<[number, unknown]>; release(): void } {
+      let release = (): void => undefined;
+      const p = new Promise<[number, unknown]>((ok) => (release = () => ok(answer)));
+      return { wait: () => p, release: () => release() };
+    }
+    /** Opens the box and waits for Delete to be enabled (the ticket's version is in). */
+    async function openBox(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
+      const box = screen.getByRole('alertdialog');
+      await waitFor(() => expect(within(box).getByRole('button', { name: 'Delete' })).toBeEnabled());
+      return box;
+    }
 
     it('our bill has Delete bill; an InvoMax bill has none', async () => {
       oursApi();
@@ -171,12 +199,20 @@ describe('BillDetail', () => {
       expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
     });
 
+    it('no Delete bill while own billing is off', async () => {
+      const calls = oursApi({ own: () => false });
+      show(OURS);
+      await screen.findByRole('link', { name: 'Reprint' });
+      await waitFor(() => expect(callsTo(calls, 'GET', '/api/upkeep/status')).toHaveLength(1));
+      expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
+    });
+
     it('asks first: the number, the customer, the total and a reason of at most 200; Cancel does nothing', async () => {
       const user = userEvent.setup();
       const calls = oursApi();
       show(OURS);
-      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
-      const box = screen.getByRole('alertdialog', { name: 'Delete bill #9000010?' });
+      const box = await openBox(user);
+      expect(box).toHaveAccessibleName('Delete bill #9000010?');
       expect(box).toHaveTextContent('Jane Testcase');
       expect(box).toHaveTextContent('$228.33');
       expect(within(box).getByLabelText('Reason (optional)')).toHaveAttribute('maxLength', '200');
@@ -191,15 +227,39 @@ describe('BillDetail', () => {
       expect(deletes(calls)).toHaveLength(0);
     });
 
+    it('no bill total known: no total in the box (never $0.00)', async () => {
+      const user = userEvent.setup();
+      oursApi({ bill: { ...OURS, after: null } });
+      show({ ...OURS, after: null });
+      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
+      const box = screen.getByRole('alertdialog');
+      expect(box).toHaveTextContent('Jane Testcase.');
+      expect(box).not.toHaveTextContent('$');
+    });
+
+    it('Delete is disabled until the ticket version is in', async () => {
+      const user = userEvent.setup();
+      const ticket = held([200, { id: 12, status: 'filled', version: 5 }]);
+      const calls = oursApi({ ticket: ticket.wait });
+      show(OURS);
+      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
+      await waitFor(() => expect(callsTo(calls, 'GET', '/api/tickets/12')).toHaveLength(1));
+      const del = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' });
+      expect(del).toBeDisabled();
+      await user.click(del);
+      expect(deletes(calls)).toHaveLength(0);
+      ticket.release();
+      await waitFor(() => expect(del).toBeEnabled());
+    });
+
     it("Delete sends the ticket's version and the trimmed reason, then says it is deleted", async () => {
       const user = userEvent.setup();
       const onDeleted = vi.fn();
       const calls = oursApi();
       renderWithClient(<BillDetail billKey="t12" onDeleted={onDeleted} />);
-      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
-      const box = screen.getByRole('alertdialog');
+      const box = await openBox(user);
       await user.type(within(box).getByLabelText('Reason (optional)'), '  no sale  ');
-      await user.click(await within(box).findByRole('button', { name: 'Delete' }));
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(deletes(calls)).toHaveLength(1));
       expect(deletes(calls)[0]?.body).toEqual({ version: 5, reason: 'no sale' });
       await waitFor(() => expect(onDeleted).toHaveBeenCalledWith('9000010'));
@@ -209,32 +269,80 @@ describe('BillDetail', () => {
       const user = userEvent.setup();
       const calls = oursApi();
       show(OURS);
-      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
-      await user.type(screen.getByLabelText('Reason (optional)'), '   ');
-      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      const box = await openBox(user);
+      await user.type(within(box).getByLabelText('Reason (optional)'), '   ');
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(deletes(calls)).toHaveLength(1));
       expect(deletes(calls)[0]?.body).toEqual({ version: 5 });
     });
 
-    it('a bill already deleted (404) says so, and the box closes', async () => {
+    it('a double tap sends one DELETE', async () => {
+      const user = userEvent.setup();
+      const answer = held([200, { ticket: { id: 12, status: 'approved', version: 6 } }]);
+      const calls = oursApi({ del: answer.wait });
+      show(OURS);
+      const box = await openBox(user);
+      const del = within(box).getByRole('button', { name: 'Delete' });
+      act(() => {
+        // two taps before React draws again: isPending isn't set yet
+        del.click();
+        del.click();
+      });
+      answer.release();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(deletes(calls)).toHaveLength(1);
+    });
+
+    it('while the DELETE is on its way, Cancel is off and Escape does nothing', async () => {
+      const user = userEvent.setup();
+      const answer = held([409, { error: 'changed on another device', ticket: { id: 12, version: 7 } }]);
+      const calls = oursApi({ del: answer.wait });
+      show(OURS);
+      const box = await openBox(user);
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(deletes(calls)).toHaveLength(1));
+      expect(within(box).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+      answer.release();
+      expect(await within(box).findByRole('alert')).toHaveTextContent('changed on another device');
+      await waitFor(() => expect(within(box).getByRole('button', { name: 'Cancel' })).toBeEnabled());
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    it('a bill already deleted (404) says so; the box closes and the bill buttons go', async () => {
       const user = userEvent.setup();
       const onDeleted = vi.fn();
-      oursApi(() => [404, { error: 'no such bill' }]);
+      oursApi({ del: () => [404, { error: 'no such bill' }] });
       renderWithClient(<BillDetail billKey="t12" onDeleted={onDeleted} />);
-      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
-      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      const box = await openBox(user);
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('This bill was deleted.');
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      for (const name of ['Reprint', 'Fix bill']) expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
       expect(onDeleted).not.toHaveBeenCalled();
+    });
+
+    it('a 404 because own billing went off: not "deleted", and Delete bill goes', async () => {
+      const user = userEvent.setup();
+      let on = true;
+      oursApi({ del: () => ((on = false), [404, { error: 'not found' }]), own: () => on });
+      show(OURS);
+      const box = await openBox(user);
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(screen.queryByText('This bill was deleted.')).not.toBeInTheDocument();
     });
 
     it('a stale version (409) says so in the box', async () => {
       const user = userEvent.setup();
-      oursApi(() => [409, { error: 'changed on another device', ticket: { id: 12, version: 7 } }]);
+      oursApi({ del: () => [409, { error: 'changed on another device', ticket: { id: 12, version: 7 } }] });
       show(OURS);
-      await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
-      await user.click(screen.getByRole('button', { name: 'Delete' }));
-      const box = screen.getByRole('alertdialog');
+      const box = await openBox(user);
+      await user.click(within(box).getByRole('button', { name: 'Delete' }));
       expect(await within(box).findByRole('alert')).toHaveTextContent('changed on another device');
     });
   });

@@ -1297,17 +1297,22 @@ function confirmBillDelete(no, t, b, opener) {
 }
 $("billDelWhy").addEventListener("keydown", ev => { if (ev.key === "Enter") ev.preventDefault(); });  // Delete needs its own tap
 
-// Delete bill: the bill (its total) from the server, the confirm box, then DELETE with the ticket's version
+// Delete bill: the bill (its total) from the server, the confirm box, then DELETE with the ticket's version.
+// billAsking: the bill is being asked for; a second tap meanwhile does nothing.
+let billAsking = false;
 async function deleteBillOpen(no, ev) {
   const t = S.cur, opener = ev && ev.currentTarget;
-  if (!t || !t.id || S.busy) return;
+  if (!t || !t.id || S.busy || billAsking) return;
   let b;
+  billAsking = true;
   try {
     b = (await api("GET", "/api/own-bills/" + encodeURIComponent(no))).data;
   } catch (e) {
     if (billGoneFor(e, t, no)) return billGone(t.id);
     if (onTicket(t.id) && e.status !== 401) tError(e.message || "Couldn't open the bill");
     return;
+  } finally {
+    billAsking = false;
   }
   if (S.cur !== t) return;  // redrawn meanwhile: what would be asked about isn't on screen
   const reason = await confirmBillDelete(no, t, b, opener);

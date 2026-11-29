@@ -8,9 +8,9 @@ import type { Bill, BillRow, NeedsBill } from '@shop/api-client';
 
 export type Call = { method: string; url: string; body: unknown };
 export type Answer = [number, unknown] | undefined;
-export type Handler = (method: string, url: string, body: unknown) => Answer;
+export type Handler = (method: string, url: string, body: unknown) => Answer | Promise<Answer>;
 
-/** Replaces fetch: each call goes to `handler` (no answer: 404) and is recorded in the returned list. */
+/** Replaces fetch: each call goes to `handler` (no answer: 404; a promise: answered when it settles) and is recorded. */
 export function mockFetch(handler: Handler): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -20,7 +20,7 @@ export function mockFetch(handler: Handler): Call[] {
       const method = init.method ?? 'GET';
       const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
       calls.push({ method, url, body });
-      const [status, json] = handler(method, url, body) ?? [404, { error: 'not found' }];
+      const [status, json] = (await handler(method, url, body)) ?? [404, { error: 'not found' }];
       return new Response(JSON.stringify(json), { status, headers: { 'Content-Type': 'application/json' } });
     }),
   );
