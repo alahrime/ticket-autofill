@@ -527,6 +527,44 @@ describe('delete', () => {
     expect(own.remove('9000010', 2, ` ${'x'.repeat(200)} `, BY, NOW).status).toBe('approved');
   });
 
+  it("a deleted number can't be typed back as a final (409)", () => {
+    own.approve(ticket(), 1, BY, NOW);
+    own.remove('9000010', 2, '', BY, NOW);
+    own.approve(ticket(), 1, BY, NOW); // 9000011: the counter is past the deleted number now
+    const f = ticket();
+    tickets.save({ ...stored(f), status: 'filled' }, 1);
+    const typed = (no: string): void =>
+      links.typedFinal(f, { invoice_no: no, parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
+    expect(() => typed('9000010')).toThrow(Refused);
+    expect(() => typed(' 9000010 ')).toThrow("#9000010 was one of our bills, deleted; it can't be used again");
+    expect(links.final(f)).toBeNull();
+    typed('9000009'); // any other old number still types in
+    expect(links.final(f)?.invoice_no).toBe('9000009');
+  });
+
+  it("refuses (409) unless the bill's ticket is filled, changing nothing", () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    for (const status of ['approved', 'deleted']) {
+      db.prepare('UPDATE tickets SET status = ? WHERE id = ?').run(status, id);
+      expect(() => own.remove('9000010', 2, '', BY, NOW)).toThrow(Refused);
+    }
+    expect(finals()).toHaveLength(1);
+    expect(revisions()).toHaveLength(1);
+    expect(deletions()).toEqual([]);
+  });
+
+  it("refuses (409) a final whose total is missing, rather than note $0", () => {
+    const id = ticket();
+    own.approve(id, 1, BY, NOW);
+    db.prepare('UPDATE invoice_finals SET total = NULL WHERE ticket_id = ?').run(id);
+    expect(() => own.remove('9000010', 2, '', BY, NOW)).toThrow(Refused);
+    expect(() => own.remove('9000010', 2, '', BY, NOW)).toThrow("this bill's total is missing");
+    expect(stored(id)).toMatchObject({ status: 'filled', version: 2 });
+    expect(revisions()).toHaveLength(1);
+    expect(deletions()).toEqual([]);
+  });
+
   it('refuses a number that is not ours: a typed final, an InvoMax bill, an unknown one (404)', () => {
     const f = ticket();
     tickets.save({ ...stored(f), status: 'filled' }, 1);
@@ -861,6 +899,43 @@ describe('the /api/own-bills routes', () => {
       expect((await del('/api/own-bills/9000010', { version: 'x' }, a)).status).toBe(400);
       expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(200);
       expect(((await s.call('/api/own-bills/deleted', undefined, a)).body as J).deletions[0].reason).toBe('');
+    });
+
+    it('bad bodies are 400 and change nothing; a null reason counts as none', async () => {
+      const { a, id } = await billed();
+      const raw = (body: string | undefined, type = 'application/json'): ReturnType<TestServer['call']> => {
+        const b = body === undefined ? undefined : Buffer.from(body);
+        return send(s.base, 'DELETE', '/api/own-bills/9000010', b, {
+          Cookie: a,
+          'Content-Type': type,
+          ...(b ? { 'Content-Length': String(b.length) } : {}),
+        });
+      };
+      const cases: Array<[string, string | undefined, string?]> = [
+        ['no body', undefined],
+        ['malformed JSON', '{"version": 2'],
+        ['the wrong Content-Type', '{"version": 2}', 'text/plain'],
+        ['version as a float', '{"version": 2.5}'],
+        ['version null', '{"version": null}'],
+        ['version missing', '{"reason": "no sale"}'],
+        ['a JSON array', '[2]'],
+      ];
+      for (const [what, body, type] of cases) expect([what, (await raw(body, type)).status]).toEqual([what, 400]);
+      expect(s.deps.store.get(id)?.status).toBe('filled');
+      expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 0 });
+      expect((await raw('{"version": 2, "reason": null}')).status).toBe(200);
+      expect(((await s.call('/api/own-bills/deleted', undefined, a)).body as J).deletions[0].reason).toBe('');
+    });
+
+    it("a deleted number can't be typed back as a final (409)", async () => {
+      const { a } = await billed();
+      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(200);
+      const other = await desk();
+      await s.call(`/api/tickets/${other.id}/move`, { version: 1, to: 'approved' }, a);
+      await s.call(`/api/tickets/${other.id}/move`, { version: 2, to: 'filled' }, a);
+      const money = { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null };
+      const r = await s.call(`/api/invoices/t${other.id}/final`, { ...money, invoice_no: '9000010' }, a);
+      expect([r.status, (r.body as J).error]).toEqual([409, "#9000010 was one of our bills, deleted; it can't be used again"]);
     });
 
     it('a stale version changes nothing (409 with the ticket)', async () => {

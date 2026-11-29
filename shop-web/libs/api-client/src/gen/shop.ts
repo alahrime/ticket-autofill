@@ -3275,7 +3275,8 @@ export const getTypeFinalUrl = (key: string,) => {
  * For a bill InvoMax doesn't have. Dollars, to the cent, 0 to 1,000,000 each; `total` must be parts +
  * labor + supplies + tax (no discount). The invoice number, if given, must be no other ticket's. Once our
  * own first invoice number is confirmed, an all-digit number at or above our next one is 409: InvoMax makes
- * no new bills then, so it is a typo that would drive our numbers.
+ * no new bills then, so it is a typo that would drive our numbers. The number of a bill of ours that was
+ * deleted is 409 too: it is never used again.
  * @summary Type a ticket's final bill by hand (admin)
  */
 export const typeFinal = async (key: string,

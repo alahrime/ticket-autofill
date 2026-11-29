@@ -368,10 +368,17 @@ export class LinkStore {
     return (this.db.prepare('SELECT next_no FROM own_bill_counter WHERE id = 1').get() as { next_no: number } | undefined)?.next_no;
   }
 
+  /** Whether `no` was one of our bills, since deleted (billing/ownbills.ts keeps the note); false before that table exists. */
+  private ownDeleted(no: string): boolean {
+    const has = this.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'own_bill_deletions'").get();
+    return has !== undefined && this.db.prepare('SELECT 1 AS x FROM own_bill_deletions WHERE invoice_no = ?').get(no) !== undefined;
+  }
+
   /**
    * The bill typed in by hand. `version` is the stored row's (null: no row yet); any other is
    * Refused('changed on another device'). Once our own first number is confirmed InvoMax makes no new bills, so
-   * an all-digit number at or above our next one is a typo: Refused, as it would drive our numbers.
+   * an all-digit number at or above our next one is a typo: Refused, as it would drive our numbers. So is the
+   * number of a bill of ours that was deleted: it is never used again.
    */
   typedFinal(ticketId: number, n: TypedFinal, version: number | null, by: string): void {
     for (const k of ['parts', 'labor', 'supplies', 'tax', 'total'] as const)
@@ -385,6 +392,8 @@ export class LinkStore {
         throw new Refused(
           `#${no} is at or above our next invoice number (#${next}), so it can't be an InvoMax bill: check the number on the paper bill`,
         );
+      if (no && /^\d+$/.test(no) && this.ownDeleted(no))
+        throw new Refused(`#${no} was one of our bills, deleted; it can't be used again`);
       if (no) this.checkFree(ticketId, no);
       this.put(ticketId, no, 'typed', by, n);
     });

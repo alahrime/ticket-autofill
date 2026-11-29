@@ -408,7 +408,8 @@ export class OwnBills {
    * Deletes our bill: in one transaction it checks the version, puts the ticket back to approved (its lines and
    * deposits as they are, back_note empty), removes the invoice_finals row and every revision, and writes the
    * note (the final's total). The number is never issued again. NotFound unless `no` is ours (a second delete
-   * too); Stale for another version; BadInput for a reason over REASON_MAX characters or with a control character.
+   * too); Stale for another version; Refused unless the ticket is filled, or when the final has no total;
+   * BadInput for a reason over REASON_MAX characters or with a control character.
    */
   remove(no: string, version: number, reason: string, by: string, now: Date): Ticket {
     if (typeof reason !== 'string' || CONTROL.test(reason)) throw new BadInput('the reason must be plain text on one line');
@@ -418,9 +419,11 @@ export class OwnBills {
       const { ticket_id } = this.ours(no);
       const { t } = this.ticketRow(ticket_id);
       if (t.version !== version) throw new Stale(t);
+      if (t.status !== 'filled') throw new Refused("this bill's ticket is not filled");
       const fin = this.db.prepare("SELECT total FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as {
         total: number | null;
       };
+      if (fin.total === null) throw new Refused("this bill's total is missing");
       // set directly, as approve does: the domain's move refuses filled -> approved
       t.status = 'approved';
       t.back_note = '';
@@ -431,7 +434,7 @@ export class OwnBills {
         .prepare(
           'INSERT INTO own_bill_deletions (invoice_no, ticket_id, deleted_at, deleted_by, total, reason) VALUES (?, ?, ?, ?, ?, ?)',
         )
-        .run(no, ticket_id, nowIso(now), by, fin.total ?? 0, why);
+        .run(no, ticket_id, nowIso(now), by, fin.total, why);
       return saved;
     });
   }
