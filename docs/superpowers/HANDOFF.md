@@ -1,6 +1,27 @@
 # Handoff — ticket-autofill
 
-**Updated:** 2026-11-23. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+**Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+
+## Delete a bill — built, not live (2026-11-29)
+- **Branch `delete-bill`** (pushed; worktree `.claude/worktrees/delete-bill`). It is **not merged into `main`**. The live shop runs `main`, so it goes live only on the owner's yes.
+- **What it does:**
+  - An admin presses **Delete bill** on one of our own bills, at the desk or in Bill history. A confirm box asks for an optional reason.
+  - The bill and all its versions are removed, and the ticket goes back to **Approved**.
+  - The invoice number is never issued again, and can't be typed back as an InvoMax number.
+  - A note (number, date, who, total, reason) is kept in `own_bill_deletions`, shown as "Deleted bills" at the bottom of Bill history.
+  - InvoMax bills can't be deleted.
+- **Docs:** design `docs/superpowers/specs/2026-11-29-delete-bill-design.md`, plan `docs/superpowers/plans/2026-11-29-delete-bill.md`, final review `docs/superpowers/reviews/2026-11-29-delete-bill-final-review.md` ("ready to merge": 0 Critical, 0 Important, 3 Minor), and the build log `docs/superpowers/reviews/2026-11-29-delete-bill-ledger.md`.
+- **Green:** `run-many -t test lint typecheck` and `pages-e2e` (69 tests).
+- **Go live (the owner's call):**
+  1. Merge `delete-bill` into `main`.
+  2. In `shop-web`, run `NX_DAEMON=false npx nx run-many -t build -p api admin-app`.
+  3. Run `start-shop.bat`; phones drop for a few seconds.
+  The new table is created on first start.
+- **Small follow-ups:**
+  - The desk says "This bill was deleted" for any 404, for example when own billing was turned off with the page open.
+  - A typed final written with leading zeros skips the deleted-number check; that's cosmetic, since our numbers are never reissued.
+  - Deleted bills shows "admin#N" instead of a name.
+- **Ruling made during the build:** typed finals also refuse a deleted number. Cost if wrong: none in practice, because our numbers sit above InvoMax's.
 
 ## Printed bill redesign — LIVE (2026-11-27 10:43)
 - **Merged to `main` (79241f6, fast-forward of `bill-print`), built, and the shop restarted with `start-shop.bat` (owner's yes).** The restart also turned on the 6 PM hours and the "(703) 522-3100" phone in the header.
