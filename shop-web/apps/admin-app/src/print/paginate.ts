@@ -25,7 +25,7 @@ export const PARTS_CPL = 18;
  */
 export const PAGE_IN = 10.2; // letter less its 0.4in margins: what one sheet may take (print.css)
 export const ROW_IN = 0.2;
-export const BOTTOM_IN = 2.7; // measured 2.67in in Chromium (the fine print column is the tallest)
+export const BOTTOM_IN = 2.75; // measured 2.73in in Chromium (the fine print column is the tallest, beside totals at their min-content width)
 export const MIN_ROWS = 3;
 
 /** Header geometry (inches), matching print.css. */

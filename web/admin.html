@@ -149,7 +149,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 
  <section id="viewBoard">
   <div id="board"></div>
-  <footer id="upkeep" aria-label="Backups and InvoMax" hidden></footer>
+  <footer id="upkeep" aria-label="Backups and old bills" hidden></footer>
  </section>
 
  <section id="viewTicket" hidden></section>
@@ -665,7 +665,7 @@ async function syncOpen(changed) {
     const was = S.cur;
     loadTicket(S.newer);
     if (was.status === "approved" && S.cur.status === "approved" && S.cur.totals?.total !== was.totals?.total)
-      tError("Prices changed on another device — check InvoMax has the same.");
+      tError("Prices changed on another device — check the shop PC's bill has the same.");
   }
 }
 
@@ -761,20 +761,20 @@ function loadTicket(t) {
       el("span", {class: "status " + t.status, text: t.status})) : el("h2", {text: "New ticket"}),
     el("div", {class: "meta", text: t.id ? "#" + t.id + (t.created ? " · opened " + age(t.created) + " ago" : "")
       : "Type the customer, the car, the mechanic and every part and labor charge. " +
-        (S.ownBilling ? "The bill adds shop supplies and tax." : "InvoMax adds the tax.")})));
+        (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")})));
 
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
-  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Ready for InvoMax"}));
+  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Ready to bill"}));
   if (t.mech_edit && t.status !== "filled") parts.push(el("div", {class: "msg note",
     text: (t.mechanic || "The mechanic") + " changed this invoice on the phone after it was sent (" + age(t.mech_edit) +
-          " ago). Check the lines; Save when they're right. If it's already in InvoMax, fix it there too."}));
+          " ago). Check the lines; Save when they're right. If it's already billed on the shop PC, fix it there too."}));
   if (t.status === "working") parts.push(el("div", {class: "msg note",
     text: "With " + (t.mechanic || "the mechanic") + " — they can add lines on their phone too."}));
   const fix = fixing(t), own = billNo(t);
   if (fix) parts.push(el("div", {class: "msg note", text: "Fixing bill #" + S.fix.no + ". Save & reprint keeps its number and date."}));
   else if (own) parts.push(el("div", {class: "msg ok", text: "Billed as #" + own + "."}));
-  else if (t.status === "filled") parts.push(el("div", {class: "msg ok", text: "Filled in InvoMax."}));
+  else if (t.status === "filled") parts.push(el("div", {class: "msg ok", text: "Billed on the shop PC."}));
   if (t.status === "deleted") parts.push(el("div", {class: "msg note", text: "Deleted. Restore it from the Deleted list to change it."}));
 
   // customer + vehicle
@@ -822,7 +822,7 @@ function loadTicket(t) {
       el("span", {}, "Total (before tax) ", el("b", {id: "tTotal", text: money(tot.total)})),
       el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(tot.deposits)}))),
     el("div", {class: "meta", text: S.ownBilling || own ? "The bill adds shop supplies and tax, and takes off the deposits."
-                                                        : "InvoMax adds tax; take deposits off InvoMax's total."})));
+                                                        : "The shop PC adds tax; take deposits off its total."})));
 
   if (t.id && (editable(t) || (t.deposits || []).length)) parts.push(depositsBox(t));  // a deposit needs a saved ticket
 
@@ -839,7 +839,7 @@ function loadTicket(t) {
       act.append(el("span", {class: "spacer"}),
         t.status === "review" ? el("button", {type: "button", class: "warn", text: "Send back", onclick: sendBack}) : "",
         S.ownBilling ? el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint})
-                     : el("button", {type: "button", class: "go", text: "Send to InvoMax", onclick: approve}));
+                     : el("button", {type: "button", class: "go", text: "Send to billing", onclick: approve}));
     }
     if (t.status === "approved") {
       if (S.ownBilling) act.append(el("span", {class: "spacer"}),
@@ -1350,12 +1350,12 @@ function readyToBill() {
 async function approve() {  // Send to InvoMax: onto the shop PC's Ready for InvoMax list
   if (!readyToBill()) return;
   const t = await move("approved");
-  if (t) { loadTicket(t); flash("Sent — it's on the shop PC's Ready for InvoMax list. InvoMax adds the tax.", "ok"); }
+  if (t) { loadTicket(t); flash("Sent — it's on the shop PC's Ready to bill list. The shop PC adds the tax.", "ok"); }
 }
 
 async function markFilled() {
-  if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure InvoMax has the same prices."
-                        : "Mark this ticket as filled in InvoMax?") + " It leaves the board.")) return;
+  if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure the bill on the shop PC has the same prices."
+                        : "Mark this ticket as billed on the shop PC?") + " It leaves the board.")) return;
   const t = await move("filled");
   if (t) { S.dirty = false; leaveTicket(); flash("Marked filled: " + fullName(t) + ".", "ok"); }
 }
@@ -1504,7 +1504,7 @@ let numMin = 0, numTab = null;
 function numFromText(f) {
   const no = f && f.invoice_no ? "#" + f.invoice_no : "";
   if (!f || f.source === "none" || !no) return "No invoice number has been used yet.";
-  if (f.source === "invomax") return "The highest number used is InvoMax bill " + no + (f.date ? " of " + fmtDate(f.date + "T00:00:00") : "") + ".";
+  if (f.source === "invomax") return "The highest number used is old bill " + no + (f.date ? " of " + fmtDate(f.date + "T00:00:00") : "") + ".";
   if (f.source === "typed") return "The highest number used is " + no + ", typed by hand on ticket #" + f.ticket_id + ".";
   if (f.source === "ours") return "The highest number used is our bill " + no + " (ticket #" + f.ticket_id + ").";
   return "The highest number used is our " + no + ".";
@@ -1540,7 +1540,7 @@ $("numYes").addEventListener("click", ev => {  // the click (or Enter): the tab 
 function waiting(on) {  // the slow InvoMax check: buttons off, and the form can't be typed in meanwhile
   setBusy(on);
   $("viewTicket").inert = on;
-  billNote(on ? "Checking InvoMax…" : "");
+  billNote(on ? "Checking old bills…" : "");
 }
 
 async function firstNumber(id) {
@@ -1549,7 +1549,7 @@ async function firstNumber(id) {
   try {
     d = (await api("GET", "/api/own-bills/first-number", undefined, undefined, undefined, IMPORT_MS)).data;
   } catch (e) {
-    if (onTicket(id) && e.status !== 401) tError(cap(e.message || "Couldn't check InvoMax"));
+    if (onTicket(id) && e.status !== 401) tError(cap(e.message || "Couldn't check the old bills"));
     return {ok: false};
   } finally {
     waiting(false);
@@ -1605,7 +1605,7 @@ async function approvePrint() {
       const f = await firstNumber(id);
       if (!f.ok) return;
       if ("tab" in f) tab = f.tab;
-      if (S.dirty) { tError("The ticket changed while InvoMax was checked. Press Approve & print again."); return; }
+      if (S.dirty) { tError("The ticket changed while the old bills were checked. Press Approve & print again."); return; }
     }
     clearTicketErrors();
     let lost = null;  // no reply, or changed meanwhile and now filled: maybe billed after all
@@ -2065,15 +2065,15 @@ function when(t) {  // a date alone shows as a day; a time shows in this browser
 function renderUpkeep(u) {
   const b = u.backup || {}, im = u.import || {}, last = im.last;
   // the bills' own backup, when it is not from the same day as the tickets one (it failed, or is missing)
-  const bills = "invomax" in b && b.invomax !== b.last ? "; InvoMax bills: " + (b.invomax ? when(b.invomax) : "none yet") : "";
+  const bills = "invomax" in b && b.invomax !== b.last ? "; old bills backup: " + (b.invomax ? when(b.invomax) : "none yet") : "";
   const rows = [el("p", {class: "row"},
     el("span", {class: b.last && !b.stale ? "" : "bad", text: (b.last ? "Last backup: " + when(b.last) : "Last backup: none yet") + bills}),
     el("span", {class: b.offsite_stale ? "bad" : "",  // red after 7 days, or when the last copy failed
       text: (b.offsite ? "Copied off this PC: " + when(b.offsite) : "No copy off this PC yet") + (b.offsite_failed ? " (last copy failed)" : "")}),
-    el("span", {text: im.off ? "InvoMax import: off" : im.running ? "InvoMax: checking…" : last ? "InvoMax checked " + when(last.finished) + (last.ok ? "" : " (failed)") : "InvoMax not checked yet"}),
+    el("span", {text: im.off ? "Old bills import: off" : im.running ? "Old bills: checking…" : last ? "Old bills checked " + when(last.finished) + (last.ok ? "" : " (failed)") : "Old bills not checked yet"}),
     u.needs_bill > 0 ? el("a", {href: "/bills#needs", text: u.needs_bill + (u.needs_bill === 1 ? " ticket needs a bill" : " tickets need a bill")}) : null)];
   rows.push(el("p", {class: "row btns"},
-    im.off ? null : el("button", {type: "button", class: "light", id: "btnImport", onclick: e => upkeepPost(e.currentTarget, "/api/upkeep/import", () => "Started: checking InvoMax now.")}, "Check InvoMax now"),
+    im.off ? null : el("button", {type: "button", class: "light", id: "btnImport", onclick: e => upkeepPost(e.currentTarget, "/api/upkeep/import", () => "Started: checking old bills now.")}, "Check old bills now"),
     el("button", {type: "button", class: "light", id: "btnCopy", onclick: e => upkeepPost(e.currentTarget, "/api/upkeep/copy-backups", d => {
       const c = (d.copies || []).reduce((n, x) => n + (x.copied || 0), 0), k = (d.copies || []).reduce((n, x) => n + (x.skipped || 0), 0);
       return "Copied " + c + ", skipped " + k + ".";

@@ -47,7 +47,7 @@ test('the line shows the backup the server made', async ({ page }) => {
   await expect(line).not.toContainText('none yet');
   await expect(line).toContainText('No copy off this PC yet');
   await expect(page.getByRole('link', { name: 'Bill history' })).toHaveAttribute('href', '/bills');
-  await expect(line.getByRole('button', { name: 'Check InvoMax now' })).toBeVisible();
+  await expect(line.getByRole('button', { name: 'Check old bills now' })).toBeVisible();
   await expect(line.getByRole('button', { name: 'Copy backups to USB' })).toBeVisible();
 });
 
@@ -63,7 +63,7 @@ test('a stale backup shows red, a failed import says so, and tickets needing a b
   await board(page);
   const line = page.locator('#upkeep');
   await expect(line.getByText('Last backup: none yet')).toHaveClass(/bad/);
-  await expect(line).toContainText('InvoMax checked');
+  await expect(line).toContainText('Old bills checked');
   await expect(line).toContainText('(failed)');
   await expect(line.getByRole('link', { name: '3 tickets need a bill' })).toHaveAttribute('href', '/bills#needs');
 });
@@ -76,15 +76,15 @@ test('a stale backup with a date is red too, and a copy off this PC drops the wa
   await expect(line.locator('.bad')).toContainText('Last backup:');
   await expect(line).not.toContainText('No copy off this PC yet');
   await expect(line.getByText('Copied off this PC:')).not.toHaveClass(/bad/);
-  await expect(line).not.toContainText('InvoMax bills');
+  await expect(line).not.toContainText('old bills backup');
 });
 
-test('a failed InvoMax bills backup turns the line red and says how old the bills backup is', async ({ page }) => {
+test('a failed old bills backup turns the line red and says how old the bills backup is', async ({ page }) => {
   await mockStatus(page, status({ backup: backup({ last: '2026-11-20', invomax: '2026-11-17', stale: true }) }));
   await board(page);
   const line = page.locator('#upkeep');
-  await expect(line.getByText(/^Last backup: .*; InvoMax bills: /)).toHaveClass(/bad/);
-  await expect(line).toContainText('InvoMax bills: ');
+  await expect(line.getByText(/^Last backup: .*; old bills backup: /)).toHaveClass(/bad/);
+  await expect(line).toContainText('old bills backup: ');
   await expect(line).not.toContainText('none yet');
 });
 
@@ -102,18 +102,18 @@ test('the copy off this PC shows its date, red when over a week old or when the 
   await expect(line).not.toContainText('ENOSPC');
 });
 
-test('with the import turned off the line says so and there is no Check InvoMax button', async ({ page }) => {
+test('with the import turned off the line says so and there is no Check old bills button', async ({ page }) => {
   await mockStatus(page, status({ import: { running: false, last: { finished: '2026-11-20T08:30:00', ok: true, invoices: 1 }, off: true } }));
   await board(page);
   const line = page.locator('#upkeep');
-  await expect(line).toContainText('InvoMax import: off');
-  await expect(line.getByRole('button', { name: 'Check InvoMax now' })).toHaveCount(0);
+  await expect(line).toContainText('Old bills import: off');
+  await expect(line.getByRole('button', { name: 'Check old bills now' })).toHaveCount(0);
   await expect(line.getByRole('button', { name: 'Copy backups to USB' })).toBeVisible();
 });
 
-test('Check InvoMax now says Started, and a second press says already running', async ({ page }) => {
+test('Check old bills now says Started, and a second press says already running', async ({ page }) => {
   await board(page);
-  const btn = page.getByRole('button', { name: 'Check InvoMax now' });
+  const btn = page.getByRole('button', { name: 'Check old bills now' });
   await btn.click();
   await expect(page.locator('#flash')).toContainText('Started');
   await expect(btn).toBeEnabled();

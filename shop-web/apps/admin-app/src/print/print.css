@@ -1,10 +1,12 @@
 /* The bill print page: letter paper, the bill twice (spec 2026-11-27-bill-print-design.md, layout A "classic,
    cleaned up"). The shop name in a bold serif, the rest in Arial; thin black rules; grey heading bands; every
    other line shaded. --row (0.2in) goes with ROW_IN in paginate.ts, and the header and bottom heights with its
-   head constants and BOTTOM_IN: change them together. */
+   head constants and BOTTOM_IN: change them together. A sheet is only as tall as its lines (no blank rows to the
+   foot of the page), and nothing on it is wider than the 7.7in between the margins: the bill sits centred, the
+   same margin on all four sides, and a short one has room to spare on any printer. */
 @page {
   size: letter;
-  margin: 0.4in;
+  margin: 0.4in; /* all four sides alike */
 }
 
 .bill-print {
@@ -72,7 +74,6 @@
 .bill-print .sheet {
   display: flex;
   flex-direction: column;
-  min-height: 10.1in;
   break-inside: avoid;
 }
 
@@ -213,15 +214,11 @@
 
 /* ---- lines: labor N beside parts N, one row ---- */
 .bill-print .lines-box {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
   border: 1px solid var(--ink);
   margin-top: 0.1in;
 }
 
 .bill-print .lines {
-  flex: 1; /* the rows share what the page has left over (the budget errs short): no gap below them, the divider runs to the bottom */
   border-collapse: collapse;
   width: 100%;
   table-layout: fixed; /* fixed columns: no value widens one; a long description wraps and the budget counts it */
@@ -281,7 +278,9 @@
 /* ---- bottom: approval, notes, signature | fine print | totals ---- */
 .bill-print .bottom {
   display: grid;
-  grid-template-columns: 1.15fr 1.25fr 0.85fr;
+  /* the totals never narrower than they need (BALANCE DUE and its amount, unbroken): a narrower track let them
+     poke 0.12in past the right margin, the bill off-centre on its last page */
+  grid-template-columns: 1.15fr 1.25fr minmax(min-content, 0.85fr);
   gap: 0.14in;
   margin-top: 0.1in;
 }

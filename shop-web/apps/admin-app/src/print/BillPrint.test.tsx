@@ -96,6 +96,17 @@ describe('BillPrint', () => {
     }
   });
 
+  it('a short bill prints only its own rows: no blank rows padding the sheet to the foot of the page', async () => {
+    api(SNAPSHOT);
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const copy of copies()) {
+      const rows = copy.querySelectorAll('table.lines tbody tr');
+      expect(rows).toHaveLength(Math.max(SNAPSHOT.labor.length, SNAPSHOT.parts.length));
+      expect(copy.querySelectorAll('tr.blank')).toHaveLength(0);
+    }
+  });
+
   it('a description wrapped on one side keeps the next lines level on both sides', async () => {
     const wrapped = 'REPLACE FRONT BRAKE PADS AND ROTORS, CLEAN AND LUBE SLIDES, BLEED THE BRAKES, ROAD TEST AFTERWARD';
     api({

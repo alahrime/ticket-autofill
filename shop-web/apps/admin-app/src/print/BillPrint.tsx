@@ -232,9 +232,14 @@ function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
 const weightOf = (p: Pair): number =>
   Math.max(p.labor ? linesOf(p.labor.desc, LABOR_CPL) : 1, p.parts ? linesOf(p.parts.desc, PARTS_CPL) : 1);
 
-type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; blank: number; scale: number };
+type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number };
 
-function Sheet({ bill, page, pages, pairs, blank, scale }: SheetProps) {
+/**
+ * One paper page: as tall as its own lines, no blank rows padding it to the foot of the page. A short bill then
+ * leaves room to spare (a printer that can't print near the edge, a print scale over 100%) instead of spilling
+ * each of its 2 copies onto a second sheet.
+ */
+function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
   const last = page === pages;
   return (
     <article className="sheet">
@@ -278,16 +283,6 @@ function Sheet({ bill, page, pages, pairs, blank, scale }: SheetProps) {
                 <td className="pt num">{num(p?.total)}</td>
               </tr>
             ))}
-            {Array.from({ length: blank }, (_, i) => (
-              <tr key={`blank${i}`} className="blank" aria-hidden="true">
-                <td />
-                <td className="split" />
-                <td />
-                <td />
-                <td />
-                <td />
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>
@@ -305,20 +300,9 @@ function Copy({ bill, n }: { bill: BillSnapshot; n: number }) {
   const pages = paginatePairs(weights, budget);
   return (
     <section className="copy" aria-label={`Bill copy ${n} of ${COPIES}`}>
-      {pages.map(([from, to], i) => {
-        const used = weights.slice(from, to).reduce((t, w) => t + w, 0);
-        return (
-          <Sheet
-            key={i}
-            bill={bill}
-            page={i + 1}
-            pages={pages.length}
-            pairs={pairs.slice(from, to)}
-            blank={Math.max(0, budget - used)}
-            scale={scale}
-          />
-        );
-      })}
+      {pages.map(([from, to], i) => (
+        <Sheet key={i} bill={bill} page={i + 1} pages={pages.length} pairs={pairs.slice(from, to)} scale={scale} />
+      ))}
     </section>
   );
 }

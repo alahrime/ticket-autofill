@@ -28,9 +28,9 @@ test('Bill history: search, both sides, link a ticket that needs its bill, no ax
   // open the linked bill: both sides
   await page.getByRole('button', { name: 'Open bill 9000001' }).click();
   await expect(page).toHaveURL(/[?&]open=im9000001/);
-  const detail = page.getByRole('region', { name: /InvoMax bill #9000001/ });
+  const detail = page.getByRole('region', { name: /Old bill #9000001/ });
   const ours = detail.getByRole('region', { name: 'Our ticket' });
-  const theirs = detail.getByRole('region', { name: 'InvoMax bill' });
+  const theirs = detail.getByRole('region', { name: 'Old bills' });
   await expect(ours).toContainText('BRAKE PADS');
   await expect(ours).toContainText('$150.00');
   await expect(theirs).toContainText('REPLACE FRONT PADS');
@@ -67,7 +67,7 @@ test('the detail sits beside the table at desktop width', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/bills?tag=XKS-4827&open=im9000001');
   const results = page.getByRole('table', { name: /bills/i });
-  const detail = page.getByRole('region', { name: /InvoMax bill #9000001/ });
+  const detail = page.getByRole('region', { name: /Old bill #9000001/ });
   await expect(detail.getByRole('region', { name: 'Our ticket' })).toBeVisible();
   const tableBox = await results.boundingBox();
   const detailBox = await detail.boundingBox();

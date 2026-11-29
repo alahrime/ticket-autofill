@@ -127,7 +127,7 @@ dialog p{margin:8px 0}
     <div id="jcar" class="car"></div>
     <div id="jreq" class="pre"></div>
     <div id="jback" class="backnote" hidden><b>Sent back by the desk:</b><span id="jbacktext"></span></div>
-    <div id="jsent" class="backnote" hidden><b>Invoice at the desk, ready for InvoMax.</b><span>You can still fix the lines, odometer, VIN and notes until it's filled. The desk sees every change.</span></div>
+    <div id="jsent" class="backnote" hidden><b>Invoice at the desk, ready to bill.</b><span>You can still fix the lines, odometer, VIN and notes until it's filled. The desk sees every change.</span></div>
   </div>
 
   <h2>Lines</h2>
@@ -493,7 +493,7 @@ function card(t, waiting) {
   info.append(top, el("span", "car", vehicle(t)));
   if (t.request) info.append(el("span", "req", t.request));
   if (!waiting && t.back_note) info.append(el("span", "tag", "Sent back"));
-  if (t.status === "approved") info.append(el("span", "tag", "Ready for InvoMax · " + money((t.totals || {}).total)));
+  if (t.status === "approved") info.append(el("span", "tag", "Ready to bill · " + money((t.totals || {}).total)));
   c.append(info);
   if (waiting) {
     const b = btn("Accept", "", () => accept(t, b));
@@ -1011,7 +1011,7 @@ $("finish").addEventListener("click", async () => {
         poll();
       } catch (e) {
         const sent = e.status === 409 && e.data.ticket && e.data.ticket.status === "approved";
-        conflict(id, e, sent ? "The desk already sent this one to InvoMax. You can still fix it here."
+        conflict(id, e, sent ? "The desk already sent this one to billing. You can still fix it here."
                              : "Changed on another device. Showing the latest; check it and tap Finish again.");
       }
     });

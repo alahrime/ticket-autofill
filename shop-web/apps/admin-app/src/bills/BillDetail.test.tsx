@@ -45,7 +45,7 @@ describe('BillDetail', () => {
     expect(ours).toHaveTextContent('Ticket #12');
     expect(ours).toHaveTextContent('BRAKE PADS');
     expect(within(ours).getByText('Subtotal').nextElementSibling).toHaveTextContent('$150.00');
-    const theirs = screen.getByRole('region', { name: 'InvoMax bill' });
+    const theirs = screen.getByRole('region', { name: 'Old bills' });
     expect(theirs).toHaveTextContent('REPLACE FRONT PADS');
     expect(theirs).toHaveTextContent('Bill #9000001');
     expect(within(theirs).getByText('Supplies').nextElementSibling).toHaveTextContent('$10.50');
@@ -67,10 +67,10 @@ describe('BillDetail', () => {
     expect(screen.queryByText(/differs by/)).not.toBeInTheDocument();
   });
 
-  it('"No InvoMax bill yet" without a bill, "No ticket" without a ticket', async () => {
+  it('"No old bill yet" without a bill, "No ticket" without a ticket', async () => {
     api(TICKET_ONLY);
     const { unmount } = show(TICKET_ONLY);
-    expect(await screen.findByText('No InvoMax bill yet')).toBeInTheDocument();
+    expect(await screen.findByText('No old bill yet')).toBeInTheDocument();
     unmount();
     const billOnly: Bill = { ...BILL, before: null, link: null, difference: null };
     api(billOnly);
@@ -140,7 +140,7 @@ describe('BillDetail', () => {
     expect(screen.queryByRole('list', { name: 'Earlier revisions' })).not.toBeInTheDocument();
   });
 
-  it('an InvoMax bill has no Reprint or Fix bill', async () => {
+  it('an old bill has no Reprint or Fix bill', async () => {
     api(BILL);
     show(BILL);
     await screen.findByRole('region', { name: 'Our ticket' });
@@ -188,7 +188,7 @@ describe('BillDetail', () => {
       return box;
     }
 
-    it('our bill has Delete bill; an InvoMax bill has none', async () => {
+    it('our bill has Delete bill; an old bill has none', async () => {
       oursApi();
       const { unmount } = show(OURS);
       expect(await screen.findByRole('button', { name: 'Delete bill' })).toBeInTheDocument();
@@ -347,11 +347,11 @@ describe('BillDetail', () => {
     });
   });
 
-  it('marks a bill InvoMax no longer has', async () => {
+  it('marks an old bill that is no longer there', async () => {
     const gone: Bill = { ...BILL, after: { ...(BILL.after as NonNullable<Bill['after']>), gone: true } };
     api(gone);
     show(gone);
-    expect(await screen.findByText('Removed from InvoMax')).toBeInTheDocument();
+    expect(await screen.findByText('Removed from the old bills')).toBeInTheDocument();
   });
 
   it('Unlink sends the link version and shows the bill that comes back', async () => {

@@ -158,7 +158,7 @@ test.describe('own billing on', () => {
     await page.locator('#t-make').fill('CADILLAC');
     await page.locator('#t-model').fill('XT5');
     await page.locator('#t-mechanic').selectOption('Al Fixit');
-    await expect(page.getByRole('button', { name: 'Send to InvoMax' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send to billing' })).toHaveCount(0);
     await expect(page.locator('#viewTicket')).not.toContainText(/\bnull\b/); // no stray "null" in the action row
     await page.getByRole('button', { name: 'Add part' }).click();
     const partRow = page.locator('#tLines tr').last();
@@ -177,7 +177,7 @@ test.describe('own billing on', () => {
     expect(context.pages()).toHaveLength(1); // no tab in front of the question: "Use it" opens it
     await expect(dlg.getByLabel('Invoice number')).toHaveValue('9000006');
     await expect(dlg.getByLabel('Invoice number')).toBeFocused();
-    await expect(dlg).toContainText('The highest number used is InvoMax bill #9000005 of '); // where it came from
+    await expect(dlg).toContainText('The highest number used is old bill #9000005 of '); // where it came from
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await dlg.getByLabel('Invoice number').fill('9000005'); // at or below InvoMax's highest: refused here first
     await dlg.getByRole('button', { name: 'Use it' }).click();
@@ -263,7 +263,7 @@ test.describe('own billing on', () => {
     return /Billed as #(\d{7})/.exec((await page.locator('#viewTicket').textContent()) ?? '')?.[1] ?? '';
   }
 
-  test('an approved ticket (Ready for InvoMax) gets Approve & print beside Mark filled, and bills', async ({ browser }) => {
+  test('an approved ticket (Ready to bill) gets Approve & print beside Mark filled, and bills', async ({ browser }) => {
     const context = await ownContext(browser);
     const t = await moveTicket(context.request, await billable(context), 'approved');
     const page = await context.newPage();
@@ -446,7 +446,7 @@ test.describe('own billing on', () => {
   });
 });
 
-test('own billing off: no Approve & print, Send to InvoMax stays, #fix= does nothing', async ({ page }) => {
+test('own billing off: no Approve & print, Send to billing stays, #fix= does nothing', async ({ page }) => {
   await signIn(page.context().request, 'admin', ADMIN);
   const t = await createTicket(page.context().request, { ...car() });
   await page.goto('/admin#fix=9000001');
@@ -456,7 +456,7 @@ test('own billing off: no Approve & print, Send to InvoMax stays, #fix= does not
   await expect(page.locator('#flash')).toBeHidden();
   await page.locator('#board .card', { hasText: t.last }).click();
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
-  await expect(page.getByRole('button', { name: 'Send to InvoMax' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send to billing' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve & print' })).toHaveCount(0);
 });
 
@@ -470,6 +470,6 @@ test('own billing off: a filled ticket has no Delete bill (nor Reprint or Fix bi
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await moveTicket(request, t, 'filled'); // filled in InvoMax, on another device: the page's poll shows it
   await expect(page.locator('#viewTicket .status')).toHaveText('filled', { timeout: 20_000 });
-  await expect(page.locator('#viewTicket')).toContainText('Filled in InvoMax.');
+  await expect(page.locator('#viewTicket')).toContainText('Billed on the shop PC.');
   for (const name of ['Delete bill', 'Reprint', 'Fix bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
 });

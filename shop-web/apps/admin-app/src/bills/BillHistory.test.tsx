@@ -120,7 +120,7 @@ describe('BillHistory', () => {
     open.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(window.location.search).toBe('?open=im9000001'));
-    const detail = await screen.findByRole('region', { name: /InvoMax bill #9000001/ });
+    const detail = await screen.findByRole('region', { name: /Old bill #9000001/ });
     expect(within(detail).getByRole('heading', { name: 'Our ticket' })).toBeInTheDocument();
     expect(callsTo(calls, 'GET', '/api/invoices/im9000001')).toHaveLength(1);
   });
@@ -129,7 +129,7 @@ describe('BillHistory', () => {
     const user = userEvent.setup();
     renderWithClient(<BillHistory />);
     await user.click(await screen.findByText('JANE TESTCASE'));
-    await screen.findByRole('region', { name: /InvoMax bill #9000001/ });
+    await screen.findByRole('region', { name: /Old bill #9000001/ });
   });
 
   it('shows the needs-bill section at the top', async () => {

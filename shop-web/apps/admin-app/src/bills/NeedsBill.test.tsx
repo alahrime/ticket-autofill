@@ -50,7 +50,7 @@ describe('NeedsBill', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Linked ticket #14 to bill 9000002');
   });
 
-  it('None of these marks the ticket as having no InvoMax bill', async () => {
+  it('None of these marks the ticket as having no old bill', async () => {
     const user = userEvent.setup();
     renderWithClient(<NeedsBill />);
     await user.click(within(await card()).getByRole('button', { name: 'None of these' }));
@@ -81,7 +81,7 @@ describe('NeedsBill', () => {
     tickets = [{ ...NEEDS, candidates: [] }];
     renderWithClient(<NeedsBill />);
     const c = await card();
-    expect(c).toHaveTextContent('No likely bills');
+    expect(c).toHaveTextContent('No likely old bills.');
     expect(within(c).getByLabelText('Link by bill number')).toBeInTheDocument();
   });
 

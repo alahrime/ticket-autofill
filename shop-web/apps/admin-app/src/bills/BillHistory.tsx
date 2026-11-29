@@ -23,7 +23,7 @@ const FILTERS: ReadonlyArray<{ name: Filter; label: string; type: 'text' | 'tel'
   { name: 'tag', label: 'Tag', type: 'text', max: 20 },
   { name: 'name', label: 'Name', type: 'text', max: 80 },
   { name: 'phone', label: 'Phone', type: 'tel', max: 20 },
-  { name: 'vin', label: 'VIN', type: 'text', max: 17, note: 'InvoMax keeps no VIN: this searches our tickets only.' },
+  { name: 'vin', label: 'VIN', type: 'text', max: 17, note: 'Old bills keep no VIN: this searches our tickets only.' },
   { name: 'from', label: 'From', type: 'date' },
   { name: 'to', label: 'To', type: 'date' },
 ];

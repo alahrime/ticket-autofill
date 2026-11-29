@@ -20,11 +20,11 @@ type Props = {
   focus?: boolean;
 };
 
-const title = (key: string): string => (key.startsWith('im') ? `InvoMax bill #${key.slice(2)}` : `Ticket #${key.slice(1)}`);
+const title = (key: string): string => (key.startsWith('im') ? `Old bill #${key.slice(2)}` : `Ticket #${key.slice(1)}`);
 
 function linkedHow(link: BillLink): string {
   const on = link.linked_at.slice(0, 10);
-  if (link.source === 'none') return `Marked as having no InvoMax bill on ${on}.`;
+  if (link.source === 'none') return `Marked as having no old bill on ${on}.`;
   if (link.source === 'ours') return `Our own bill, approved on ${on}.`;
   if (link.source === 'typed') return `Final bill typed by hand on ${on}.`;
   return link.linked_by === 'auto' ? `Linked automatically on ${on}.` : `Linked by the desk on ${on}.`;
@@ -103,16 +103,16 @@ function InvoMaxBill({ after }: { after: BillAfter | null }) {
   const ours = after?.source === 'ours';
   return (
     <section className="side" aria-labelledby={id}>
-      <h3 id={id}>{ours ? 'Our bill' : 'InvoMax bill'}</h3>
+      <h3 id={id}>{ours ? 'Our bill' : 'Old bills'}</h3>
       {!after ? (
-        <p className="empty">No InvoMax bill yet</p>
+        <p className="empty">No old bill yet</p>
       ) : (
         <>
           <p className="side-ref">
             {after.invoice_no ? `Bill #${after.invoice_no}` : 'No bill number'}, {after.date}
             {after.source === 'typed' && ' (typed by hand)'}
           </p>
-          {after.gone && <p className="warn">Removed from InvoMax</p>}
+          {after.gone && <p className="warn">Removed from the old bills</p>}
           {after.lines.length ? (
             <table className="lines">
               <thead>

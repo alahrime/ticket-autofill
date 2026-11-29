@@ -63,14 +63,14 @@ function TicketCard({
             ))}
           </ul>
         ) : (
-          <p className="empty">No likely bills in InvoMax.</p>
+          <p className="empty">No likely old bills.</p>
         )}
         <div className="card-actions">
           <button
             type="button"
             disabled={changes.pending}
             onClick={() =>
-              void changes.none(t.ticket_id, null).then((b) => b && onDone(`Ticket #${t.ticket_id}: marked as having no InvoMax bill`))
+              void changes.none(t.ticket_id, null).then((b) => b && onDone(`Ticket #${t.ticket_id}: marked as having no old bill`))
             }
           >
             None of these
