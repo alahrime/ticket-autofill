@@ -51,6 +51,9 @@ label input,label textarea{margin-top:4px}
 #hints button{display:block;width:100%;text-align:left;background:#eef3fb;color:#222;margin-top:4px;font-size:16px}
 #hints small{display:block;color:#555}
 .line .desc{font-weight:600}
+.line .kind{display:inline-block;margin:0 0 4px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
+.line .kind.part{background:#dbe7fb;color:#1f3f7a}
+.line .kind.labor{background:#fde8cf;color:#6b3a00}
 .line .det{color:#444}
 .line .acts{display:flex;gap:8px;margin-top:8px}
 .line .acts button{flex:1}
@@ -131,7 +134,7 @@ dialog p{margin:8px 0}
       <label>Qty <input id="lqty" inputmode="decimal"></label>
       <label>Price each <input id="lprice" inputmode="decimal" placeholder="0.00"></label>
     </div>
-    <label>Labor <input id="llabor" inputmode="decimal" placeholder="0.00"></label>
+    <label class="laboronly">Labor <input id="llabor" inputmode="decimal" placeholder="0.00"></label>
     <p id="lerr" class="ferr" role="alert"></p>
     <div class="row" style="margin-top:12px"><button type="submit" id="lsave">Save line</button><button type="button" class="light" id="lcancel">Cancel</button></div>
   </form>
@@ -197,6 +200,49 @@ const shortName = t => [t.first, initial(t.last)].filter(Boolean).join(" ");
 const vehicle = t => [t.year, t.make, t.model].filter(Boolean).join(" ");
 // Mine to change: my job while I work on it, and my invoice once the desk has sent it (until it's filled).
 const mineNow = t => (t.status === "working" || t.status === "approved") && t.mechanic === me;  // the account name as is
+
+// ---- lines, as the desk (web/admin.html) has them: the pages share no module, so keep these in step with it
+// "12.345" / "$1,200" / 3 -> whole hundredths (half-up), null for blank, NaN for bad or negative
+function hundredths(v) {
+  const s = String(v ?? "").replace(/[$,\s]/g, "");
+  if (s === "") return null;
+  const m = /^([0-9]*)(?:\.([0-9]*))?$/.exec(s);
+  if (!m || (m[1] === "" && !m[2])) return NaN;
+  const f = (m[2] || "") + "000";
+  return Number(m[1] || 0) * 100 + Number(f.slice(0, 2)) + (f[2] >= "5" ? 1 : 0);
+}
+function above0(v) { return v !== null && v !== undefined && hundredths(v) > 0; }
+
+// A line is Labor (no part price: a charge) or Part (no labor: a qty and a price each). The nulls say which;
+// a stored line whose price is 0 and whose labor is more is Labor, as a $0 side is dropped (see splitLines).
+function lineKind(ln) {
+  return ln.price === null || ln.price === undefined || (hundredths(ln.price) === 0 && above0(ln.labor)) ? "labor" : "part";
+}
+
+// An old line with both a price and a labor charge over $0 -> a Part line, then a Labor line with the same
+// description. A $0 side is dropped instead: price 10 / labor 0 is a Part line, price 0 / labor 50 a Labor line,
+// both 0 one Part line at 0. parts (qty x price) and labor (the charge) stay the same, so the totals and tax do.
+// The new Labor line has id 0 (the server numbers it) and no code: the code stays with the part.
+function splitLines(lines) {
+  const set = v => v !== null && v !== undefined;
+  return (lines || []).flatMap(ln => {
+    if (!set(ln.price) || !set(ln.labor)) return [ln];
+    if (above0(ln.price) && above0(ln.labor)) {
+      return [{...ln, labor: null}, {desc: ln.desc, qty: 1, price: null, labor: ln.labor, code: "", id: 0}];
+    }
+    return [above0(ln.labor) ? {...ln, price: null} : {...ln, labor: null}];
+  });
+}
+// The phone's rows: each split line with the stored line it came from (parent). The Labor half of a combined
+// line has id 0 until it's saved, so it is known by its parent's id.
+const rowsOf = lines => {
+  let from = 0;
+  return splitLines(lines).map(ln => ({ln, parent: ln.id ? (from = ln.id) : from}));
+};
+// Index in splitLines(lines) of the row with this id (or, for id 0, the Labor half of line `parent`); -1: gone
+function rowAt(lines, id, parent) {
+  return rowsOf(lines).findIndex(r => id ? r.ln.id === id : !r.ln.id && r.parent === parent);
+}
 
 function age(iso) {
   const t = Date.parse(iso);  // server local time without a zone: read as local time
@@ -655,17 +701,13 @@ function showVinWarning() {  // the server's warning for the stored VIN; hidden 
 function renderLines() {
   const box = $("lines");
   if (!cur.lines.length) return box.replaceChildren(el("p", "empty", "No lines yet."));
-  box.replaceChildren(...cur.lines.map(ln => {
-    const c = el("div", "card line");
-    c.append(el("div", "desc", ln.desc));
-    const bits = [];
-    if (ln.price != null) bits.push(`${ln.qty} × ${money(ln.price)}`);
-    else bits.push("Labor only");
-    if (ln.labor != null) bits.push("Labor " + money(ln.labor));
-    c.append(el("div", "det", bits.join(" · ")));
+  box.replaceChildren(...rowsOf(cur.lines).map(({ln, parent}) => {  // an old combined line: a Part, then a Labor
+    const kind = lineKind(ln), c = el("div", "card line");
+    c.append(el("div", "kind " + kind, kind === "part" ? "PART" : "LABOR"), el("div", "desc", ln.desc));
+    c.append(el("div", "det", kind === "part" ? `${ln.qty} × ${money(ln.price)}` : "Labor " + money(ln.labor)));
     const acts = el("div", "acts");
-    acts.append(btn("Edit", "light", () => openForm(ln.price == null ? "labor" : "part", ln)),
-                btn("Remove", "danger", () => removeLine(ln)));
+    acts.append(btn("Edit", "light", () => openForm(kind, ln, parent)),
+                btn("Remove", "danger", () => removeLine(ln, parent)));
     c.append(acts);
     return c;
   }));
@@ -828,9 +870,11 @@ function discardLine() {  // true when it's fine to go on (nothing half-typed, o
   closeForm();
   return true;
 }
-function openForm(mode, ln) {
+function openForm(mode, ln, parent) {
   if (!cur || !discardLine()) return;
-  editing = {mode, id: ln ? ln.id : 0};
+  // parent: the stored line the row came from (the Labor half of a combined line has no id of its own yet);
+  // qty: a stored Labor line's qty (not always 1 in old data), saved back as it is
+  editing = {mode, id: ln ? ln.id : 0, parent: ln ? parent || ln.id : 0, qty: ln && mode === "labor" ? ln.qty ?? 1 : 1};
   $("lftitle").textContent = (ln ? "Edit " : "Add ") + (mode === "part" ? "part" : "labor");
   $("ldesc").value = ln ? ln.desc : "";
   $("lqty").value = ln ? String(ln.qty) : "1";
@@ -840,6 +884,7 @@ function openForm(mode, ln) {
   code = ln ? ln.code || "" : "";
   hintDesc = ln ? ln.desc : "";
   for (const e of document.querySelectorAll(".partonly")) e.hidden = mode !== "part";
+  for (const e of document.querySelectorAll(".laboronly")) e.hidden = mode !== "labor";
   $("hints").replaceChildren();
   $("lerr").textContent = "";
   $("lineform").hidden = false;
@@ -862,7 +907,7 @@ $("lcancel").addEventListener("click", closeForm);
 
 $("ldesc").addEventListener("input", () => {
   if (code && $("ldesc").value !== hintDesc) code = "";  // a changed description is no longer that catalog part
-  if (!editing || editing.mode !== "part") return;
+  if (!editing) return;
   clearTimeout(hintTimer);
   const q = $("ldesc").value.trim();
   const seq = ++hintSeq;
@@ -875,18 +920,19 @@ $("ldesc").addEventListener("input", () => {
     } catch (e) { /* hints are a nicety */ }
   }, 250);
 });
-function showHints(hits) {
+function showHints(hits) {  // a pick fills only this kind's price: a part never brings its labor
+  const part = !!editing && editing.mode === "part";
   $("hints").replaceChildren(...hits.map(h => {
     const b = btn("", "", () => {
       $("ldesc").value = h.description;
       code = h.code || "";
       hintDesc = h.description;
-      $("lprice").value = plain(h.part_price);
-      $("llabor").value = plain(h.labor_price);
+      if (part) $("lprice").value = plain(h.part_price);
+      else $("llabor").value = plain(h.labor_price);
       hintSeq++;
       $("hints").replaceChildren();
     });
-    b.append(el("span", "", h.description), el("small", "", `Part ${money(h.part_price)} · Labor ${money(h.labor_price)}`));
+    b.append(el("span", "", h.description), el("small", "", part ? "Part " + money(h.part_price) : "Labor " + money(h.labor_price)));
     return b;
   }));
 }
@@ -894,17 +940,21 @@ function showHints(hits) {
 $("lineform").addEventListener("submit", async ev => {
   ev.preventDefault();
   if (!editing || !cur) return;
-  const part = editing.mode === "part", id = editing.id;
-  const ln = {desc: $("ldesc").value.trim(), qty: part ? $("lqty").value.trim() : 1,
-              price: part ? $("lprice").value.trim() : null, labor: $("llabor").value.trim(), code};
+  const part = editing.mode === "part", id = editing.id, parent = editing.parent;
+  const ln = {desc: $("ldesc").value.trim(), qty: part ? $("lqty").value.trim() : editing.qty,
+              price: part ? $("lprice").value.trim() : null, labor: part ? null : $("llabor").value.trim(), code};
   const bad = !ln.desc ? "Type a description." : part && !ln.price ? "Type the part price (0 if none)."
             : !part && !ln.labor ? "Type the labor charge." : "";
   $("lerr").textContent = bad;
   if (bad) return;
+  if (!id && parent && rowAt(cur.lines, 0, parent) < 0) {  // that combined line changed on another device meanwhile
+    $("lerr").textContent = "This line changed on another device. Cancel, then edit it again.";
+    return;
+  }
   $("lsave").disabled = true;
-  const ok = await save(cur.id, t => {
-    const lines = t.lines.map(x => Object.assign({}, x));
-    const i = id ? lines.findIndex(x => x.id === id) : -1;
+  const ok = await save(cur.id, t => {  // every lines save stores old combined lines split (the same totals)
+    const lines = splitLines(t.lines).map(x => Object.assign({}, x));
+    const i = id || parent ? rowAt(t.lines, id, parent) : -1;
     if (i >= 0) lines[i] = Object.assign({}, ln, {id});
     else lines.push(Object.assign({}, ln, {id: 0}));
     return {lines};
@@ -919,9 +969,12 @@ function saveableBoxes() {  // typed odometer/VIN/notes ride along with a lines 
   return f;
 }
 
-function removeLine(ln) {
+function removeLine(ln, parent) {
   if (!cur || !confirm(`Remove "${ln.desc}"?`)) return;
-  save(cur.id, t => ({lines: t.lines.filter(x => x.id !== ln.id)}), saveableBoxes());
+  save(cur.id, t => {  // only that row: the other half of a combined line stays
+    const i = rowAt(t.lines, ln.id, parent);
+    return {lines: splitLines(t.lines).filter((x, j) => j !== i)};
+  }, saveableBoxes());
 }
 
 $("finish").addEventListener("click", async () => {
