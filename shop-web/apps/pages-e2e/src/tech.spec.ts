@@ -58,15 +58,15 @@ test('tech new customer', async ({ browser }) => {
   await form.getByLabel('Last name').fill(c['last'] as string);
   await form.getByLabel('Phone').fill(c['phone'] as string);
   await form.getByLabel('Year').fill(c['year'] as string);
-  await form.getByLabel('Make').fill(c['make'] as string);
-  await form.getByLabel('Model').fill(c['model'] as string);
+  await form.getByLabel('Make', { exact: true }).fill(c['make'] as string);
+  await form.getByLabel('Model', { exact: true }).fill(c['model'] as string);
   await form.getByLabel('Plate').fill(c['plate'] as string);
   await form.getByLabel('What the customer wants done').fill(c['request'] as string);
   await expect(form.getByLabel('Phone')).toHaveAttribute('inputmode', 'tel');
-  await form.getByLabel('Make').fill('cad'); // the make list is /api/vehicles, as the desk's
+  await form.getByLabel('Make', { exact: true }).fill('cad'); // the make list is /api/vehicles, as the desk's
   await expect(form.getByRole('listbox').getByRole('option', { name: 'CADILLAC', exact: true })).toHaveCount(1);
-  await form.getByLabel('Make').fill(c['make'] as string);
-  await form.getByLabel('Make').press('Escape');
+  await form.getByLabel('Make', { exact: true }).fill(c['make'] as string);
+  await form.getByLabel('Make', { exact: true }).press('Escape');
 
   // A poll that started before the create answers after it, with the board from before (a fresh 200, not a
   // 304). While it is out, the page's own poll() after the create is skipped: the card must survive it.
@@ -157,7 +157,7 @@ test('tech new customer: a retry is the same check-in', async ({ browser }) => {
     ['Make', 'make'],
     ['Model', 'model'],
   ])
-    await page.locator('#custform').getByLabel(label as string).fill(c[k as string] as string);
+    await page.locator('#custform').getByLabel(label as string, { exact: true }).fill(c[k as string] as string);
   // the first reply is lost on the way back: the ticket is made, the phone sees a dropped connection
   const tokens: string[] = [];
   let first = true;

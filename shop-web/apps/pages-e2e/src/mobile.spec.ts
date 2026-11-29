@@ -166,6 +166,8 @@ async function comboChecks(page: Page, root: Locator, save: () => Promise<string
   await expect(root.locator('datalist#make-list, datalist#model-list')).toHaveCount(0);
   await expect(page.locator('#make-list, #model-list')).toHaveCount(0);
   await expect(make).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('listbox', { name: 'Make choices', includeHidden: true })).toHaveCount(1);
+  await expect(page.getByRole('listbox', { name: 'Model choices', includeHidden: true })).toHaveCount(1);
 
   // typing "hon" lists HONDA; tapping it sets it
   await year.fill('');
@@ -176,14 +178,22 @@ async function comboChecks(page: Page, root: Locator, save: () => Promise<string
   await expect(make).toHaveAttribute('aria-expanded', 'false');
 
   // the model lists only HONDA's; with year 1995 only those built then
+  // (focus alone doesn't open it; a tap on the focused box does, and Alt+ArrowDown does)
   await model.fill('');
+  await model.press('Escape');
+  await year.focus();
   await model.focus();
+  await expect(model).toBeFocused();
+  await expect(model).toHaveAttribute('aria-expanded', 'false');
+  await model.tap();
   expect((await shown(page, model)).sort()).toEqual([...HONDA].sort());
   await model.press('Escape');
   await year.fill('1995');
-  await model.fill('');
   await model.focus();
+  await expect(model).toHaveAttribute('aria-expanded', 'false');
+  await model.press('Alt+ArrowDown');
   expect((await shown(page, model)).sort()).toEqual([...HONDA_1995].sort());
+  await expect(model).not.toHaveAttribute('aria-activedescendant', /.+/); // Alt+ArrowDown opens, highlights nothing
 
   // axe on the open list
   const id = (await model.getAttribute('aria-controls')) as string;
@@ -259,5 +269,43 @@ test('phone: make and model are a searchable combobox; Enter in the open list do
     return posts[0] as string;
   });
   expect(posts).toHaveLength(1);
+  await context.close();
+});
+
+/** Tap Make, then tap where the Model box is: the tap reaches Model (no list over it), and Make is unchanged. */
+async function tapThrough(page: Page, root: Locator): Promise<void> {
+  const make = root.getByRole('combobox', { name: 'Make' });
+  const model = root.getByRole('combobox', { name: 'Model' });
+  await make.evaluate((e) => e.scrollIntoView({ block: 'center' })); // Make and the Model box below it both on screen
+  const before = await make.inputValue();
+  await make.tap();
+  await expect(make).toBeFocused();
+  await expect(make).toHaveAttribute('aria-expanded', 'false');
+  const b = await model.boundingBox();
+  if (!b) throw new Error('no Model box');
+  await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(model).toBeFocused();
+  await expect(make).toHaveValue(before);
+  await expect(model).toHaveAttribute('aria-expanded', 'false');
+  // and programmatic focus doesn't open it either
+  await make.focus();
+  await expect(make).toHaveAttribute('aria-expanded', 'false');
+}
+
+test('desk at 375px: tapping Make and then Model reaches Model; Make is unchanged', async ({ browser }) => {
+  const { page, close } = await deskTicket(browser);
+  const make = page.getByRole('combobox', { name: 'Make' });
+  await make.fill(''); // an empty Make: the whole list is what would cover Model
+  await make.press('Escape');
+  await page.getByLabel('Plate').focus();
+  await tapThrough(page, page.locator('#tFields'));
+  await close();
+});
+
+test('phone at 375px: tapping Make and then Model reaches Model; Make is unchanged', async ({ browser }) => {
+  const { context, page } = await signedInPage(phone(browser), 'mechanic', 'Bo Wrench');
+  await page.getByRole('button', { name: 'New customer' }).click();
+  await expect(page.locator('#custform')).toBeVisible();
+  await tapThrough(page, page.locator('#custform'));
   await context.close();
 });
