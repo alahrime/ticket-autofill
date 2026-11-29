@@ -2,8 +2,8 @@
 
 **Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
-## Delete a bill — built, not live (2026-11-29)
-- **Branch `delete-bill`** (pushed; worktree `.claude/worktrees/delete-bill`). It is **not merged into `main`**. The live shop runs `main`, so it goes live only on the owner's yes.
+## Delete a bill — LIVE (2026-11-29 15:04)
+- **Merged into `main` (fast-forward to 12cf9ed), built, and the shop restarted with `start-shop.bat` at 15:04 (owner's yes).** `/api/own-bills/deleted` answers 401 both locally and through the tunnel, so the route is live. One cloudflared is running.
 - **What it does:**
   - An admin presses **Delete bill** on one of our own bills, at the desk or in Bill history. A confirm box asks for an optional reason.
   - The bill and all its versions are removed, and the ticket goes back to **Approved**.
