@@ -193,3 +193,114 @@ for (const kind of ['labor', 'part'] as const) {
     await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('');
   });
 }
+
+/** Opens ticket `t` on `page`, signed in as the admin in its own context. */
+async function openSame(page: Page, t: Ticket): Promise<void> {
+  await signIn(page.context().request, 'admin', 'Owner Test');
+  await page.goto('/admin');
+  await page.locator('#board .card', { hasText: t.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+}
+
+for (const [what, line, kind, saved] of [
+  ['price 10 and labor 0', { price: '10.00', labor: '0.00' }, 'PART', [1, 10, null]],
+  ['price 0 and labor 50', { price: '0.00', labor: '50.00' }, 'LABOR', [1, null, 50]],
+  ['price 0 and labor 0', { price: '0.00', labor: '0.00' }, 'PART', [1, 0, null]],
+] as const) {
+  test(`a stored line with ${what} is one ${kind} row, and the totals stay after Save`, async ({ page }) => {
+    const t = await openTicket(page, { lines: [{ desc: 'TEST PADS', qty: 1, ...line }] });
+    const want = (await stored(page, t.id)).totals;
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).locator('.kind')).toHaveText(kind);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#saved')).toHaveText('Saved.');
+    const after = await stored(page, t.id);
+    expect(after.lines.map((l) => [l['qty'], l['price'], l['labor']])).toEqual([saved]);
+    expect(after.totals).toEqual(want);
+    await expect(rows(page)).toHaveCount(1);
+  });
+}
+
+test('a stored Labor line keeps its qty when saved, and a stale save does not list it as changed', async ({ page, browser }) => {
+  const t = await openTicket(page, { lines: [{ desc: 'TEST LABOR', qty: 3, price: null, labor: '50.00' }] });
+  const want = (await stored(page, t.id)).totals;
+  await expect(rows(page).locator('.kind')).toHaveText('LABOR');
+  await expect(page.locator('#tLabor')).toHaveText('$50.00');
+  await page.locator('#t-first').fill('JANET'); // the desk is typing ...
+  const other = await browser.newContext();
+  await signIn(other.request, 'admin', 'Owner Test');
+  const cur = await stored(page, t.id); // ... while another device saves the ticket
+  expect((await other.request.post(`/api/tickets/${t.id}`, { data: { version: cur.version, request: 'TEST NOTE' } })).status()).toBe(200);
+  await other.close();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#unsaved')).toBeVisible();
+  await expect(page.locator('#unsaved')).toContainText('First name: JANET');
+  await expect(page.locator('#unsaved')).not.toContainText('Lines:'); // the qty-3 labor line is unchanged
+  await page.getByRole('button', { name: 'Put my changes back' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  const after = await stored(page, t.id);
+  expect(after.lines.map((l) => [l['qty'], l['price'], l['labor']])).toEqual([[3, null, 50]]);
+  expect(after.totals).toEqual(want);
+});
+
+test('Update suggested prices on a Labor row: stale after a make change, refreshed, hidden once typed over', async ({ page }) => {
+  const seen: URL[] = [];
+  let labor = 90;
+  await page.route('**/api/price-suggestions*', (route: Route) => {
+    seen.push(new URL(route.request().url()));
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...SUGG, labor: { ...SUGG.labor, price: labor } }) });
+  });
+  await openTicket(page);
+  await page.getByRole('button', { name: 'Add labor' }).click();
+  await pick(page);
+  await expect(last(page).locator('.l')).toHaveValue('90.00');
+  const link = page.getByRole('button', { name: /Update suggested prices/ });
+  await expect(link).toHaveCount(0);
+
+  await page.locator('#t-make').fill('Honda');
+  await expect(link).toBeVisible();
+  labor = 95;
+  await link.click();
+  await expect(last(page).locator('.l')).toHaveValue('95.00');
+  expect(seen).toHaveLength(2);
+  expect(seen[1].searchParams.get('make')).toBe('Honda');
+  expect(seen[1].searchParams.get('qty')).toBe('1');
+  await expect(link).toHaveCount(0);
+  await expect(page.locator('#tLabor')).toHaveText('$95.00');
+
+  await page.locator('#t-make').fill('Acura');
+  await expect(link).toBeVisible();
+  await last(page).locator('.l').fill('70.00'); // the desk's own charge: nothing left to update
+  await expect(link).toHaveCount(0);
+});
+
+test('a stale save of a combined line, put back, has one Labor row, not two', async ({ page, browser }) => {
+  const t = await openTicket(page, { lines: [{ desc: 'TEST PADS', qty: 1, price: '100.00', labor: '50.00' }] });
+  await rows(page).nth(0).locator('.p').fill('120.00'); // B: typing, unsaved
+  const ctxA = await browser.newContext();
+  const a = await ctxA.newPage();
+  await openSame(a, t);
+  await a.getByRole('button', { name: 'Save', exact: true }).click(); // A: saved, now split on the server
+  await expect(a.locator('#saved')).toHaveText('Saved.');
+  await ctxA.close();
+  expect((await stored(page, t.id)).lines).toHaveLength(2);
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click(); // B: refused, the version moved on
+  await expect(page.locator('#unsaved')).toBeVisible();
+  await page.getByRole('button', { name: 'Put my changes back' }).click();
+  expect(await rows(page).locator('.kind').allTextContents()).toEqual(['PART', 'LABOR']);
+  await expect(rows(page).nth(0).locator('.p')).toHaveValue('120.00');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  const after = await stored(page, t.id);
+  expect(after.lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([
+    ['TEST PADS', 1, 120, null],
+    ['TEST PADS', 1, null, 50],
+  ]);
+});
+
+test('the line error is announced', async ({ page }) => {
+  await openTicket(page);
+  await expect(page.locator('.ferr[data-for="lines"]')).toHaveAttribute('role', 'status');
+});

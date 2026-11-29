@@ -311,18 +311,34 @@ function lineCents(qty, price, labor) {
   return {parts, labor: l === null ? 0 : l};
 }
 
-// A line is Labor (no part price: a charge, qty 1) or Part (no labor: a qty and a price each). The nulls say which.
-function lineKind(ln) { return ln.price === null || ln.price === undefined ? "labor" : "part"; }
+// More than $0.00 (null, blank and 0 are not)
+function above0(v) { return v !== null && v !== undefined && hundredths(v) > 0; }
 
-// An old line with both a price and a labor charge -> a Part line, then a Labor line with the same description.
-// parts (qty x price) and labor (the charge) stay the same, so the totals and tax do. The new Labor line has
-// id 0 (the server numbers it) and no code: the code stays with the part.
+// A line is Labor (no part price: a charge) or Part (no labor: a qty and a price each). The nulls say which;
+// a stored line whose price is 0 and whose labor is more is Labor, as a $0 side is dropped (see splitLines).
+function lineKind(ln) {
+  return ln.price === null || ln.price === undefined || (hundredths(ln.price) === 0 && above0(ln.labor)) ? "labor" : "part";
+}
+
+// An old line with both a price and a labor charge over $0 -> a Part line, then a Labor line with the same
+// description. A $0 side is dropped instead: price 10 / labor 0 is a Part line, price 0 / labor 50 a Labor line,
+// both 0 one Part line at 0. parts (qty x price) and labor (the charge) stay the same, so the totals and tax do.
+// The new Labor line has id 0 (the server numbers it) and no code: the code stays with the part.
 function splitLines(lines) {
   const set = v => v !== null && v !== undefined;
-  return (lines || []).flatMap(ln => !set(ln.price) || !set(ln.labor) ? [ln] : [
-    {...ln, labor: null},
-    {desc: ln.desc, qty: 1, price: null, labor: ln.labor, code: "", id: 0},
-  ]);
+  return (lines || []).flatMap(ln => {
+    if (!set(ln.price) || !set(ln.labor)) return [ln];
+    if (above0(ln.price) && above0(ln.labor)) {
+      return [{...ln, labor: null}, {desc: ln.desc, qty: 1, price: null, labor: ln.labor, code: "", id: 0}];
+    }
+    return [above0(ln.labor) ? {...ln, price: null} : {...ln, labor: null}];
+  });
+}
+
+// The Labor lines splitLines made (id 0) -> [{desc, labor}], to know them again once another device saved them
+function splitSiblings(lines) {
+  return splitLines(lines).filter(ln => ln.id === 0 && ln.price === null && !(lines || []).includes(ln))
+    .map(ln => ({desc: squash(ln.desc), labor: hundredths(ln.labor)}));
 }
 
 function age(iso) {
@@ -701,7 +717,7 @@ function loadTicket(t) {
         el("th", {class: "num", text: "Labor"}), el("th", {class: "num", text: "Line total"}), ed ? el("th", {}, el("span", {class: "vh", text: "Remove"})) : null)),
       tbody),
     (t.lines || []).length || ed ? null : el("div", {class: "empty", text: "No lines yet."}),
-    el("div", {class: "ferr", "data-for": "lines"}),
+    el("div", {class: "ferr", "data-for": "lines", role: "status", "aria-live": "polite"}),
     ed ? el("div", {class: "actions"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
       el("button", {type: "button", class: "light", text, onclick: () => {  // the kind first, then the description
         const row = lineRow({desc: "", qty: 1, price: null, labor: null, code: "", id: 0}, true, kind);
@@ -775,6 +791,7 @@ function lineRow(ln, ed, kind = lineKind(ln)) {
   const tr = el("tr", {class: "k-" + kind});
   tr.dataset.kind = kind;
   tr.dataset.id = ln.id || 0;
+  if (kind === "labor") tr.dataset.qty = fmtCell(ln.qty ?? 1, false) || "1";  // no box, but a stored qty goes back as it was
   tr.dataset.code = ln.code || "";
   tr.dataset.codeDesc = squash(ln.desc);  // the description the code came with
   const total = el("td", {class: "num lt"});
@@ -1016,7 +1033,7 @@ function readForm() {
   body.lines = [...v.querySelectorAll("#tLines tr")].map(tr => {
     const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d")};
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
-                                      : {...base, qty: 1, price: null, labor: g(".l")};         // a Labor line: qty 1, no price
+                                      : {...base, qty: tr.dataset.qty || 1, price: null, labor: g(".l")};  // Labor: no price
   });
   return body;
 }
@@ -1075,7 +1092,7 @@ function changesMade(typed, base) {
   for (const k of Object.keys(LABELS)) if (k in typed && !same(k, typed[k], base[k])) fields[k] = typed[k];
   const key = ln => [squash(ln.desc), hundredths(ln.qty === "" ? 1 : ln.qty), hundredths(ln.price ?? ""), hundredths(ln.labor ?? "")].join("|");
   const linesChanged = typed.lines.map(key).join("~") !== splitLines(base.lines).map(key).join("~");  // as the desk showed them
-  return {fields, lines: linesChanged ? typed.lines : null, had: (base.lines || []).map(ln => ln.id)};
+  return {fields, lines: linesChanged ? typed.lines : null, had: (base.lines || []).map(ln => ln.id), sibs: splitSiblings(base.lines)};
 }
 
 function showUnsaved(ch, t) {
@@ -1101,7 +1118,12 @@ function reapply(ch) {  // only what the desk changed, on top of the other devic
   }
   if (ch.lines) {  // the desk's lines, plus any the other device added meanwhile (ids the desk never saw)
     const mine = new Set(ch.lines.map(ln => Number(ln.id) || 0));
-    const added = (S.cur.lines || []).filter(ln => !ch.had.includes(ln.id) && !mine.has(ln.id));
+    const sibs = [...ch.sibs];  // the Labor half of a combined line the desk split, saved split by the other device
+    const sibling = ln => {      // too: the desk's lines already have it (as typed), so it isn't added again
+      const i = ln.price === null ? sibs.findIndex(x => x.desc === squash(ln.desc) && x.labor === hundredths(ln.labor)) : -1;
+      return i >= 0 && !!sibs.splice(i, 1);
+    };
+    const added = (S.cur.lines || []).filter(ln => !ch.had.includes(ln.id) && !mine.has(ln.id) && !sibling(ln));
     $("tLines").replaceChildren(...ch.lines.map(ln => lineRow(ln, true)), ...splitLines(added).map(ln => lineRow(ln, true)));
     tError("Your lines are back" + (added.length ? ", with " + added.length + " the other device added" : "") +
            ". Lines the other device changed or removed now show your version — check them before saving.");
