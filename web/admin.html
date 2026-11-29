@@ -72,6 +72,9 @@ col.c-qty{width:80px}
 col.c-money{width:110px}
 col.c-total{width:100px}
 col.c-del{width:56px}
+td .kind{display:inline-block;margin:0 0 3px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
+td .kind.part{background:#dbe7fb;color:#1f3f7a}
+td .kind.labor{background:#fde8cf;color:#6b3a00}
 td .x{min-width:48px;padding:10px;background:#eee;color:#900}
 td .code{display:block;font-size:13px;color:#666;margin-top:2px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -306,6 +309,20 @@ function lineCents(qty, price, labor) {
   if (Number.isNaN(q) || q === 0) return {parts: NaN, labor: NaN};
   const parts = p === null ? 0 : Number.isNaN(p) ? NaN : Math.floor((q * p + 50) / 100);  // qty x price, half-up
   return {parts, labor: l === null ? 0 : l};
+}
+
+// A line is Labor (no part price: a charge, qty 1) or Part (no labor: a qty and a price each). The nulls say which.
+function lineKind(ln) { return ln.price === null || ln.price === undefined ? "labor" : "part"; }
+
+// An old line with both a price and a labor charge -> a Part line, then a Labor line with the same description.
+// parts (qty x price) and labor (the charge) stay the same, so the totals and tax do. The new Labor line has
+// id 0 (the server numbers it) and no code: the code stays with the part.
+function splitLines(lines) {
+  const set = v => v !== null && v !== undefined;
+  return (lines || []).flatMap(ln => !set(ln.price) || !set(ln.labor) ? [ln] : [
+    {...ln, labor: null},
+    {desc: ln.desc, qty: 1, price: null, labor: ln.labor, code: "", id: 0},
+  ]);
 }
 
 function age(iso) {
@@ -672,7 +689,7 @@ function loadTicket(t) {
 
   // lines
   const tbody = el("tbody", {id: "tLines"});
-  for (const ln of t.lines || []) tbody.append(lineRow(ln, ed));
+  for (const ln of splitLines(t.lines)) tbody.append(lineRow(ln, ed));  // an old combined line: saved split next time
   const tot = t.totals || {};
   parts.push(el("div", {class: "box"},
     el("h2", {text: "Lines"}),
@@ -685,10 +702,11 @@ function loadTicket(t) {
       tbody),
     (t.lines || []).length || ed ? null : el("div", {class: "empty", text: "No lines yet."}),
     el("div", {class: "ferr", "data-for": "lines"}),
-    ed ? el("div", {class: "actions"}, el("button", {type: "button", class: "light", text: "Add line", onclick: () => {
-      const row = lineRow({desc: "", qty: 1, price: null, labor: null, code: "", id: 0}, true);
-      $("tLines").append(row); markDirty(); recalc(); row.querySelector("input").focus();
-    }})) : null,
+    ed ? el("div", {class: "actions"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
+      el("button", {type: "button", class: "light", text, onclick: () => {  // the kind first, then the description
+        const row = lineRow({desc: "", qty: 1, price: null, labor: null, code: "", id: 0}, true, kind);
+        $("tLines").append(row); markDirty(); recalc(); row.querySelector(".d").focus();
+      }}))) : null,
     el("div", {class: "totals"},
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
@@ -742,45 +760,49 @@ function fmtCell(v, money2) {
   return String(v);  // typed text put back after a refused save
 }
 
-function lineRow(ln, ed) {
-  const tr = el("tr", {});
+// A line box's text; "" when the row's kind has no such box (a Labor row has no qty or price, a Part row no labor)
+function boxVal(tr, c) { const b = tr.querySelector(c); return b ? b.value : ""; }
+function rowCents(tr) { return lineCents(boxVal(tr, ".q"), boxVal(tr, ".p"), boxVal(tr, ".l")); }
+
+// The boxes a row's kind has, with the suggestion key each fills: Part -> price, Labor -> the labor charge
+const KIND = {
+  part: {tag: "PART", box: ".p", auto: "autoP", catalog: "part_price", sugg: "part", label: "Part"},
+  labor: {tag: "LABOR", box: ".l", auto: "autoL", catalog: "labor_price", sugg: "labor", label: "Labor"},
+};
+
+function lineRow(ln, ed, kind = lineKind(ln)) {
+  const K = KIND[kind];
+  const tr = el("tr", {class: "k-" + kind});
+  tr.dataset.kind = kind;
   tr.dataset.id = ln.id || 0;
   tr.dataset.code = ln.code || "";
   tr.dataset.codeDesc = squash(ln.desc);  // the description the code came with
   const total = el("td", {class: "num lt"});
   const code = el("span", {class: "code"});
   const showCode = () => { code.textContent = tr.dataset.code ? "Code " + tr.dataset.code : ""; code.hidden = !tr.dataset.code; };
-  const paint = () => {
-    const c = lineCents(tr.querySelector(".q").value, tr.querySelector(".p").value, tr.querySelector(".l").value);
-    total.textContent = centsText(c.parts + c.labor);
-  };
+  const paint = () => { const c = rowCents(tr); total.textContent = centsText(c.parts + c.labor); };
   const upd = () => { paint(); if (ed) recalc(); if (tr.suggRefresh) tr.suggRefresh(); };
   const desc = el("input", {class: "d", value: ln.desc || "", readOnly: !ed, autocomplete: "off", "aria-label": "Description",
     list: ed ? "part-list" : null, ...NAMEISH,
     oninput: () => {  // a different description is no longer that catalog part
-      const p = tr.querySelector(".p"), l = tr.querySelector(".l");
+      const box = tr.querySelector(K.box);
       const h = PARTS.get(squash(desc.value));
       if (tr.dataset.code && squash(desc.value) !== tr.dataset.codeDesc) {
         tr.dataset.code = ""; showCode(); suggDrop(tr);
-        for (const [box, k] of [[p, "autoP"], [l, "autoL"]]) {  // prices that part brought go with it; typed ones stay
-          if (tr.dataset[k] && box.value === tr.dataset[k]) box.value = "";
-          delete tr.dataset[k];
-        }
+        if (tr.dataset[K.auto] && box.value === tr.dataset[K.auto]) box.value = "";  // a price that part brought goes
+        delete tr.dataset[K.auto];                                                    // with it; a typed one stays
         if (!h) upd();
       }
       if (!h) return partHints(desc.value);
       const same = tr.dataset.code === h.code && tr.dataset.codeDesc === squash(h.description);  // already this part
-      tr.dataset.code = h.code; tr.dataset.codeDesc = squash(h.description);  // a parts.csv part: its code, and its
-      const put = (box, k, v) => {                                             // prices where the desk typed none
-        if (!v || (box.value.trim() && box.value !== tr.dataset[k])) return;  // 0 stays blank: a labor-only line
-        box.value = tr.dataset[k] = v.toFixed(2);
-      };
-      put(p, "autoP", h.part_price); put(l, "autoL", h.labor_price);
-      showCode(); upd();
+      tr.dataset.code = h.code; tr.dataset.codeDesc = squash(h.description);  // a parts.csv part: its code, and the
+      const v = h[K.catalog];                                                  // row kind's price where none was typed
+      if (v && !(box.value.trim() && box.value !== tr.dataset[K.auto])) box.value = tr.dataset[K.auto] = v.toFixed(2);
+      showCode(); upd();                                                       // (0 stays blank)
       if (!same) suggest(tr);  // a code was just picked: ask for the shop's usual prices, once
     }});
   const link = el("button", {type: "button", text: "Update suggested prices", onclick: () => suggest(tr)});
-  const untouched = () => [["autoP", ".p"], ["autoL", ".l"]].some(([k, c]) => tr.dataset[k] && tr.querySelector(c).value === tr.dataset[k]);
+  const untouched = () => !!tr.dataset[K.auto] && tr.querySelector(K.box).value === tr.dataset[K.auto];
   const showLink = () => {  // only while some box still holds a suggestion and the car or qty has moved on
     link.hidden = !(tr.suggStaleNow && untouched());
     link.setAttribute("aria-label", "Update suggested prices for " + (desc.value.trim() || "this line"));
@@ -791,11 +813,12 @@ function lineRow(ln, ed) {
     autocomplete: "off", oninput: on || upd, "aria-label": label}));
   link.hidden = true;
   tr.suggLink = link;  // lives in the line's .sugg, which exists only while there is a suggestion to show
+  const part = kind === "part";
   tr.append(
-    el("td", {}, desc, code),
-    cell("q", fmtCell(ln.qty, false), "Quantity", () => { tr.suggStale(); upd(); }),
-    cell("p", fmtCell(ln.price, true), "Price"),
-    cell("l", fmtCell(ln.labor, true), "Labor"),
+    el("td", {}, el("span", {class: "kind " + kind, text: K.tag}), desc, code),
+    part ? cell("q", fmtCell(ln.qty, false), "Quantity", () => { tr.suggStale(); upd(); }) : el("td", {}),
+    part ? cell("p", fmtCell(ln.price, true), "Price") : el("td", {}),
+    part ? el("td", {}) : cell("l", fmtCell(ln.labor, true), "Labor"),
     total);
   if (ed) tr.append(el("td", {}, el("button", {type: "button", class: "x", text: "✕", "aria-label": "Remove line",
     onclick: () => { suggDrop(tr); tr.remove(); markDirty(); recalc(); }})));
@@ -836,7 +859,8 @@ function suggDrop(tr) {
 
 async function suggest(tr) {
   if (S.suggGone || !tr.isConnected || !tr.dataset.code) return;
-  const q = tr.querySelector(".q").value.trim();
+  const K = KIND[tr.dataset.kind];
+  const q = tr.querySelector(".q") ? tr.querySelector(".q").value.trim() : "1";  // a Labor line is qty 1
   const qty = /^[0-9]+(\.[0-9]+)?$/.test(q) ? Number(q) : NaN;
   if (!(qty > 0 && qty <= 10000)) return;  // nothing sensible to ask; the prices stay
   const f = n => ($("t-" + n) ? $("t-" + n).value.trim() : "");
@@ -846,7 +870,7 @@ async function suggest(tr) {
   if (f("make")) params.set("make", f("make"));
   if (f("model")) params.set("model", f("model"));
   params.set("qty", String(qty));
-  const key = () => [tr.querySelector(".q").value.trim(), f("year"), f("make"), f("model")].join("|");
+  const key = () => [boxVal(tr, ".q").trim(), f("year"), f("make"), f("model")].join("|");
   const sent = key();  // what this request was built from; a change before the reply must still offer Update
   const code = tr.dataset.code, seq = (tr.suggSeq = (tr.suggSeq || 0) + 1);
   if (tr.suggCtl) tr.suggCtl.abort();  // one request per line: the newer one wins
@@ -860,18 +884,16 @@ async function suggest(tr) {
   if (seq !== tr.suggSeq || !tr.isConnected || tr.dataset.code !== code) return;  // the line moved on
   tr.suggCtl = null;
   const d = r.data || {};
-  const got = [["Part", d.part, ".p", "autoP"], ["Labor", d.labor, ".l", "autoL"]].filter(g => goodSugg(g[1]));
-  if (!got.length) return;
-  for (const [, s, c, k] of got) {
-    const box = tr.querySelector(c);
-    if (box.value.trim() && box.value !== tr.dataset[k]) continue;  // typed or changed by the desk: never filled
-    if (s.price > 0) box.value = tr.dataset[k] = s.price.toFixed(2);
-  }
+  const s = d[K.sugg];  // only the row kind's price: a Part line's part price, a Labor line's labor
+  if (!goodSugg(s)) return;
+  const box = tr.querySelector(K.box);
+  const mine = box.value.trim() && box.value !== tr.dataset[K.auto];  // typed or changed by the desk: never filled
+  if (!mine && s.price > 0) box.value = tr.dataset[K.auto] = s.price.toFixed(2);
   if (tr.suggBox) tr.suggBox.remove();
-  tr.suggBox = el("div", {class: "sugg"}, got.map(([label, s]) => el("div", {text: suggText(label, s)})), tr.suggLink);
+  tr.suggBox = el("div", {class: "sugg"}, el("div", {text: suggText(K.label, s)}), tr.suggLink);
   tr.firstElementChild.append(tr.suggBox);
   tr.suggHas = true; tr.suggStaleNow = key() !== sent;
-  tr.querySelector(".p").dispatchEvent(new Event("input", {bubbles: true}));  // totals, and the unsaved mark
+  box.dispatchEvent(new Event("input", {bubbles: true}));  // totals, and the unsaved mark
 }
 
 // parts.csv hints under a line's description: typed text -> matching parts (as on the mechanic's phone)
@@ -895,7 +917,7 @@ function partHints(text) {
 function recalc() {  // live Parts / Labor / Total from the typed lines, each line rounded like the server
   let parts = 0, labor = 0;
   for (const tr of document.querySelectorAll("#tLines tr")) {
-    const c = lineCents(tr.querySelector(".q").value, tr.querySelector(".p").value, tr.querySelector(".l").value);
+    const c = rowCents(tr);
     parts += c.parts; labor += c.labor;
   }
   if (!$("tParts")) return;
@@ -955,6 +977,7 @@ async function saveDeposits(change) {
   const t = S.cur, withEdits = S.dirty && editable(t);
   const body = withEdits ? {...readForm(), deposits: change(t.deposits || [])} : {version: t.version, deposits: change(t.deposits || [])};
   clearTicketErrors();
+  if (withEdits && !linesCharged()) return null;
   const r = await post("/api/tickets/" + t.id, body,
     withEdits ? null : fresh => fresh.status === "filled" ? null : {version: fresh.version, deposits: change(fresh.deposits || [])});
   if (!r) return null;
@@ -991,10 +1014,26 @@ function readForm() {
   if (mech && mech.value) body.mechanic = mech.value;
   for (const [k] of TEXTS) body[k] = v.querySelector("#t-" + k).value;
   body.lines = [...v.querySelectorAll("#tLines tr")].map(tr => {
-    const g = c => tr.querySelector(c).value;
-    return {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d"), qty: g(".q"), price: g(".p"), labor: g(".l")};
+    const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d")};
+    return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
+                                      : {...base, qty: 1, price: null, labor: g(".l")};         // a Labor line: qty 1, no price
   });
   return body;
+}
+
+// Every line needs its charge: a Part line its price (0 is fine), a Labor line its labor. A blank one is marked and
+// focused, and nothing is sent: a line with neither a price nor a labor charge is never saved.
+function linesCharged() {
+  const v = $("viewTicket");
+  for (const [i, tr] of [...v.querySelectorAll("#tLines tr")].entries()) {
+    const box = tr.querySelector(KIND[tr.dataset.kind].box);
+    if (!box || box.value.trim()) continue;
+    v.querySelector('.ferr[data-for="lines"]').textContent = "Line " + (i + 1) + ": " +
+      (tr.dataset.kind === "part" ? "type the part price (0 if none)." : "type the labor charge.");
+    box.focus();
+    return false;
+  }
+  return true;
 }
 
 function clearTicketErrors() {
@@ -1035,7 +1074,7 @@ function changesMade(typed, base) {
   const fields = {};
   for (const k of Object.keys(LABELS)) if (k in typed && !same(k, typed[k], base[k])) fields[k] = typed[k];
   const key = ln => [squash(ln.desc), hundredths(ln.qty === "" ? 1 : ln.qty), hundredths(ln.price ?? ""), hundredths(ln.labor ?? "")].join("|");
-  const linesChanged = typed.lines.map(key).join("~") !== (base.lines || []).map(key).join("~");
+  const linesChanged = typed.lines.map(key).join("~") !== splitLines(base.lines).map(key).join("~");  // as the desk showed them
   return {fields, lines: linesChanged ? typed.lines : null, had: (base.lines || []).map(ln => ln.id)};
 }
 
@@ -1063,7 +1102,7 @@ function reapply(ch) {  // only what the desk changed, on top of the other devic
   if (ch.lines) {  // the desk's lines, plus any the other device added meanwhile (ids the desk never saw)
     const mine = new Set(ch.lines.map(ln => Number(ln.id) || 0));
     const added = (S.cur.lines || []).filter(ln => !ch.had.includes(ln.id) && !mine.has(ln.id));
-    $("tLines").replaceChildren(...ch.lines.map(ln => lineRow(ln, true)), ...added.map(ln => lineRow(ln, true)));
+    $("tLines").replaceChildren(...ch.lines.map(ln => lineRow(ln, true)), ...splitLines(added).map(ln => lineRow(ln, true)));
     tError("Your lines are back" + (added.length ? ", with " + added.length + " the other device added" : "") +
            ". Lines the other device changed or removed now show your version — check them before saving.");
   }
@@ -1127,6 +1166,7 @@ let savedTimer = 0;
 async function save(quiet) {
   if (!S.cur || !editable(S.cur)) return S.cur;
   clearTicketErrors();
+  if (!linesCharged()) return null;
   const body = readForm();
   if (!S.cur.id) { delete body.version; body.token = S.cur.token; }  // new: created as typed, lines and all
   const t = await post(S.cur.id ? "/api/tickets/" + S.cur.id : "/api/tickets", body);
@@ -1519,7 +1559,7 @@ async function openFix(no) {
 
 // Save & reprint: a new revision of the bill, the same number and date, then its print page in a new tab
 async function fixSave() {
-  if (S.busy || !fixing(S.cur) || !readyToBill()) return;
+  if (S.busy || !fixing(S.cur) || !readyToBill() || !linesCharged()) return;
   const {no, id} = S.fix;
   let tab = blankTab(), done = false;
   try {

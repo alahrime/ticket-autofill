@@ -36,7 +36,7 @@ async function openTicket(page: Page): Promise<void> {
   await page.goto('/admin');
   await page.locator('#board .card', { hasText: t.last }).click();
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
-  await page.getByRole('button', { name: 'Add line' }).click();
+  await page.getByRole('button', { name: 'Add part' }).click();
 }
 
 const row = (page: Page) => page.locator('#tLines tr').last();
@@ -49,16 +49,20 @@ async function pick(page: Page, name = 'FRONT BRAKE PADS'): Promise<void> {
   await d.fill(name);
 }
 
-test('picking a part fills price and labor from history and says where they come from', async ({ page }) => {
+test('picking a part fills its row kind from history and says where it comes from', async ({ page }) => {
   const seen = await stub(page, { part: PART, labor: LABOR });
   await openTicket(page);
   await pick(page);
   await expect(row(page).locator('.p')).toHaveValue('50.00');
+  await expect(row(page).locator('.sugg')).toContainText('Part: from 14 jobs · 2017–2021 HONDA HR-V · last 2 yrs: $45.00–$55.00');
+  await expect(row(page).locator('.sugg')).not.toContainText('Labor:');
+  await page.getByRole('button', { name: 'Add labor' }).click();
+  await pick(page);
   await expect(row(page).locator('.l')).toHaveValue('90.00');
-  const sugg = row(page).locator('.sugg');
-  await expect(sugg).toContainText('Part: from 14 jobs · 2017–2021 HONDA HR-V · last 2 yrs: $45.00–$55.00');
-  await expect(sugg).toContainText('Labor: from 1 job · any HONDA · all time: $80.00–$100.00');
-  expect(seen).toHaveLength(1);
+  await expect(row(page).locator('.sugg')).toContainText('Labor: from 1 job · any HONDA · all time: $80.00–$100.00');
+  await expect(row(page).locator('.sugg')).not.toContainText('Part:');
+  expect(seen).toHaveLength(2);
+  expect(seen[1].searchParams.get('qty')).toBe('1'); // a Labor line is qty 1
   expect(seen[0].searchParams.get('code')).toBe('FBP');
   expect(seen[0].searchParams.get('qty')).toBe('1');
   expect(seen[0].searchParams.get('year')).toBe('2019');
@@ -88,12 +92,14 @@ test('the request carries the qty; a bad year is left out and a bad qty skips th
   expect(seen).toHaveLength(1); // qty 0: nothing sent
 });
 
-test('a labor price typed first stays; the price fills', async ({ page }) => {
+test('a labor charge typed first stays', async ({ page }) => {
   await stub(page, { part: PART, labor: LABOR });
   await openTicket(page);
+  await page.getByRole('button', { name: 'Remove line' }).click();
+  await page.getByRole('button', { name: 'Add labor' }).click();
   await row(page).locator('.l').fill('33.00');
   await pick(page);
-  await expect(row(page).locator('.p')).toHaveValue('50.00');
+  await expect(row(page).locator('.sugg')).toContainText('Labor:');
   await expect(row(page).locator('.l')).toHaveValue('33.00');
 });
 
@@ -102,7 +108,7 @@ test('a late reply leaves a box the desk typed in', async ({ page }) => {
   await openTicket(page);
   await pick(page);
   await row(page).locator('.p').fill('61.25');
-  await expect(row(page).locator('.l')).toHaveValue('90.00', { timeout: 5000 });
+  await expect(row(page).locator('.sugg')).toContainText('Part:', { timeout: 5000 });
   await expect(row(page).locator('.p')).toHaveValue('61.25');
 });
 
@@ -122,14 +128,12 @@ test('changing the make offers Update suggested prices, and nothing changes unti
   const seen2 = await stub(page, { part: { ...PART, price: 52.5 }, labor: null });
   await link.click();
   await expect(row(page).locator('.p')).toHaveValue('52.50');
-  await expect(row(page).locator('.l')).toHaveValue('90.00');
   expect(seen2[0].searchParams.get('make')).toBe('Honda');
   await expect(link).toHaveCount(0);
 
-  await row(page).locator('.q').fill('3'); // labor depends on qty
+  await row(page).locator('.q').fill('3'); // the price depends on qty
   await expect(link).toBeVisible();
-  await row(page).locator('.p').fill('1.00');
-  await row(page).locator('.l').fill('2.00'); // both touched: nothing left to update
+  await row(page).locator('.p').fill('1.00'); // touched: nothing left to update
   await expect(link).toHaveCount(0);
 });
 
@@ -139,7 +143,7 @@ for (const status of [404, 500]) {
     await openTicket(page);
     await pick(page);
     await expect(row(page).locator('.p')).toHaveValue('100.00');
-    await expect(row(page).locator('.l')).toHaveValue('100.00');
+    await expect(row(page).locator('.l')).toHaveCount(0); // a Part line: no labor box
     await page.waitForTimeout(500);
     await expect(row(page).locator('.sugg')).toHaveCount(0);
     await expect(page.locator('#flash')).toBeHidden();
@@ -154,8 +158,7 @@ test('saving stores the prices shown', async ({ page }) => {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#saved')).toHaveText('Saved.');
   await expect(row(page).locator('.p')).toHaveValue('50.00');
-  await expect(row(page).locator('.l')).toHaveValue('90.00');
-  await expect(row(page).locator('.lt')).toHaveText('$140.00');
+  await expect(row(page).locator('.lt')).toHaveText('$50.00');
 });
 
 test('removing a line drops its suggestion and a late reply', async ({ page }) => {

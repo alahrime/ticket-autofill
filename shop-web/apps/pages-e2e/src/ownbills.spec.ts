@@ -160,17 +160,15 @@ test.describe('own billing on', () => {
     await page.locator('#t-mechanic').selectOption('Al Fixit');
     await expect(page.getByRole('button', { name: 'Send to InvoMax' })).toHaveCount(0);
     await expect(page.locator('#viewTicket')).not.toContainText(/\bnull\b/); // no stray "null" in the action row
-    for (const [desc, qty, price, labor] of [
-      ['TEST PART XKS', '1', '100.00', ''],
-      ['TEST LABOR XKS', '1', '', '50.00'],
-    ]) {
-      await page.getByRole('button', { name: 'Add line' }).click();
-      const row = page.locator('#tLines tr').last();
-      await row.locator('.d').fill(desc as string);
-      await row.locator('.q').fill(qty as string);
-      await row.locator('.p').fill(price as string);
-      await row.locator('.l').fill(labor as string);
-    }
+    await page.getByRole('button', { name: 'Add part' }).click();
+    const partRow = page.locator('#tLines tr').last();
+    await partRow.locator('.d').fill('TEST PART XKS');
+    await partRow.locator('.q').fill('1');
+    await partRow.locator('.p').fill('100.00');
+    await page.getByRole('button', { name: 'Add labor' }).click();
+    const laborRow = page.locator('#tLines tr').last();
+    await laborRow.locator('.d').fill('TEST LABOR XKS');
+    await laborRow.locator('.l').fill('50.00');
 
     // 2. Approve & print: saved, InvoMax checked, the first number asked once
     await page.getByRole('button', { name: 'Approve & print' }).click();
