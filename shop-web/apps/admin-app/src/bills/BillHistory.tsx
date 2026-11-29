@@ -1,10 +1,18 @@
 // /bills: the tickets that still need their bill, then every bill and filled ticket searched by tag, name,
 // phone, VIN and dates, 50 a page. The filters, the page and the open row live in the URL query, so Back,
-// reload and a shared link all show the same thing. A row opens beside the table (below it on a phone).
+// reload and a shared link all show the same thing. A row opens beside the table (below it on a phone). At the
+// bottom, the notes our deleted bills left (own billing only).
 import { keepPreviousData } from '@tanstack/react-query';
 import { type FormEvent, useId, useMemo, useState } from 'react';
-import { type BillRow, type ListInvoices200, type ListInvoicesParams, useListInvoices } from '@shop/api-client';
-import { errorText, money } from '../lib/format';
+import {
+  type BillRow,
+  type ListInvoices200,
+  type ListInvoicesParams,
+  type OwnBillDeletions,
+  useGetDeletedOwnBills,
+  useListInvoices,
+} from '@shop/api-client';
+import { errorText, money, when } from '../lib/format';
 import { useQueryState } from '../lib/useQueryState';
 import { BillDetail } from './BillDetail';
 import { NeedsBill } from './NeedsBill';
@@ -161,12 +169,52 @@ function Results({
   );
 }
 
+/** The deleted bills' notes, newest first; nothing while there are none (or own billing is off: 404). */
+function DeletedBills() {
+  const id = useId();
+  const q = useGetDeletedOwnBills();
+  const notes = q.isError ? [] : ((q.data?.data as OwnBillDeletions | undefined)?.deletions ?? []);
+  if (!notes.length) return null;
+  return (
+    <section className="list deleted-bills" aria-labelledby={id}>
+      <h2 id={id}>Deleted bills</h2>
+      <div className="table-wrap">
+        <table className="notes">
+          <thead>
+            <tr>
+              <th scope="col">Bill</th>
+              <th scope="col">Deleted</th>
+              <th scope="col">By</th>
+              <th scope="col" className="num">
+                Total
+              </th>
+              <th scope="col">Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {notes.map((d) => (
+              <tr key={d.invoice_no}>
+                <td>{d.invoice_no}</td>
+                <td>{when(d.deleted_at)}</td>
+                <td>{d.deleted_by}</td>
+                <td className="num">{money(d.total)}</td>
+                <td>{d.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export function BillHistory() {
   const resultsId = useId();
   const [query, setQuery] = useQueryState();
   const params = useMemo(() => paramsOf(query), [query]);
   const openKey = query.get('open');
   const [focusDetail, setFocusDetail] = useState(false);
+  const [flash, setFlash] = useState(''); // "Bill #N deleted ..." after Delete bill
   const q = useListInvoices(params, { query: { placeholderData: keepPreviousData } });
   const list = q.isError ? undefined : (q.data?.data as ListInvoices200 | undefined);
   const page = list?.page ?? 1;
@@ -178,6 +226,7 @@ export function BillHistory() {
     setQuery(patch, { push: true });
   };
   const open = (key: string | null, focus = true): void => {
+    if (key) setFlash('');
     setFocusDetail(focus);
     setQuery({ open: key });
   };
@@ -185,6 +234,9 @@ export function BillHistory() {
 
   return (
     <>
+      <p className="notice" role="status">
+        {flash}
+      </p>
       <NeedsBill onOpen={(key) => open(key)} />
       <section className="search" aria-label="Search">
         <Filters query={query} onSearch={search} />
@@ -223,9 +275,14 @@ export function BillHistory() {
             focus={focusDetail}
             onKeyChange={(k) => open(k, false)}
             onClose={() => open(null, false)}
+            onDeleted={(no) => {
+              setFlash(`Bill #${no} deleted. Its ticket is back in Approved.`);
+              open(null, false);
+            }}
           />
         )}
       </div>
+      <DeletedBills />
     </>
   );
 }

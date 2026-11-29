@@ -405,6 +405,38 @@ th {
   flex-basis: 100%;
   margin: 0;
 }
+button.danger {
+  background: #a11;
+  border-color: #a11;
+  color: #fff;
+}
+/* Delete bill's confirm box, under the bill's buttons */
+.confirm {
+  flex-basis: 100%;
+  padding: 12px 14px;
+  border: 2px solid #a11;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.confirm p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.confirm .actions {
+  margin-top: 10px;
+}
+/* the deleted bills' notes, under the bills */
+.deleted-bills {
+  margin-top: 16px;
+}
+.notes td:nth-child(1),
+.notes td:nth-child(2),
+.notes td:nth-child(4) {
+  white-space: nowrap;
+}
+.notes td:nth-child(5) {
+  overflow-wrap: anywhere;
+}
 .revisions h3 {
   margin: 12px 0 4px;
   font-size: 15px;

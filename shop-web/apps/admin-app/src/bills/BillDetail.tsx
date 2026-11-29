@@ -1,8 +1,10 @@
 // One bill's two sides: our ticket (what the mechanic wrote) and InvoMax's bill (what the customer paid), each
-// with its lines and totals, how they were tied together, and the admin's changes for a ticket of ours.
+// with its lines and totals, how they were tied together, and the admin's changes for a ticket of ours. Our own
+// bill has Reprint, Fix bill (on the desk page) and Delete bill.
 import { useEffect, useId, useRef, useState } from 'react';
 import { type Bill, type BillAfter, type BillBefore, type BillLink, type BillOwn, useGetInvoice } from '@shop/api-client';
-import { errorText, money, phone } from '../lib/format';
+import { errorText, money, phone, when } from '../lib/format';
+import { DeleteBill } from './DeleteBill';
 import { LinkByNumber } from './LinkByNumber';
 import { TypeFinalForm } from './TypeFinalForm';
 import { useBillChanges } from './useBillChanges';
@@ -12,6 +14,8 @@ type Props = {
   /** A change gave the row a new key (a link makes t<id> into im<no>, an unlink the other way). */
   onKeyChange?(key: string): void;
   onClose?(): void;
+  /** Delete bill deleted our bill #no (its ticket is back in approved). */
+  onDeleted?(no: string): void;
   /** Move focus to the heading once it shows (it was opened from the table). */
   focus?: boolean;
 };
@@ -209,9 +213,6 @@ function Changes({ bill, onKeyChange }: { bill: Bill & { before: BillBefore }; o
   );
 }
 
-/** 2026-11-23T14:22:05 -> 2026-11-23 14:22. */
-const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)}`.trim();
-
 /** Our bill's revisions before the latest, each with when and who, to view or print as it was stored. */
 function EarlierRevisions({ own }: { own: BillOwn }) {
   const id = useId();
@@ -241,8 +242,9 @@ function EarlierRevisions({ own }: { own: BillOwn }) {
   );
 }
 
-export function BillDetail({ billKey, onKeyChange, onClose, focus = false }: Props) {
+export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = false }: Props) {
   const headingId = useId();
+  const [gone, setGone] = useState(false); // Delete bill found it deleted already (on another device)
   const heading = useRef<HTMLHeadingElement>(null);
   const q = useGetInvoice(billKey);
   const bill = q.data?.data as Bill | undefined;
@@ -266,6 +268,11 @@ export function BillDetail({ billKey, onKeyChange, onClose, focus = false }: Pro
           </button>
         )}
       </div>
+      {gone && (
+        <p className="warn" role="alert">
+          This bill was deleted.
+        </p>
+      )}
       {q.isPending && <p>Loading…</p>}
       {q.isError && (
         <p className="error" role="alert">
@@ -293,11 +300,25 @@ export function BillDetail({ billKey, onKeyChange, onClose, focus = false }: Pro
             <InvoMaxBill after={bill.after} />
           </div>
           {bill.own?.revisions === 0 && <p className="warn">This bill's saved copy is missing; it can't be reprinted.</p>}
-          {bill.own && bill.own.revisions > 0 && (
-            <p className="changes">
-              <a href={`/bills/${encodeURIComponent(bill.own.invoice_no)}/print`}>Reprint</a>{' '}
-              <a href={`/admin#fix=${encodeURIComponent(bill.own.invoice_no)}`}>Fix bill</a>
-            </p>
+          {bill.own && (
+            <div className="changes">
+              {bill.own.revisions > 0 && (
+                <>
+                  <a href={`/bills/${encodeURIComponent(bill.own.invoice_no)}/print`}>Reprint</a>{' '}
+                  <a href={`/admin#fix=${encodeURIComponent(bill.own.invoice_no)}`}>Fix bill</a>{' '}
+                </>
+              )}
+              {bill.before && (
+                <DeleteBill
+                  no={bill.own.invoice_no}
+                  ticketId={bill.before.ticket_id}
+                  customer={bill.customer.name}
+                  total={bill.after?.total ?? 0}
+                  onDeleted={onDeleted}
+                  onGone={() => setGone(true)}
+                />
+              )}
+            </div>
           )}
           {bill.own && <EarlierRevisions own={bill.own} />}
           {bill.before && !bill.own && bill.link?.source !== 'ours' && <Changes key={bill.key} bill={{ ...bill, before: bill.before }} onKeyChange={onKeyChange} />}

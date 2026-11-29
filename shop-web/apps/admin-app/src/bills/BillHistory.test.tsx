@@ -148,6 +148,81 @@ describe('BillHistory', () => {
     renderWithClient(<BillHistory />);
     expect(await screen.findByRole('alert')).toHaveTextContent('phone must have a digit');
   });
+  describe('Deleted bills', () => {
+    const NOTE = {
+      invoice_no: '9000007',
+      ticket_id: 12,
+      deleted_at: '2026-11-28T15:04:09',
+      deleted_by: 'admin#1',
+      total: 163.95,
+      reason: '<b>no sale</b>',
+    };
+    const withNotes = (deletions: unknown[] | null) => {
+      calls = mockFetch((method, url) => {
+        if (url === '/api/own-bills/deleted') return deletions ? [200, { deletions }] : undefined;
+        if (url === '/api/needs-bill') return [200, { tickets: [] }];
+        if (url.startsWith('/api/invoices')) return [200, list()];
+        return undefined;
+      });
+    };
+
+    it('lists the notes: number, date, who, total and the reason (as text)', async () => {
+      withNotes([NOTE, { ...NOTE, invoice_no: '9000006', reason: '' }]);
+      renderWithClient(<BillHistory />);
+      const section = await screen.findByRole('region', { name: 'Deleted bills' });
+      const table = within(section).getByRole('table');
+      expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Bill', 'Deleted', 'By', 'Total', 'Reason']);
+      const rows = within(table).getAllByRole('row').slice(1);
+      expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+        ['9000007', '2026-11-28 15:04', 'admin#1', '$163.95', '<b>no sale</b>'],
+        ['9000006', '2026-11-28 15:04', 'admin#1', '$163.95', ''],
+      ]);
+      expect(table.querySelector('b')).toBeNull(); // the reason is text, never markup
+    });
+
+    it('is hidden when there are none, or own billing is off (404)', async () => {
+      withNotes([]);
+      const { unmount } = renderWithClient(<BillHistory />);
+      await screen.findByRole('row', { name: /9000001/ });
+      await waitFor(() => expect(callsTo(calls, 'GET', '/api/own-bills/deleted')).toHaveLength(1));
+      expect(screen.queryByRole('region', { name: 'Deleted bills' })).not.toBeInTheDocument();
+      unmount();
+      withNotes(null);
+      renderWithClient(<BillHistory />);
+      await screen.findByRole('row', { name: /9000001/ });
+      await waitFor(() => expect(callsTo(calls, 'GET', '/api/own-bills/deleted')).toHaveLength(1));
+      expect(screen.queryByRole('region', { name: 'Deleted bills' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('deleting the open bill goes back to the list, with "Bill #N deleted"', async () => {
+    const user = userEvent.setup();
+    const ours: Bill = {
+      ...BILL,
+      key: 't12',
+      after: { ...(BILL.after as NonNullable<Bill['after']>), invoice_no: '9000010', source: 'ours' },
+      link: { source: 'ours', linked_by: 'admin#1', linked_at: '2026-11-23T14:22:05', version: 2 },
+      own: { invoice_no: '9000010', revisions: 1, revised_at: null, revised_by: null, history: [] },
+    };
+    calls = mockFetch((method, url) => {
+      if (method === 'DELETE' && url === '/api/own-bills/9000010') return [200, { ticket: { id: 12, status: 'approved', version: 6 } }];
+      if (url === '/api/needs-bill') return [200, { tickets: [] }];
+      if (url === '/api/invoices/t12') return [200, ours];
+      if (url === '/api/tickets/12') return [200, { id: 12, status: 'filled', version: 5 }];
+      if (url.startsWith('/api/invoices')) return [200, list()];
+      return undefined;
+    });
+    window.history.replaceState(null, '', '/bills?tag=xks&open=t12');
+    renderWithClient(<BillHistory />);
+    await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Bill #9000010 deleted. Its ticket is back in Approved.')).toHaveAttribute('role', 'status');
+    expect(window.location.pathname).toBe('/bills');
+    expect(window.location.search).toBe('?tag=xks');
+    expect(screen.queryByRole('region', { name: /Ticket #12/ })).not.toBeInTheDocument();
+  });
+
   it('opening another bill resets the detail: no form, values or alert carried over from the last one', async () => {
     const user = userEvent.setup();
     const ticketRow = (id: number): BillRow => ({ ...ROW, key: `t${id}`, invoice_no: null, ticket_id: id, total: null });

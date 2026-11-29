@@ -32,3 +32,6 @@ export function errorText(e: unknown): string {
   }
   return 'Could not reach the shop server. Check the connection and try again.';
 }
+
+/** 2026-11-23T14:22:05 -> 2026-11-23 14:22. */
+export const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)}`.trim();

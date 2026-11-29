@@ -192,6 +192,15 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   <div class="actions"><button value="delete" class="danger" id="delYes">Delete</button><button value="cancel" class="light" id="delNo" autofocus>Cancel</button></div>
  </form>
 </dialog>
+<dialog id="billDelDlg" aria-labelledby="billDelTitle">
+ <form method="dialog" novalidate>
+  <h2 id="billDelTitle"></h2>
+  <p>The bill is removed from the records and its number is never used again. The ticket goes back to Approved, with its lines and deposits.</p>
+  <label for="billDelWhy">Reason (optional)</label>
+  <input id="billDelWhy" name="reason" maxlength="200" autocomplete="off">
+  <div class="actions"><button value="delete" class="danger" id="billDelYes">Delete</button><button value="cancel" class="light" id="billDelNo" autofocus>Cancel</button></div>
+ </form>
+</dialog>
 <dialog id="numDlg" aria-labelledby="numTitle">
  <form method="dialog" novalidate>
   <h2 id="numTitle"></h2>
@@ -711,8 +720,10 @@ function loadTicket(t) {
       act.append(el("button", {type: "button", class: "go", text: "Mark filled", onclick: markFilled}));
     }
     if (own) act.append(el("button", {type: "button", class: "light", text: "Reprint", onclick: () => reprint(own)}),
-                        el("button", {type: "button", class: "warn", text: "Fix bill", onclick: () => openFix(own)}));
-    // a ticket with our bill is an issued invoice: never deleted (the server refuses it too); Fix bill changes it
+                        el("button", {type: "button", class: "warn", text: "Fix bill", onclick: () => openFix(own)}),
+                        S.ownBilling ? el("button", {type: "button", class: "danger", text: "Delete bill", onclick: ev => deleteBillOpen(own, ev)}) : "");
+    // a ticket with our bill is an issued invoice: never deleted (the server refuses it too); Fix bill changes it,
+    // and Delete bill removes the bill (the ticket goes back to approved)
     if (t.id && t.status !== "deleted" && !own) act.append(el("button", {type: "button", class: "danger", id: "btnDelete", text: "Delete", onclick: deleteOpen}));
   }
   if (act.children.length) parts.push(act);
@@ -1072,18 +1083,19 @@ function setBusy(on) {
 // Every write: sends the version the page last saw. Returns the new ticket or null (error shown, or the desk left).
 // retry(fresh) -> a body to send once more after a 409 with the server's copy, or null to show the conflict.
 // handled(e) -> true when the caller showed that error itself.
-async function post(path, body, retry, handled) {
+// method: "POST" when left out (Delete bill sends a DELETE).
+async function post(path, body, retry, handled, method) {
   if (S.busy || !S.cur) return null;
   const base = S.cur, id = base.id, typed = S.dirty && editable(base) ? readForm() : null;
   setBusy(true);
   try {
     let r;
     try {
-      r = await api("POST", path, body);
+      r = await api(method || "POST", path, body);
     } catch (e) {
       const again = e.status === 409 && e.data && e.data.ticket && retry && onTicket(id) ? retry(e.data.ticket) : null;
       if (!again) throw e;
-      r = await api("POST", path, again);
+      r = await api(method || "POST", path, again);
     }
     S.etag = "";  // next poll fetches the new board
     return onTicket(id) ? r.data : null;
@@ -1236,7 +1248,89 @@ function billFlash(text, no, shown) {
   if (!shown) $("flash").append(" ", el("a", {href: printUrl(no), target: "_blank", rel: "noopener", text: "Print bill #" + no}));
 }
 
-function reprint(no) { window.open(printUrl(no), "_blank", "noopener"); }
+// Reprint: the tab opens in the click; the server is asked first, so a bill deleted on another device says so
+async function reprint(no) {
+  const t = S.cur, tab = blankTab();
+  try {
+    await api("GET", "/api/own-bills/" + encodeURIComponent(no));
+  } catch (e) {
+    closeTab(tab);
+    if (billGoneFor(e, t, no)) return billGone(t.id);
+    if (e.status === 401) return;
+    const text = e.status === 404 ? "There's no bill #" + no + "." : e.message || "Couldn't open the bill";
+    if (t && onTicket(t.id)) tError(text); else flash(text);
+    return;
+  }
+  if (!showPrint(tab, no)) billFlash("Bill #" + no + ".", no, false);
+}
+
+// The bill the desk shows for ticket t is gone (404: deleted on another device, or own billing turned off)
+function billGoneFor(e, t, no) { return e.status === 404 && !!t && !!t.id && S.bills.get(t.id) === no && onTicket(t.id); }
+
+// ... so its buttons go, and the ticket shows as the server has it now (approved, after a delete)
+async function billGone(id) {
+  S.bills.delete(id);
+  S.billAsked.delete(id);
+  try {
+    const r = await api("GET", "/api/tickets/" + id);
+    if (onTicket(id)) loadTicket(r.data);
+  } catch (e) {
+    if (onTicket(id)) loadTicket(S.cur);  // at least without the bill's buttons
+  }
+  if (onTicket(id)) tError("This bill was deleted." + (S.cur.status === "approved" ? " Its ticket is back in Approved." : ""));
+  poll();
+}
+
+// Delete bill's confirm box -> the reason (trimmed; "" for none) when the desk pressed Delete, else null
+function confirmBillDelete(no, t, b, opener) {
+  const dlg = $("billDelDlg"), a = (b && b.bill && b.bill.amounts) || {};
+  $("billDelTitle").textContent = "Delete bill #" + no + " — " + [fullName(t) || "(no name)", money(a.total)].join(", ") + "?";
+  $("billDelWhy").value = "";
+  dlg.returnValue = "";
+  dlg.showModal();
+  $("billDelNo").focus();
+  return new Promise(ok => dlg.addEventListener("close", () => {
+    const back = opener && opener.isConnected ? opener : null;  // a redraw may have removed it
+    if (back) back.focus();
+    ok(dlg.returnValue === "delete" ? $("billDelWhy").value.trim() : null);
+  }, {once: true}));
+}
+$("billDelWhy").addEventListener("keydown", ev => { if (ev.key === "Enter") ev.preventDefault(); });  // Delete needs its own tap
+
+// Delete bill: the bill (its total) from the server, the confirm box, then DELETE with the ticket's version
+async function deleteBillOpen(no, ev) {
+  const t = S.cur, opener = ev && ev.currentTarget;
+  if (!t || !t.id || S.busy) return;
+  let b;
+  try {
+    b = (await api("GET", "/api/own-bills/" + encodeURIComponent(no))).data;
+  } catch (e) {
+    if (billGoneFor(e, t, no)) return billGone(t.id);
+    if (onTicket(t.id) && e.status !== 401) tError(e.message || "Couldn't open the bill");
+    return;
+  }
+  if (S.cur !== t) return;  // redrawn meanwhile: what would be asked about isn't on screen
+  const reason = await confirmBillDelete(no, t, b, opener);
+  if (reason === null) return;
+  if (S.cur !== t) {
+    if (onTicket(t.id)) tError("Changed on another device — check it and press Delete bill again.");
+    return;
+  }
+  clearTicketErrors();
+  let gone = false;
+  const r = await post("/api/own-bills/" + encodeURIComponent(no), reason ? {version: t.version, reason} : {version: t.version}, null, e => {
+    if (e.status === 404) return (gone = true);
+    if (e.status === 409 && !(e.data && e.data.ticket)) { tError(cap(e.message || "Refused")); return true; }  // not filled
+    return false;
+  }, "DELETE");
+  if (gone) return billGone(t.id);
+  if (!r || !r.ticket) return;
+  S.bills.delete(t.id);
+  S.billAsked.delete(t.id);
+  loadTicket(r.ticket);
+  flash("Bill #" + no + " deleted. Its ticket is back in Approved.", "ok");
+  poll();
+}
 
 function billNote(text) { const s = $("saved"); if (s) s.textContent = text; }
 
@@ -1412,7 +1506,9 @@ async function openFix(no) {
     show("ticket");
     loadTicket(r.data);
   } catch (e) {
-    if (n === S.openSeq && e.status !== 401) flash(e.status === 404 ? "There's no bill #" + no + "." : e.message || "Couldn't open the bill");
+    if (n !== S.openSeq) return;
+    if (billGoneFor(e, S.cur, no)) return billGone(S.cur.id);  // the desk's Fix bill, for a bill deleted on another device
+    if (e.status !== 401) flash(e.status === 404 ? "There's no bill #" + no + "." : e.message || "Couldn't open the bill");
   }
 }
 

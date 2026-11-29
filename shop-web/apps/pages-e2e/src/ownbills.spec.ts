@@ -318,6 +318,123 @@ test.describe('own billing on', () => {
     await expect(page.getByRole('button', { name: 'Fix bill' })).toBeVisible();
     await context.close();
   });
+
+  /** Opens t's card (on the board) and bills it with Approve & print -> the bill's number. */
+  async function billAtDesk(context: BrowserContext, page: Page, last: string): Promise<string> {
+    await page.locator('#board .card', { hasText: last }).click();
+    await expect(page.getByRole('button', { name: 'Approve & print' })).toBeVisible();
+    const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await tab.close();
+    return billedAs(page);
+  }
+
+  test('Delete bill at the desk: back in Approved, the number skipped and noted, billed again with a higher one', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const t = await billable(context);
+    const page = await context.newPage();
+    await page.goto('/admin');
+    const no = await billAtDesk(context, page, t.last);
+
+    // Delete bill beside Reprint and Fix bill
+    const row = page.locator('#viewTicket .actions', { has: page.getByRole('button', { name: 'Reprint' }) });
+    await expect(row.getByRole('button', { name: 'Fix bill' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Delete bill' })).toBeVisible();
+
+    // the confirm box: the number, the customer, the total and a reason; Cancel does nothing
+    const got = (await (await context.request.get(`/api/own-bills/${no}`)).json()) as { bill: { amounts: { total: number } } };
+    const total = `$${got.bill.amounts.total.toFixed(2)}`;
+    await page.getByRole('button', { name: 'Delete bill' }).click();
+    const dlg = page.getByRole('dialog', { name: new RegExp(`Delete bill #${no}`) });
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText(t.last);
+    await expect(dlg).toContainText(total);
+    await expect(dlg.getByLabel('Reason (optional)')).toHaveAttribute('maxlength', '200');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await dlg.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dlg).toBeHidden();
+    await expect(page.locator('#viewTicket .status')).toHaveText('filled');
+
+    await page.getByRole('button', { name: 'Delete bill' }).click();
+    await dlg.getByLabel('Reason (optional)').fill('  TEST  ');
+    await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.locator('#flash')).toHaveText(`Bill #${no} deleted. Its ticket is back in Approved.`);
+    await expect(page.locator('#viewTicket .status')).toHaveText('approved');
+    await expect(page.getByRole('button', { name: 'Approve & print' })).toBeVisible();
+    for (const name of ['Reprint', 'Fix bill', 'Delete bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
+    await expect(page.locator('#viewTicket')).not.toContainText(`Billed as #${no}`);
+
+    // the board's Approved column has it
+    await page.locator('#btnBoard').click();
+    await expect(page.locator('#board .col.approved .card', { hasText: t.last })).toBeVisible();
+
+    // Bill history no longer lists the number; Deleted bills does, with the reason
+    const history = await context.newPage();
+    await history.goto(`/bills?name=${t.last}`);
+    await expect(history.getByText(/No bills match|Page 1 of/)).toBeVisible();
+    await expect(history.getByRole('button', { name: `Open bill ${no}` })).toHaveCount(0);
+    const deleted = history.getByRole('region', { name: 'Deleted bills' });
+    await expect(deleted.getByRole('row', { name: new RegExp(no) })).toContainText('TEST');
+    await expect(deleted.getByRole('row', { name: new RegExp(no) })).toContainText(total);
+    await history.close();
+
+    // Approve & print again: a new, higher number
+    await page.locator('#board .col.approved .card', { hasText: t.last }).click();
+    const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await tab.close();
+    const next = await billedAs(page);
+    expect(Number(next)).toBeGreaterThan(Number(no));
+    await context.close();
+  });
+
+  test('Delete bill in Bill history: the confirm box (no axe violations), then back to the list with the note', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const t = await billable(context);
+    const r = await context.request.post(`/api/tickets/${t.id}/bill`, { data: { version: t.version } });
+    expect(r.status(), await r.text()).toBe(201);
+    const { invoice_no: no } = (await r.json()) as { invoice_no: string };
+    const page = await context.newPage();
+    await page.goto(`/bills?name=${t.last}`);
+    await page.getByRole('button', { name: `Open bill ${no}` }).click();
+    await page.getByRole('button', { name: 'Delete bill' }).click();
+    const box = page.getByRole('alertdialog', { name: `Delete bill #${no}?` });
+    await expect(box.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled(); // the ticket's version is in
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await box.getByLabel('Reason (optional)').fill('TEST');
+    await box.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText(`Bill #${no} deleted. Its ticket is back in Approved.`)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/bills\\?name=${t.last}$`));
+    await expect(page.getByRole('region', { name: 'Deleted bills' }).getByRole('row', { name: new RegExp(no) })).toContainText('TEST');
+    const now = (await (await context.request.get(`/api/tickets/${t.id}`)).json()) as { status: string };
+    expect(now.status).toBe('approved');
+    await context.close();
+  });
+
+  test('a bill deleted on another device: Reprint, Fix bill or Delete bill here says so and shows the ticket approved', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const other = await ownContext(browser);
+    const t = await billable(context);
+    const page = await context.newPage();
+    await page.goto('/admin');
+    await page.locator('#board .card', { hasText: t.last }).click();
+    for (const name of ['Reprint', 'Fix bill', 'Delete bill']) {
+      await expect(page.getByRole('button', { name: 'Approve & print' })).toBeVisible();
+      const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+      await tab.close();
+      const no = await billedAs(page);
+      // the other device deletes it; this page still shows the bill (a filled ticket isn't polled)
+      const now = (await (await other.request.get(`/api/tickets/${t.id}`)).json()) as { version: number };
+      const r = await other.request.delete(`/api/own-bills/${no}`, { data: { version: now.version } });
+      expect(r.status(), await r.text()).toBe(200);
+      await page.getByRole('button', { name }).click();
+      await expect(page.locator('#tErr')).toContainText('This bill was deleted');
+      await expect(page.locator('#viewTicket .status')).toHaveText('approved');
+      for (const b of ['Reprint', 'Fix bill', 'Delete bill']) await expect(page.getByRole('button', { name: b })).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect.poll(() => context.pages().filter((p) => !p.isClosed()).length).toBe(1); // Reprint's tab closed again
+    }
+    await other.close();
+    await context.close();
+  });
 });
 
 test('own billing off: no Approve & print, Send to InvoMax stays, #fix= does nothing', async ({ page }) => {
@@ -332,4 +449,18 @@ test('own billing off: no Approve & print, Send to InvoMax stays, #fix= does not
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await expect(page.getByRole('button', { name: 'Send to InvoMax' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve & print' })).toHaveCount(0);
+});
+
+test('own billing off: a filled ticket has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
+  const request = page.context().request;
+  await signIn(request, 'admin', ADMIN);
+  const made = await createTicket(request, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PART XKS', qty: 1, price: 10, labor: 5 }] });
+  const t = await moveTicket(request, made, 'approved');
+  await page.goto('/admin');
+  await page.locator('#board .col.approved .card', { hasText: t.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+  await moveTicket(request, t, 'filled'); // filled in InvoMax, on another device: the page's poll shows it
+  await expect(page.locator('#viewTicket .status')).toHaveText('filled', { timeout: 20_000 });
+  await expect(page.locator('#viewTicket')).toContainText('Filled in InvoMax.');
+  for (const name of ['Delete bill', 'Reprint', 'Fix bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
 });
