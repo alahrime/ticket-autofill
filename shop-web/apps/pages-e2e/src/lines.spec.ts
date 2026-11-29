@@ -304,3 +304,30 @@ test('the line error is announced', async ({ page }) => {
   await openTicket(page);
   await expect(page.locator('.ferr[data-for="lines"]')).toHaveAttribute('role', 'status');
 });
+
+test('a stale save, put back, keeps a new Labor line the other device added beside a combined line it kept', async ({ page, browser }) => {
+  const t = await openTicket(page, { lines: [{ desc: 'TEST PADS', qty: 1, price: '100.00', labor: '50.00' }] });
+  await rows(page).nth(0).locator('.p').fill('120.00'); // B: typing, unsaved
+  const base = await stored(page, t.id);
+  const other = await browser.newContext(); // A: an older page, the line kept combined, and a new Labor line
+  await signIn(other.request, 'admin', 'Owner Test');
+  const r = await other.request.post(`/api/tickets/${t.id}`, {
+    data: { version: base.version, lines: [base.lines[0], { desc: 'TEST PADS', qty: 1, price: null, labor: '50.00' }] },
+  });
+  expect(r.status()).toBe(200);
+  await other.close();
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click(); // B: refused
+  await expect(page.locator('#unsaved')).toBeVisible();
+  await page.getByRole('button', { name: 'Put my changes back' }).click();
+  await expect(page.locator('#tErr')).toContainText('with 1 the other device added');
+  expect(await rows(page).locator('.kind').allTextContents()).toEqual(['PART', 'LABOR', 'LABOR']);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  const after = await stored(page, t.id);
+  expect(after.lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([
+    ['TEST PADS', 1, 120, null],
+    ['TEST PADS', 1, null, 50],
+    ['TEST PADS', 1, null, 50],
+  ]);
+});

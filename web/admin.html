@@ -335,10 +335,11 @@ function splitLines(lines) {
   });
 }
 
-// The Labor lines splitLines made (id 0) -> [{desc, labor}], to know them again once another device saved them
+// The combined lines splitLines splits -> [{parent: its id, desc, labor}], to know their Labor half again once
+// another device saved the line split
 function splitSiblings(lines) {
-  return splitLines(lines).filter(ln => ln.id === 0 && ln.price === null && !(lines || []).includes(ln))
-    .map(ln => ({desc: squash(ln.desc), labor: hundredths(ln.labor)}));
+  return (lines || []).filter(ln => above0(ln.price) && above0(ln.labor))
+    .map(ln => ({parent: ln.id, desc: squash(ln.desc), labor: hundredths(ln.labor)}));
 }
 
 function age(iso) {
@@ -1118,8 +1119,12 @@ function reapply(ch) {  // only what the desk changed, on top of the other devic
   }
   if (ch.lines) {  // the desk's lines, plus any the other device added meanwhile (ids the desk never saw)
     const mine = new Set(ch.lines.map(ln => Number(ln.id) || 0));
-    const sibs = [...ch.sibs];  // the Labor half of a combined line the desk split, saved split by the other device
-    const sibling = ln => {      // too: the desk's lines already have it (as typed), so it isn't added again
+    // the Labor half of a combined line the desk split, which the other device split too (that line, by id, has
+    // no labor now): the desk's lines already have it (as typed), so it isn't added again. A combined line the
+    // other device kept means any Labor line it added is its own, and it stays.
+    const now = new Map((S.cur.lines || []).map(ln => [ln.id, ln]));
+    const sibs = ch.sibs.filter(x => now.has(x.parent) && !above0(now.get(x.parent).labor));
+    const sibling = ln => {
       const i = ln.price === null ? sibs.findIndex(x => x.desc === squash(ln.desc) && x.labor === hundredths(ln.labor)) : -1;
       return i >= 0 && !!sibs.splice(i, 1);
     };
