@@ -2,6 +2,10 @@
 
 **Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Blank rows back on the bill — LIVE (2026-11-29)
+- **Owner's call:** "include enough empty space in the table until the totals reach towards bottom of the page (without overflowing to 2 pages total)". Each sheet's lines are followed by blank rows up to its budget less one row (`blanksFor`, `FILL_GAP_ROWS` = 1 in `BillPrint.tsx`), so a sheet is at most 9.5in of the 10.2in print area and fits a printer that can't print within 1in of the bottom edge. Merged (5422fc9), built, `start-shop.bat`; 401 locally and through the tunnel. Green: run-many and pages-e2e 124.
+- **Printer jams:** traced to Double-sided being on in the phone's print screen (both shop printers auto-duplex), not the layout. Print with Double-sided off, or set the printer's default to one-sided.
+
 ## Labor or Part lines, phone entry, one-page bills — LIVE (2026-11-29)
 - **Merged into `main` (fast-forward), built, and the shop restarted with `start-shop.bat` (owner's yes).** `/api/own-bills/deleted` answers 401 locally and through the tunnel; one cloudflared running.
 - **Branch `line-kinds`** (pushed, head afc9a99; 8 commits on top of 58f37d4). Final review: **ready to go live**, 0 Critical, 0 Important (`docs/superpowers/reviews/2026-11-29-line-kinds-mobile-final-review.md`; build log `...-ledger.md`). Green: `run-many -t test lint typecheck` and `pages-e2e` (122 tests).
