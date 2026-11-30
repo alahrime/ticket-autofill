@@ -4,37 +4,50 @@
 /**
  * The most printed lines per page (a one-line row is one line; a wrapped description takes more). Labor line N
  * and parts line N share a row, so a page counts rows by the taller side. A bill's own budget can be lower: see
- * pageBudget. 20, not the 24 a sheet could hold: the owner's call (a bill that long doesn't happen), and the rest
- * is headroom for a printer that can't print near the edge.
+ * pageBudget. 14: what fits beside the shop's own header (its name estimated on 2 lines, as iOS Safari printed it)
+ * and the bottom block in the 8.8in left below the sheet's top inset (PAGE_IN, INSET_IN). It was 20 while a sheet
+ * could take Chrome's 9.7in; 20 lines measured 9.49in tall in Chromium at the 7.2in width, past what an iPhone can
+ * print on one sheet.
  */
-export const ROWS_PER_PAGE = 20;
+export const ROWS_PER_PAGE = 14;
 
 /**
- * The text width of each side's description cell (print.css: the labor cell is what the fixed columns leave,
- * 3.23in, and the parts one 1.9in, each less 0.12in of padding), measured in Chromium and rounded down.
+ * The text width of each side's description cell (print.css: on the 7.2in sheet the labor cell is what the fixed
+ * columns leave, 2.73in, and the parts one 1.9in, each less 0.12in of padding: 2.61in and 1.78in measured in
+ * Chromium), rounded down.
  */
-export const LABOR_DESC_IN = 3.1;
+export const LABOR_DESC_IN = 2.6;
 export const PARTS_DESC_IN = 1.77;
 
 /**
- * The page height (letter, 0.4in margins: 10.2in) is shared by the header, the column headings, the rows (0.2in
- * a line) and, on the last page, the bottom block (approval, signature, fine print and totals). The header is
- * estimated from its text: each piece's width is summed from rough per-letter widths (W and M widest), so long
- * or wide values add lines and take rows from the page, never the other way round.
+ * The tallest a sheet may be, its top inset included: iOS Safari ignores @page's margins and keeps about 0.6in at
+ * the top and 1.1in at the foot for its own footer (measured on the owner's iPhone print preview), leaving about
+ * 9.3in; 9.2in fits inside that. In Chrome (@page margin 0, print.css) it leaves 1.8in free at the foot of the
+ * 11in page, so a printer that can't print near the bottom edge fits it too.
  */
-export const PAGE_IN = 10.2; // letter less its 0.4in margins: what one sheet may take (print.css)
-/** Kept free at the foot of every sheet: a printer that can't print within 0.9in of the bottom edge still fits it. */
-export const SPARE_IN = 0.5;
+export const PAGE_IN = 9.2;
+/**
+ * The white space at the top of every sheet (print.css: .sheet's padding-top on paper). @page's margin is 0, so
+ * Chrome prints no header or footer of its own (the page's title, its URL); the sheet keeps its own margin instead.
+ * What is left below it (8.8in) is shared by the header, the column headings, the rows (0.2in a line) and, on the
+ * last page, the bottom block (approval, signature, fine print and totals). The header is estimated from its text:
+ * each piece's width is summed from rough per-letter widths (W and M widest), so long or wide values add lines and
+ * take rows from the page, never the other way round.
+ */
+export const INSET_IN = 0.4;
 export const ROW_IN = 0.2;
-export const BOTTOM_IN = 2.75; // measured 2.73in in Chromium, with any amounts (the totals' track is fixed: print.css)
+export const BOTTOM_IN = 3.05; // measured 3.03in in Chromium on the 7.2in sheet, with any amounts (the totals' track is fixed: print.css)
 export const MIN_ROWS = 3;
 
-/** Header geometry (inches), matching print.css. */
-const TEXT_COL_IN = 5.0; // the shop name, address and contact lines, left of the 2.4in logo box
-const CUST_VAL_IN = 1.3; // a customer value, right of its label
-const VEH_WIDE_VAL_IN = 3.4; // Year / Make / Model's value
-const VEH_LEFT_VAL_IN = 1.1; // License, Mechanic
-const VEH_RIGHT_VAL_IN = 1.9; // Odometer, VIN
+/**
+ * Header geometry (inches) on the 7.2in sheet (print.css), measured in Chromium and rounded down: a value's width
+ * is what its row leaves beside the label.
+ */
+const TEXT_COL_IN = 4.5; // the shop name, address and contact lines, left of the 2.4in logo box (4.6in measured)
+const CUST_VAL_IN = 1.1; // a customer value, right of its label (1.59in measured; kept as cautious as it was)
+const VEH_WIDE_VAL_IN = 3.0; // Year / Make / Model's value (3.39in measured)
+const VEH_LEFT_VAL_IN = 0.85; // License, Mechanic (0.86in measured, beside "Mechanic")
+const VEH_RIGHT_VAL_IN = 1.65; // Odometer, VIN (2.18in measured)
 const TITLE_LINE_IN = 0.34;
 const SMALL_LINE_IN = 0.18; // 10pt at line-height 1.3
 const KV_LINE_IN = 0.18;
@@ -150,7 +163,7 @@ export function rowsLeft(title: string, h: HeaderText, scale = 1): number {
         INFO_EXTRA_IN +
         BAR_IN) +
     FIXED_IN;
-  return Math.floor((PAGE_IN - SPARE_IN - head - BOTTOM_IN) / ROW_IN);
+  return Math.floor((PAGE_IN - INSET_IN - head - BOTTOM_IN) / ROW_IN);
 }
 
 /** The size this bill's header prints at: the first of HEAD_SCALES that leaves MIN_ROWS rows (else the smallest). */

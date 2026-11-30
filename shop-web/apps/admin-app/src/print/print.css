@@ -2,11 +2,14 @@
    cleaned up"). The shop name in a bold serif, the rest in Arial; thin black rules; grey heading bands; every
    other line shaded. --row (0.2in) goes with ROW_IN in paginate.ts, and the header and bottom heights with its
    head constants and BOTTOM_IN: change them together. A sheet's lines are followed by blank rows up to its budget
-   less one row (BillPrint blanksFor), so the totals sit near the foot and the page keeps its spare; nothing on it is wider than the 7.7in between the margins: the bill sits centred, the
-   same margin on all four sides, and a short one has room to spare on any printer. */
+   less FILL_GAP_ROWS (BillPrint blanksFor), so the totals sit near the foot and the page keeps its spare. Each
+   sheet is 7.2in wide (.sheet), inside both Chrome's 8.5in page and iOS Safari's ~7.25in between its own margins:
+   the bill sits centred, and a short one has room to spare on any printer. */
+/* margin 0: Chrome then prints no header or footer of its own (the page's title, its URL); each sheet keeps its
+   own 0.4in at the top (padding-top, on paper) and is centred, so the bill still has white space on every side */
 @page {
   size: letter;
-  margin: 0.4in; /* all four sides alike */
+  margin: 0;
 }
 
 .bill-print {
@@ -75,6 +78,13 @@
   display: flex;
   flex-direction: column;
   break-inside: avoid;
+  /* a fixed width, whatever the browser's page margins: iOS Safari ignores @page's and keeps about 0.62in a side
+     (7.25in between them), Chrome keeps ours (0: the whole 8.5in). 7.2in fits inside both, so the text wraps the
+     same on each and the widths paginate.ts estimates from (LABOR_DESC_IN, the header's columns, BOTTOM_IN) hold
+     on both; centred, so Chrome shows equal gaps (0.65in) left and right. On a narrower screen it shrinks to fit. */
+  width: 7.2in;
+  max-width: 100%;
+  margin-inline: auto;
 }
 
 /* every sheet after the first (the next page of a copy, and the second copy) starts a new paper page */
@@ -224,7 +234,7 @@
   table-layout: fixed; /* fixed columns: no value widens one; a long description wraps and the budget counts it */
 }
 
-/* the cell widths LABOR_DESC_IN / PARTS_DESC_IN (paginate.ts) were measured for: labor description what is left (3.23in), parts description 1.9in */
+/* the cell widths LABOR_DESC_IN / PARTS_DESC_IN (paginate.ts) were measured for: labor description what is left of the 7.2in sheet (2.73in), parts description 1.9in */
 .bill-print .lines .w-price {
   width: 0.7in;
 }
@@ -284,6 +294,7 @@
   grid-template-columns: 1.15fr 1.25fr 2.4in;
   gap: 0.14in;
   margin-top: 0.1in;
+  break-inside: avoid; /* approval, signature box, fine print and totals stay together: the signature never prints alone */
 }
 
 .bill-print .bottom > * {
@@ -420,6 +431,11 @@
   .bill-print {
     max-width: none;
     padding: 0;
+  }
+
+  .bill-print .sheet {
+    max-width: none; /* on paper always 7.2in, never narrowed */
+    padding-top: 0.4in; /* INSET_IN (paginate.ts): the page's top margin, on every sheet (padding survives a page break) */
   }
 
   .bill-print .sheet + .sheet,

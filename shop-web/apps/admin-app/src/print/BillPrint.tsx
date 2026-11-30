@@ -240,8 +240,8 @@ type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair
 
 /**
  * One paper page: its lines, then `blanks` empty rows, so the totals sit near the foot of the page (the owner's
- * call). The rows are filled to FILL_GAP_ROWS short of the page's budget, and the budget already keeps SPARE_IN
- * free, so a printer that can't print near the edge still gets the sheet on one page.
+ * call). The rows are filled to FILL_GAP_ROWS short of the page's budget, and the budget (PAGE_IN) already fits
+ * an iPhone's ~9.3in, so a printer that can't print near the edge still gets the sheet on one page.
  */
 function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
   const last = page === pages;
@@ -306,11 +306,12 @@ function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
 }
 
 /**
- * Rows kept empty below the page's budget when it is filled with blank rows: 12 rows (2.4in) on top of SPARE_IN.
- * 1 row was too many for the owner's phone print (each copy spilled onto a 2nd sheet, 2026-11-29), and at 8 the
- * signature box was still cut off at the foot, so a filled sheet now stops near 7.3in.
+ * Rows kept empty below the page's budget when it is filled with blank rows: 5 rows (1in), so a short bill with
+ * the shop's header ends about 7.3in below its top in Chromium (the owner: the totals toward the foot), the same on
+ * desktop and iPhone, with about 1.6in to spare in an iPhone's ~9.3in for its heavier wrapping. It was 12 while a
+ * sheet could take Chrome's 9.7in and was 7.7in wide; the 9.2in budget (PAGE_IN) now keeps the iPhone's room itself.
  */
-export const FILL_GAP_ROWS = 12;
+export const FILL_GAP_ROWS = 5;
 
 /** Blank rows that fill a page whose lines weigh `weights` up to its `budget`, less FILL_GAP_ROWS (never below 0). */
 export function blanksFor(weights: number[], budget: number): number {

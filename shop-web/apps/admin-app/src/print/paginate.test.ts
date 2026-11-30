@@ -17,8 +17,8 @@ import {
 describe('paginatePairs', () => {
   const ones = (n: number): number[] => Array<number>(n).fill(1);
 
-  it('the page size print uses is 20 (the owner: a 24-line bill never happens; the rest is headroom)', () => {
-    expect(ROWS_PER_PAGE).toBe(20);
+  it('the page size print uses is 14 (what fits beside the shop header in the 9.2in an iPhone prints)', () => {
+    expect(ROWS_PER_PAGE).toBe(14);
   });
 
   it('an empty bill is one empty page', () => {
@@ -87,7 +87,7 @@ describe('wrap, linesOf and pieces', () => {
   });
 
   it('is not wildly cautious: a short plain line is one line, two cells of wide capitals two', () => {
-    expect(linesOf('REPLACE FRONT BRAKE PADS AND ROTORS', LABOR_DESC_IN)).toBe(1);
+    expect(linesOf('REPLACE FRONT BRAKE PADS', LABOR_DESC_IN)).toBe(1);
     expect(linesOf('MMMM WWWW MMMM WWWW MMMM WWWW MMMM WWWW', LABOR_DESC_IN)).toBe(2);
   });
 
@@ -120,13 +120,13 @@ describe('wrap, linesOf and pieces', () => {
 describe('pageBudget', () => {
   const typical: HeaderText = {
     addressLine: '3413 WILSON BLVD | ARLINGTON, VA 22201',
-    contactLine: 'TEL (703) 522-3100 HOURS MON–FRI 8:00 AM – 6:00 PM',
+    contactLine: 'TEL (703) 522-3100 HOURS M-F 8.00 AM TO 6.00 PM',
     customer: ['JANE DOE', '(555) 010-0000'],
     vehicle: ['2019 CADILLAC XT5', 'XKS-4827', 'Al Fixit', '48215', '1GYKNCRS5KZ000000'],
   };
   const W = 'W'.repeat(80);
 
-  it('a typical header keeps the full page: 20 rows', () => {
+  it('the shop header keeps the full page: 14 rows', () => {
     expect(pageBudget('JAPANESE AUTO SERVICE', typical)).toBe(ROWS_PER_PAGE);
   });
 
@@ -160,7 +160,8 @@ describe('pageBudget', () => {
   });
 
   it('a longer shop name costs rows only when it wraps', () => {
-    expect(rowsLeft('JAPANESE AUTO', typical)).toBe(rowsLeft('JAPANESE AUTO SERVICE', typical));
+    expect(rowsLeft('JAPANESE', typical)).toBe(rowsLeft('JAPANESE AUTO', typical));
+    expect(rowsLeft('JAPANESE AUTO SERVICE', typical)).toBeLessThan(rowsLeft('JAPANESE AUTO', typical)); // 2 lines, as iOS prints it
     expect(rowsLeft('W'.repeat(40), typical)).toBeLessThan(rowsLeft('JAPANESE AUTO', typical));
   });
 });

@@ -315,7 +315,7 @@ describe('BillPrint', () => {
     show();
     await screen.findAllByText('INVOICE : 9000010');
     const c = within(copies()[0]);
-    const cells = Array.from(copies()[0].querySelectorAll('td.ld')).map((td) => td.textContent);
+    const cells = Array.from(copies()[0].querySelectorAll('tr:not(.blank) td.ld')).map((td) => td.textContent);
     expect(cells.length).toBeGreaterThan(1);
     expect(cells.join(' ')).toBe(words.join(' '));
     expect(c.getAllByText('12.50')).toHaveLength(1);
@@ -354,11 +354,11 @@ describe('BillPrint', () => {
 
 describe('blanksFor: blank rows fill a page to its budget, less FILL_GAP_ROWS', () => {
   it('fills a short page, counts wrapped lines, and never goes below 0', () => {
-    expect(FILL_GAP_ROWS).toBe(12);
-    expect(blanksFor([1], 20)).toBe(7);
-    expect(blanksFor([1, 3, 1], 20)).toBe(3);
-    expect(blanksFor(Array(20).fill(1), 20)).toBe(0);
-    expect(blanksFor([], 20)).toBe(8);
-    expect(blanksFor([40], 20)).toBe(0);
+    expect(FILL_GAP_ROWS).toBe(5);
+    expect(blanksFor([1], 14)).toBe(8);
+    expect(blanksFor([1, 3, 1], 14)).toBe(4);
+    expect(blanksFor(Array(14).fill(1), 14)).toBe(0);
+    expect(blanksFor([], 14)).toBe(9);
+    expect(blanksFor([40], 14)).toBe(0);
   });
 });
