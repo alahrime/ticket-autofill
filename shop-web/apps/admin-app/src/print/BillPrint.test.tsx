@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BillSnapshot, OwnBill } from '@shop/api-client';
 import { mockFetch, renderWithClient } from '../test-utils';
-import { BillPrint, LOGO_WAIT_MS } from './BillPrint';
+import { BillPrint, LOGO_WAIT_MS, FILL_GAP_ROWS, blanksFor } from './BillPrint';
 import * as text from './billText';
 import { ROWS_PER_PAGE } from './paginate';
 
@@ -96,14 +96,17 @@ describe('BillPrint', () => {
     }
   });
 
-  it('a short bill prints only its own rows: no blank rows padding the sheet to the foot of the page', async () => {
+  it('a short bill prints its own rows, then blank rows so the totals sit near the foot of the page', async () => {
     api(SNAPSHOT);
     show();
     await screen.findAllByText('INVOICE : 9000010');
+    const own = Math.max(SNAPSHOT.labor.length, SNAPSHOT.parts.length);
     for (const copy of copies()) {
-      const rows = copy.querySelectorAll('table.lines tbody tr');
-      expect(rows).toHaveLength(Math.max(SNAPSHOT.labor.length, SNAPSHOT.parts.length));
-      expect(copy.querySelectorAll('tr.blank')).toHaveLength(0);
+      expect(copy.querySelectorAll('table.lines tbody tr:not(.blank)')).toHaveLength(own);
+      const blanks = copy.querySelectorAll('table.lines tbody tr.blank');
+      expect(blanks.length).toBeGreaterThan(0);
+      expect(own + blanks.length).toBeLessThan(ROWS_PER_PAGE); // FILL_GAP_ROWS kept free, never past the budget
+      blanks.forEach((r) => expect(r.textContent).toBe(''));
     }
   });
 
@@ -346,5 +349,16 @@ describe('BillPrint', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/sign in/i);
     await wait();
     expect(print).not.toHaveBeenCalled();
+  });
+});
+
+describe('blanksFor: blank rows fill a page to its budget, less FILL_GAP_ROWS', () => {
+  it('fills a short page, counts wrapped lines, and never goes below 0', () => {
+    expect(FILL_GAP_ROWS).toBe(1);
+    expect(blanksFor([1], 20)).toBe(18);
+    expect(blanksFor([1, 3, 1], 20)).toBe(14);
+    expect(blanksFor(Array(20).fill(1), 20)).toBe(0);
+    expect(blanksFor([], 20)).toBe(19);
+    expect(blanksFor([40], 20)).toBe(0);
   });
 });

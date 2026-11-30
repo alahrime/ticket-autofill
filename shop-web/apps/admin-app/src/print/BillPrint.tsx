@@ -236,14 +236,14 @@ function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
 const weightOf = (p: Pair): number =>
   Math.max(p.labor ? linesOf(p.labor.desc, LABOR_DESC_IN) : 1, p.parts ? linesOf(p.parts.desc, PARTS_DESC_IN) : 1);
 
-type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number };
+type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number; blanks: number };
 
 /**
- * One paper page: as tall as its own lines, no blank rows padding it to the foot of the page. A short bill then
- * leaves room to spare (a printer that can't print near the edge, a print scale over 100%) instead of spilling
- * each of its 2 copies onto a second sheet.
+ * One paper page: its lines, then `blanks` empty rows, so the totals sit near the foot of the page (the owner's
+ * call). The rows are filled to FILL_GAP_ROWS short of the page's budget, and the budget already keeps SPARE_IN
+ * free, so a printer that can't print near the edge still gets the sheet on one page.
  */
-function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
+function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
   const last = page === pages;
   return (
     <article className="sheet">
@@ -287,12 +287,34 @@ function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
                 <td className="pt num">{num(p?.total)}</td>
               </tr>
             ))}
+            {Array.from({ length: blanks }, (_, i) => (
+              <tr key={`b${i}`} className="blank" aria-hidden="true">
+                <td className="ld" />
+                <td className="lp num split" />
+                <td className="pd" />
+                <td className="pq num" />
+                <td className="pp num" />
+                <td className="pt num" />
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
       {last ? <Bottom bill={bill} /> : <p className="more">Continued on the next page</p>}
     </article>
   );
+}
+
+/**
+ * Rows kept empty below the page's budget when it is filled with blank rows: one row (0.2in) on top of SPARE_IN,
+ * so a sheet still fits a printer that can't print within 1in of the bottom edge.
+ */
+export const FILL_GAP_ROWS = 1;
+
+/** Blank rows that fill a page whose lines weigh `weights` up to its `budget`, less FILL_GAP_ROWS (never below 0). */
+export function blanksFor(weights: number[], budget: number): number {
+  const used = weights.reduce((n, w) => n + Math.min(w, budget), 0);
+  return Math.max(0, budget - FILL_GAP_ROWS - used);
 }
 
 function Copy({ bill, n }: { bill: BillSnapshot; n: number }) {
@@ -305,7 +327,15 @@ function Copy({ bill, n }: { bill: BillSnapshot; n: number }) {
   return (
     <section className="copy" aria-label={`Bill copy ${n} of ${COPIES}`}>
       {pages.map(([from, to], i) => (
-        <Sheet key={i} bill={bill} page={i + 1} pages={pages.length} pairs={pairs.slice(from, to)} scale={scale} />
+        <Sheet
+          key={i}
+          bill={bill}
+          page={i + 1}
+          pages={pages.length}
+          pairs={pairs.slice(from, to)}
+          scale={scale}
+          blanks={blanksFor(weights.slice(from, to), budget)}
+        />
       ))}
     </section>
   );

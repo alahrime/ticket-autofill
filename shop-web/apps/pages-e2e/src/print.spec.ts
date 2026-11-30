@@ -166,12 +166,17 @@ for (const n of [1, 10, 20]) {
   });
 }
 
-test('a short bill prints no spare blank rows: the bottom block follows its lines', async ({ page }) => {
-  await openBill(page, real(1));
-  const copy = page.locator('.copy').first();
-  await expect(copy.locator('.lines tbody tr')).toHaveCount(1);
-  expect(await tallestSheet(page)).toBeLessThan(6); // at the print width: nowhere near the 10.2in a sheet may take
-});
+for (const n of [1, 10, 20]) {
+  test(`a ${n}-line bill is filled with blank rows: the totals sit near the foot, the sheet keeps its spare`, async ({ page }) => {
+    await openBill(page, real(n));
+    const copy = page.locator('.copy').first();
+    await expect(copy.locator('.lines tbody tr:not(.blank)')).toHaveCount(n);
+    if (n < 15) expect(await copy.locator('.lines tbody tr.blank').count()).toBeGreaterThan(0);
+    const h = await tallestSheet(page);
+    expect(h).toBeGreaterThan(8.5); // the totals reach towards the foot of the page
+    expect(h).toBeLessThanOrEqual(10.2 - 0.5 - 0.2); // SPARE_IN and FILL_GAP_ROWS kept free
+  });
+}
 
 /** The PDF's page sizes ([w, h] in points), one per page. */
 const pdfSizes = (pdf: Buffer): string[] => pdf.toString('latin1').match(/\/MediaBox\s*\[[^\]]*\]/g) ?? [];

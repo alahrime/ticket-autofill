@@ -1,8 +1,8 @@
 /* The bill print page: letter paper, the bill twice (spec 2026-11-27-bill-print-design.md, layout A "classic,
    cleaned up"). The shop name in a bold serif, the rest in Arial; thin black rules; grey heading bands; every
    other line shaded. --row (0.2in) goes with ROW_IN in paginate.ts, and the header and bottom heights with its
-   head constants and BOTTOM_IN: change them together. A sheet is only as tall as its lines (no blank rows to the
-   foot of the page), and nothing on it is wider than the 7.7in between the margins: the bill sits centred, the
+   head constants and BOTTOM_IN: change them together. A sheet's lines are followed by blank rows up to its budget
+   less one row (BillPrint blanksFor), so the totals sit near the foot and the page keeps its spare; nothing on it is wider than the 7.7in between the margins: the bill sits centred, the
    same margin on all four sides, and a short one has room to spare on any printer. */
 @page {
   size: letter;
