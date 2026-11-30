@@ -2,7 +2,8 @@
 
 **Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
-## Labor or Part lines, phone entry, one-page bills — built, awaiting go-live (2026-11-29)
+## Labor or Part lines, phone entry, one-page bills — LIVE (2026-11-29)
+- **Merged into `main` (fast-forward), built, and the shop restarted with `start-shop.bat` (owner's yes).** `/api/own-bills/deleted` answers 401 locally and through the tunnel; one cloudflared running.
 - **Branch `line-kinds`** (pushed, head afc9a99; 8 commits on top of 58f37d4). Final review: **ready to go live**, 0 Critical, 0 Important (`docs/superpowers/reviews/2026-11-29-line-kinds-mobile-final-review.md`; build log `...-ledger.md`). Green: `run-many -t test lint typecheck` and `pages-e2e` (122 tests).
 - **What changes:**
   - Every bill line is **Labor** (no qty, untaxed) or **Part** (qty × price, taxed), picked before typing. Desk: **Add labor** / **Add part**; phone: the Part form has no Labor box and the Labor form no Qty/Price. A suggestion fills only the matching price. An old combined line shows and saves as a Part line then a Labor line; totals and tax don't change.
