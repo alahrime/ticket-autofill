@@ -2,6 +2,18 @@
 
 **Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Labor or Part lines, phone entry, one-page bills — built, awaiting go-live (2026-11-29)
+- **Branch `line-kinds`** (pushed, head afc9a99; 8 commits on top of 58f37d4). Final review: **ready to go live**, 0 Critical, 0 Important (`docs/superpowers/reviews/2026-11-29-line-kinds-mobile-final-review.md`; build log `...-ledger.md`). Green: `run-many -t test lint typecheck` and `pages-e2e` (122 tests).
+- **What changes:**
+  - Every bill line is **Labor** (no qty, untaxed) or **Part** (qty × price, taxed), picked before typing. Desk: **Add labor** / **Add part**; phone: the Part form has no Labor box and the Labor form no Qty/Price. A suggestion fills only the matching price. An old combined line shows and saves as a Part line then a Labor line; totals and tax don't change.
+  - Phone-size boxes (16px+, 44px+, stacked under 600px). Make and Model are searchable lists built into the page (no datalist); the list opens on typing or a second tap, not on focus.
+  - Print: a sheet holds **20 line rows** (owner's call, was 24). 1–20 lines → 1 sheet per copy; 21+ → 2 per copy, totals on the last. No spare blank rows. Centered, 0.4in margins on all sides; the totals box no longer pokes past the right margin (the likely cause of the earlier jam). Worst-case 20-line copy is 9.19in of 10.2in.
+  - No visible "InvoMax" on the pages or in server messages they show; old bills are "Old bills"; desk says "Sent to billing". `tickets.py` and `shopwin.py` still say InvoMax (unchanged by rule).
+- **Go live (the owner's call):** merge `line-kinds` into `main`; in `shop-web` run `NX_DAEMON=false npx nx run-many -t build -p api admin-app`; run `start-shop.bat`; check a 401 locally and through the tunnel.
+- **Tell the owner / try first:** a test print on the shop printer; one ticket on their own phone (only Chromium was tested); a note-only old line now asks for a labor charge before Save; once a combined line is saved split, the bill no longer prints "Remove & Install:" (amounts identical).
+- **Small follow-up:** the phone's stale-line check runs at tap time, not inside the queued save; quick double edits of a combined line during a slow save could double its labor.
+- **Rulings made during the build:** split only when both sides > 0; a Labor row keeps a stored qty ≠ 1; print tests run without a logo file; shopwin.py out of scope; capacity 20 rows with ≥0.5in spare (owner's change overrode the 24-row ruling).
+
 ## Delete a bill — LIVE (2026-11-29 15:04)
 - **Merged into `main` (fast-forward to 12cf9ed), built, and the shop restarted with `start-shop.bat` at 15:04 (owner's yes).** `/api/own-bills/deleted` answers 401 both locally and through the tunnel, so the route is live. One cloudflared is running.
 - **What it does:**
