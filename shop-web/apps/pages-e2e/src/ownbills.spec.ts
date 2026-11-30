@@ -263,7 +263,7 @@ test.describe('own billing on', () => {
     return /Billed as #(\d{7})/.exec((await page.locator('#viewTicket').textContent()) ?? '')?.[1] ?? '';
   }
 
-  test('an approved ticket (Ready to bill) gets Approve & print beside Mark filled, and bills', async ({ browser }) => {
+  test('an approved ticket (Sent to billing) gets Approve & print beside Mark filled, and bills', async ({ browser }) => {
     const context = await ownContext(browser);
     const t = await moveTicket(context.request, await billable(context), 'approved');
     const page = await context.newPage();

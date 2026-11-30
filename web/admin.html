@@ -665,7 +665,7 @@ async function syncOpen(changed) {
     const was = S.cur;
     loadTicket(S.newer);
     if (was.status === "approved" && S.cur.status === "approved" && S.cur.totals?.total !== was.totals?.total)
-      tError("Prices changed on another device — check the shop PC's bill has the same.");
+      tError("Prices changed on another device — make sure the bill on the shop PC has the same prices.");
   }
 }
 
@@ -765,7 +765,7 @@ function loadTicket(t) {
 
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
-  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Ready to bill"}));
+  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Sent to billing"}));
   if (t.mech_edit && t.status !== "filled") parts.push(el("div", {class: "msg note",
     text: (t.mechanic || "The mechanic") + " changed this invoice on the phone after it was sent (" + age(t.mech_edit) +
           " ago). Check the lines; Save when they're right. If it's already billed on the shop PC, fix it there too."}));
@@ -1350,7 +1350,7 @@ function readyToBill() {
 async function approve() {  // Send to InvoMax: onto the shop PC's Ready for InvoMax list
   if (!readyToBill()) return;
   const t = await move("approved");
-  if (t) { loadTicket(t); flash("Sent — it's on the shop PC's Ready to bill list. The shop PC adds the tax.", "ok"); }
+  if (t) { loadTicket(t); flash("Sent to billing. The shop PC adds the tax.", "ok"); }
 }
 
 async function markFilled() {

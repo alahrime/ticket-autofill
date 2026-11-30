@@ -4,18 +4,17 @@
 /**
  * The most printed lines per page (a one-line row is one line; a wrapped description takes more). Labor line N
  * and parts line N share a row, so a page counts rows by the taller side. A bill's own budget can be lower: see
- * pageBudget. Change it together with LABOR_CPL / PARTS_CPL below.
+ * pageBudget. 20, not the 24 a sheet could hold: the owner's call (a bill that long doesn't happen), and the rest
+ * is headroom for a printer that can't print near the edge.
  */
-export const ROWS_PER_PAGE = 24;
+export const ROWS_PER_PAGE = 20;
 
 /**
- * Characters of a description that fit on one printed line of each side (9pt Arial, upper-case words breaking
- * at spaces) in Chromium: the 3.3in labor description cell holds about 40 and the 1.9in parts one about 20. The
- * constants keep a margin for words that break early: a line counted that isn't there only leaves blank space at
- * the foot of a page, while one not counted pushes the page over. The print CSS keeps those two cell widths.
+ * The text width of each side's description cell (print.css: the labor cell is what the fixed columns leave,
+ * 3.23in, and the parts one 1.9in, each less 0.12in of padding), measured in Chromium and rounded down.
  */
-export const LABOR_CPL = 36;
-export const PARTS_CPL = 18;
+export const LABOR_DESC_IN = 3.1;
+export const PARTS_DESC_IN = 1.77;
 
 /**
  * The page height (letter, 0.4in margins: 10.2in) is shared by the header, the column headings, the rows (0.2in
@@ -24,8 +23,10 @@ export const PARTS_CPL = 18;
  * or wide values add lines and take rows from the page, never the other way round.
  */
 export const PAGE_IN = 10.2; // letter less its 0.4in margins: what one sheet may take (print.css)
+/** Kept free at the foot of every sheet: a printer that can't print within 0.9in of the bottom edge still fits it. */
+export const SPARE_IN = 0.5;
 export const ROW_IN = 0.2;
-export const BOTTOM_IN = 2.75; // measured 2.73in in Chromium (the fine print column is the tallest, beside totals at their min-content width)
+export const BOTTOM_IN = 2.75; // measured 2.73in in Chromium, with any amounts (the totals' track is fixed: print.css)
 export const MIN_ROWS = 3;
 
 /** Header geometry (inches), matching print.css. */
@@ -57,9 +58,47 @@ const ADDRESS: Font = { pt: 10, spacingPt: 1.2, capEm: 0.74 };
 const CONTACT: Font = { pt: 10, spacingPt: 0.5, capEm: 0.74 };
 const VALUE: Font = { pt: 9, spacingPt: 0, capEm: 0.74 };
 
-/** A rough width of one character in ems: generous, so the estimate errs high. */
+/**
+ * Arial's advance widths (em) for what a description is typed with; anything else counts as a full em. A line's
+ * description is 9pt Arial (Liberation Sans, where Arial is missing, has the same widths).
+ */
+const ARIAL: Readonly<Record<string, number>> = Object.fromEntries([
+  ...[...'ABEKPSVXY&'].map((c) => [c, 0.667]),
+  ...[...'CDHNRU'].map((c) => [c, 0.722]),
+  ...[...'GOQ'].map((c) => [c, 0.778]),
+  ...[...'FTZ'].map((c) => [c, 0.611]),
+  ['I', 0.278],
+  ['J', 0.5],
+  ['L', 0.556],
+  ['M', 0.833],
+  ['W', 0.944],
+  ...[...'0123456789#$?_abdeghnopqu'].map((c) => [c, 0.556]),
+  ...[...'cksvxyz'].map((c) => [c, 0.5]),
+  ...[...' .,:;/!ft'].map((c) => [c, 0.278]),
+  ...[...'ijl'].map((c) => [c, 0.222]),
+  ...[...'-()r'].map((c) => [c, 0.333]),
+  ['m', 0.833],
+  ['w', 0.722],
+  ["'", 0.191],
+  ['"', 0.355],
+  ['+', 0.584],
+  ['=', 0.584],
+  ['*', 0.389],
+  ['%', 0.889],
+  ['@', 1.015],
+  ['|', 0.26],
+] as Array<[string, number]>);
+/** A description's letter, in points: Arial's width at 9pt, 5% over for rounding and hinting. */
+const descPt = (c: string): number => (ARIAL[c] ?? 1) * 9 * 1.05;
+
+/**
+ * A width of one character in ems, never below Arial's own: W and M widest, @ and % wider still, other capitals
+ * at most O, Q and G (0.78em), lower case at most m and w. Generous, so an estimate errs high.
+ */
 function em(c: string, capEm: number): number {
+  if (c === '@' || c === '%') return 1.02;
   if (c === 'W' || c === 'M') return 0.95;
+  if (c === 'm' || c === 'w') return 0.85;
   if (/[\s.,:;|()\-/'1Iij!]/.test(c)) return 0.35;
   if (/[0-9]/.test(c)) return 0.56;
   if (/[a-z]/.test(c)) return 0.56;
@@ -89,22 +128,37 @@ export type HeaderText = {
  * lines), then everything is `scale` as tall.
  */
 export function rowsLeft(title: string, h: HeaderText, scale = 1): number {
-  const lines = (text: string, widthIn: number, font: Font): number => estLines(text, widthIn / scale, font);
+  const lines = (text: string, widthIn: number, font: Font): number =>
+    estLines(text, widthIn / scale, font);
   const text =
     lines(title, TEXT_COL_IN, TITLE) * TITLE_LINE_IN +
-    (lines(h.addressLine, TEXT_COL_IN, ADDRESS) + lines(h.contactLine, TEXT_COL_IN, CONTACT)) * SMALL_LINE_IN +
+    (lines(h.addressLine, TEXT_COL_IN, ADDRESS) +
+      lines(h.contactLine, TEXT_COL_IN, CONTACT)) *
+      SMALL_LINE_IN +
     TOP_EXTRA_IN;
   const cust = h.customer.reduce((n, v) => n + lines(v, CUST_VAL_IN, VALUE), 0);
   const [ymm = '', lic = '', mech = '', odo = '', vin = ''] = h.vehicle;
-  const col = (w: number, a: string, b: string): number => lines(a, w, VALUE) + lines(b, w, VALUE);
-  const veh = lines(ymm, VEH_WIDE_VAL_IN, VALUE) + Math.max(col(VEH_LEFT_VAL_IN, lic, mech), col(VEH_RIGHT_VAL_IN, odo, vin));
-  const head = scale * (Math.max(LOGO_IN, text) + Math.max(cust, veh) * KV_LINE_IN + INFO_EXTRA_IN + BAR_IN) + FIXED_IN;
-  return Math.floor((PAGE_IN - head - BOTTOM_IN) / ROW_IN);
+  const col = (w: number, a: string, b: string): number =>
+    lines(a, w, VALUE) + lines(b, w, VALUE);
+  const veh =
+    lines(ymm, VEH_WIDE_VAL_IN, VALUE) +
+    Math.max(col(VEH_LEFT_VAL_IN, lic, mech), col(VEH_RIGHT_VAL_IN, odo, vin));
+  const head =
+    scale *
+      (Math.max(LOGO_IN, text) +
+        Math.max(cust, veh) * KV_LINE_IN +
+        INFO_EXTRA_IN +
+        BAR_IN) +
+    FIXED_IN;
+  return Math.floor((PAGE_IN - SPARE_IN - head - BOTTOM_IN) / ROW_IN);
 }
 
 /** The size this bill's header prints at: the first of HEAD_SCALES that leaves MIN_ROWS rows (else the smallest). */
 export function headScale(title: string, h: HeaderText): number {
-  return HEAD_SCALES.find((k) => rowsLeft(title, h, k) >= MIN_ROWS) ?? HEAD_SCALES[HEAD_SCALES.length - 1];
+  return (
+    HEAD_SCALES.find((k) => rowsLeft(title, h, k) >= MIN_ROWS) ??
+    HEAD_SCALES[HEAD_SCALES.length - 1]
+  );
 }
 
 /** How many lines a page of this bill may hold, its header at `scale`: ROWS_PER_PAGE, less what the header takes. Never below MIN_ROWS. */
@@ -115,23 +169,72 @@ export function pageBudget(title: string, h: HeaderText, scale = 1): number {
 /** A half-open range of row numbers: [from, to). */
 export type Slice = [number, number];
 
-/** Printed lines a description takes in a column `cpl` characters wide (at least 1). */
-export const linesOf = (desc: string, cpl: number): number => Math.max(1, Math.ceil(desc.length / cpl));
+/**
+ * The printed lines of `text` in a cell `widthIn` wide, as [from, to) offsets into it: words wrap whole, as the
+ * browser wraps them, and a word wider than a line breaks anywhere (overflow-wrap: anywhere). Letters are counted
+ * at Arial's widths and a little over (see descPt), and only spaces are break points (the browser may also break after a hyphen), so the
+ * count is never below the browser's: a line counted that isn't there only leaves space at the foot of a page,
+ * one not counted would push the page over. At least one line, even for an empty text.
+ */
+export function wrap(text: string, widthIn: number): Slice[] {
+  const max = widthIn * 72;
+  const width = (t: string): number => {
+    let pt = 0;
+    for (const c of t) pt += descPt(c);
+    return pt;
+  };
+  const lines: Slice[] = [];
+  let from = -1; // where the current line starts (-1: none yet)
+  let used = 0;
+  let end = 0; // where the current line's last word ends
+  for (const m of text.matchAll(/\S+/g)) {
+    const at = m.index;
+    const word = m[0];
+    const w = width(word);
+    if (from >= 0 && used + width(text.slice(end, at)) + w <= max) {
+      used += width(text.slice(end, at)) + w;
+      end = at + word.length;
+      continue;
+    }
+    if (from >= 0) lines.push([from, end]);
+    from = at;
+    used = 0;
+    for (let i = at; i < at + word.length; i++) {
+      const c = width(text.charAt(i));
+      if (used > 0 && used + c > max) {
+        lines.push([from, i]);
+        from = i;
+        used = 0;
+      }
+      used += c;
+    }
+    end = at + word.length;
+  }
+  if (from < 0) return [[0, text.length]];
+  lines.push([from, end]);
+  return lines;
+}
+
+/** Printed lines `text` takes in a cell `widthIn` wide (see wrap). */
+export const linesOf = (text: string, widthIn: number): number =>
+  wrap(text, widthIn).length;
 
 /**
- * `desc` cut into pieces of at most `max` characters, at a space where there is one in the last fifth of a piece
- * (otherwise anywhere): a description too long for one page is printed over several rows, none of it lost.
+ * `text` cut into pieces of at most `perPage` printed lines each, at line breaks: a description too long for one
+ * page is printed over several rows, none of it lost, and no piece is taller than a page.
  */
-export function chunks(desc: string, max: number): string[] {
+export function pieces(
+  text: string,
+  widthIn: number,
+  perPage: number,
+): string[] {
+  const lines = wrap(text, widthIn);
+  if (lines.length <= perPage) return [text];
   const out: string[] = [];
-  let rest = desc;
-  while (rest.length > max) {
-    const at = rest.lastIndexOf(' ', max);
-    const cut = at > max * 0.8 ? at : max;
-    out.push(rest.slice(0, cut).trimEnd());
-    rest = rest.slice(cut).trimStart();
+  for (let i = 0; i < lines.length; i += perPage) {
+    const group = lines.slice(i, i + perPage);
+    out.push(text.slice(group[0][0], group[group.length - 1][1]));
   }
-  out.push(rest);
   return out;
 }
 
@@ -159,6 +262,7 @@ function column(weights: number[], perPage: number): Slice[] {
  * heavier than a page gets a page of its own. At least one page, even for an empty bill.
  */
 export function paginatePairs(weights: number[], perPage: number): Slice[] {
-  if (!Number.isInteger(perPage) || perPage < 1) throw new RangeError('perPage must be a whole number of at least 1');
+  if (!Number.isInteger(perPage) || perPage < 1)
+    throw new RangeError('perPage must be a whole number of at least 1');
   return column(weights, perPage);
 }

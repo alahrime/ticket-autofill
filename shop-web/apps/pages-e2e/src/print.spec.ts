@@ -35,7 +35,7 @@ test('print page: not a bill number is 404; signed out goes to /admin', async ({
 type Row = { desc: string; amount: number };
 type Snapshot = ReturnType<typeof snapshot>;
 
-/** A made-up shop and car like the real ones: the typical header the 24-row page is measured against. */
+/** A made-up shop and car like the real ones: the typical header the 20-row page is measured against. */
 const TYPICAL_SHOP = { name: 'TEST AUTO SERVICE', address: ['100 MAIN ST', 'ANYTOWN, VA 22000'], phone: '(555)010-0001', hours: 'MON–FRI 8:00 AM – 6:00 PM' };
 const TYPICAL_CAR = { year: '2019', make: 'CADILLAC', model: 'XT5', plate: 'XKS-4827', vin: '1GYKNCRS5KZ000000', odometer: '48215' };
 
@@ -76,7 +76,13 @@ async function openBill(page: Page, bill: Snapshot): Promise<void> {
   await page.route('**/api/own-bills/*', (route) => route.fulfill({ json: { bill, revisions: [], ticket_id: 1 } }));
   await page.goto('/bills/9000010/print?noprint=1');
   await expect(page.locator('.sheet').first()).toBeVisible();
+  await page.evaluate(async () => {
+    await document.fonts.ready; // measured with the fonts it prints in
+  });
 }
+
+/** What a sheet may take: the 10.2in between letter's 0.4in margins, less the 0.5in kept spare (paginate.ts SPARE_IN). */
+const SHEET_MAX_IN = 10.2 - 0.5;
 
 /** The number of pages in a PDF: its /Type /Page objects (not /Pages). */
 const pdfPages = (pdf: Buffer): number => (pdf.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
@@ -86,13 +92,17 @@ const long = (n: number, i: number): string =>
   Array.from({ length: Math.ceil(n / 5) }, (_, k) => WORDS[(k + i) % WORDS.length]).join(' ').slice(0, n);
 const words80 = (n: number): string => Array.from({ length: 12 }, (_, k) => WORDS[(k + n) % WORDS.length]).join(' ').slice(0, 80);
 
-/** The PDF's pages and the bill's sheets; every sheet, laid out for paper, is no taller than the page (10.2in). */
-async function printed(page: Page): Promise<{ sheets: number; pdf: number; copy: number }> {
-  const pdf = pdfPages(await page.pdf({ format: 'Letter', preferCSSPageSize: true }));
+/** Laid out for paper at the print width (7.7in), the tallest sheet, in inches. */
+async function tallestSheet(page: Page): Promise<number> {
   await page.emulateMedia({ media: 'print' });
   await page.setViewportSize({ width: Math.round(7.7 * 96), height: Math.round(10.2 * 96) });
-  const tallest = await page.locator('.sheet').evaluateAll((s) => Math.max(...s.map((e) => e.getBoundingClientRect().height)));
-  expect(tallest).toBeLessThanOrEqual(10.2 * 96);
+  return page.locator('.sheet').evaluateAll((s) => Math.max(...s.map((e) => e.getBoundingClientRect().height)) / 96);
+}
+
+/** The PDF's pages and the bill's sheets; every sheet, laid out for paper, leaves its 0.5in spare on the page. */
+async function printed(page: Page): Promise<{ sheets: number; pdf: number; copy: number }> {
+  const pdf = pdfPages(await page.pdf({ format: 'Letter', preferCSSPageSize: true }));
+  expect(await tallestSheet(page)).toBeLessThanOrEqual(SHEET_MAX_IN);
   const sheets = await page.locator('.sheet').count();
   const copy = await page.locator('.copy').first().locator('.sheet').count();
   return { sheets, pdf, copy };
@@ -103,8 +113,8 @@ const plain = (n: number) => ({
   parts: Array.from({ length: n }, (_, i) => ({ desc: `PART ${i}`, qty: 1, price: 5, total: 5 })),
 });
 
-test('printed to PDF: a plain 24/24 bill with a typical header is exactly 2 pages (one a copy)', async ({ page }) => {
-  await openBill(page, snapshot({ ...plain(24), typical: true }));
+test('printed to PDF: a plain 20/20 bill with a typical header is exactly 2 pages (one a copy)', async ({ page }) => {
+  await openBill(page, snapshot({ ...plain(20), typical: true }));
   expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
   await expect(page.getByText('Page 1 of 1').first()).toBeVisible();
 });
@@ -127,12 +137,14 @@ const LOGOS = {
 };
 
 for (const logo of ['none', 'wide', 'tall'] as const) {
-  for (const n of [1, 10, 20, 24]) {
+  for (const n of [1, 10, 20]) {
     test(`printed to PDF: a ${n}-line bill with the real shop header, logo ${logo}, is 2 pages (one a copy)`, async ({ page }) => {
       if (logo !== 'none') {
         await page.route('**/shop-logo', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LOGOS[logo] }));
       }
       await openBill(page, real(n));
+      // the logo has settled (loaded, or none: the test shop has no logo file), not still loading
+      await expect(page.locator(`.logo[data-logo="${logo === 'none' ? 'none' : 'shown'}"]`)).toHaveCount(2);
       if (logo !== 'none') await expect(page.locator('.logo img').first()).toBeVisible();
       else await expect(page.locator('.logo img')).toHaveCount(0);
       expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
@@ -158,9 +170,7 @@ test('a short bill prints no spare blank rows: the bottom block follows its line
   await openBill(page, real(1));
   const copy = page.locator('.copy').first();
   await expect(copy.locator('.lines tbody tr')).toHaveCount(1);
-  await page.emulateMedia({ media: 'print' });
-  const h = await copy.locator('.sheet').evaluate((s) => s.getBoundingClientRect().height / 96);
-  expect(h).toBeLessThan(7); // nowhere near the 10.2in a sheet may take
+  expect(await tallestSheet(page)).toBeLessThan(6); // at the print width: nowhere near the 10.2in a sheet may take
 });
 
 /** The PDF's page sizes ([w, h] in points), one per page. */
@@ -168,17 +178,25 @@ const pdfSizes = (pdf: Buffer): string[] => pdf.toString('latin1').match(/\/Medi
 
 /**
  * Laid out at the print width (letter less its margins, 7.7in), every sheet of every copy: its left and right gaps
- * to the page's edges, and how far past the right edge anything in it reaches (0 when nothing does).
+ * to the margins, how far past the right margin anything in it reaches and how far left of the left margin
+ * anything starts (0 when nothing does).
  */
-async function centring(page: Page): Promise<Array<{ left: number; right: number; over: number }>> {
+async function centring(page: Page): Promise<Array<{ left: number; right: number; over: number; under: number }>> {
   await page.emulateMedia({ media: 'print' });
   await page.setViewportSize({ width: Math.round(7.7 * 96), height: Math.round(10.2 * 96) });
   return page.locator('.sheet').evaluateAll((sheets) => {
     const vw = document.documentElement.clientWidth;
     return sheets.map((s) => {
       const r = s.getBoundingClientRect();
-      const far = Math.max(r.right, ...Array.from(s.querySelectorAll('*'), (e) => e.getBoundingClientRect().right));
-      return { left: Math.round(r.left), right: Math.round(vw - r.right), over: Math.max(0, Math.round(far - vw)) };
+      const boxes = Array.from(s.querySelectorAll('*'), (e) => e.getBoundingClientRect()).filter((b) => b.width > 0);
+      const far = Math.max(r.right, ...boxes.map((b) => b.right));
+      const near = Math.min(r.left, ...boxes.map((b) => b.left));
+      return {
+        left: Math.round(r.left),
+        right: Math.round(vw - r.right),
+        over: Math.max(0, Math.round(far - vw)),
+        under: Math.max(0, Math.round(-near)),
+      };
     });
   });
 }
@@ -194,12 +212,12 @@ for (const n of [1, 25]) {
     );
     expect(margins).toEqual([['0.4in', '0.4in', '0.4in', '0.4in']]);
     const sizes = pdfSizes(await page.pdf({ format: 'Letter', preferCSSPageSize: true }));
-    expect(sizes).toEqual(Array<string>(n > 24 ? 4 : 2).fill('/MediaBox [0 0 612 792]'));
+    expect(sizes).toEqual(Array<string>(n > 20 ? 4 : 2).fill('/MediaBox [0 0 612 792]'));
     const sheets = await centring(page);
-    expect(sheets).toHaveLength(n > 24 ? 4 : 2);
+    expect(sheets).toHaveLength(n > 20 ? 4 : 2);
     for (const s of sheets) {
       expect(Math.abs(s.left - s.right)).toBeLessThanOrEqual(1);
-      expect(s.over).toBe(0);
+      expect([s.over, s.under]).toEqual([0, 0]);
     }
     const copies = await page.locator('.copy').evaluateAll((cs) =>
       cs.map((c) => {
@@ -211,17 +229,72 @@ for (const n of [1, 25]) {
   });
 }
 
-test('printed to PDF: 25 lines with the real shop header take 2 sheets a copy, the totals on the last', async ({ page }) => {
-  await openBill(page, real(25));
-  expect(await printed(page)).toEqual({ sheets: 4, pdf: 4, copy: 2 });
-  const copy = page.locator('.copy').first();
-  await expect(copy.locator('.sheet').nth(0).locator('.totals')).toHaveCount(0);
-  await expect(copy.locator('.sheet').nth(1).getByRole('row', { name: /^BALANCE DUE/ })).toHaveCount(1);
-  await expect(copy.getByText('Page 2 of 2')).toBeVisible();
+for (const n of [21, 25]) {
+  test(`printed to PDF: ${n} lines with the real shop header take 2 sheets a copy, the totals on the last`, async ({ page }) => {
+    await openBill(page, real(n));
+    expect(await printed(page)).toEqual({ sheets: 4, pdf: 4, copy: 2 });
+    for (const copy of await page.locator('.copy').all()) {
+      await expect(copy.locator('.sheet').nth(0).locator('.totals')).toHaveCount(0);
+      await expect(copy.locator('.sheet').nth(1).getByRole('row', { name: /^BALANCE DUE/ })).toHaveCount(1);
+      await expect(copy.getByText('Page 2 of 2')).toBeVisible();
+    }
+  });
+}
+
+// ---- the worst a 20-line bill can be: wide capitals, the widest amounts, the real header ----
+
+const BIG = 99999.99;
+/** Wide capitals (W and M, the widest letters) as long as one printed line holds; `wrapped` makes each two lines. */
+const worst = (n: number, wrapped = false) => ({
+  ...real(n),
+  labor: Array.from({ length: n }, () => ({
+    desc: wrapped ? 'WWWWW MMMMM WWWWW MMMMM WW MM WWWWW MMMMM' : 'WWWWW MMMMM WWWWW MMMMM WW MM',
+    amount: BIG,
+  })),
+  parts: Array.from({ length: n }, () => ({
+    desc: wrapped ? 'WWWW MMMM WW MMMM WWWW MM' : 'WWWW MMMM WW MMMM',
+    qty: 99.5,
+    price: BIG,
+    total: BIG,
+  })),
+  amounts: { parts: BIG, labor: BIG, supplies: BIG, tax: BIG, total: BIG, deposit: BIG, balance: BIG },
 });
 
-test('printed to PDF: 25 pairs take a second sheet, Page 2 of 2', async ({ page }) => {
-  await openBill(page, snapshot({ ...plain(25), typical: true }));
+/** Every line row's height, in printed lines (0.2in each), over all sheets. */
+const rowLines = (page: Page): Promise<number[]> =>
+  page.locator('.lines tbody tr').evaluateAll((rows) => rows.map((r) => Math.round(r.getBoundingClientRect().height / 19.2)));
+
+test('worst case: 20 lines of wide capitals and $99,999.99 everywhere print 2 pages, each sheet 0.5in spare', async ({ page }) => {
+  await openBill(page, worst(20));
+  expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
+  expect(await tallestSheet(page)).toBeLessThanOrEqual(SHEET_MAX_IN);
+  expect(new Set(await rowLines(page))).toEqual(new Set([1])); // no amount and no description wrapped
+  expect(await centring(page)).toEqual(Array(2).fill({ left: 0, right: 0, over: 0, under: 0 }));
+});
+
+test('worst case: 10 lines that wrap to 2 printed lines each still print 2 pages', async ({ page }) => {
+  await openBill(page, worst(10, true));
+  expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
+  expect(new Set(await rowLines(page))).toEqual(new Set([2]));
+});
+
+test('worst case: a 20-line bill on a printer that needs 0.5in more at the foot is still 2 pages', async ({ page }) => {
+  await openBill(page, worst(20));
+  await page.addStyleTag({ content: '@page { margin: 0.4in 0.4in 0.9in 0.4in; }' });
+  expect(pdfPages(await page.pdf({ format: 'Letter', preferCSSPageSize: true }))).toBe(2);
+});
+
+test('no wrapped line is undercounted: wide capitals of every length still leave each sheet its spare', async ({ page }) => {
+  const caps = (n: number, i: number): string => 'MMMMM WWWWW OOOOO '.repeat(8).slice(i % 5, (i % 5) + n).trim();
+  const labor = Array.from({ length: 20 }, (_, i) => ({ desc: caps(20 + i * 3, i), amount: BIG }));
+  const parts = Array.from({ length: 20 }, (_, i) => ({ desc: caps(10 + i * 2, i + 2), qty: 1, price: BIG, total: BIG }));
+  await openBill(page, { ...worst(1), labor, parts });
+  const r = await printed(page); // every sheet within SHEET_MAX_IN, however it is paginated
+  expect(r.pdf).toBe(r.sheets);
+});
+
+test('printed to PDF: 21 pairs take a second sheet, Page 2 of 2', async ({ page }) => {
+  await openBill(page, snapshot({ ...plain(21), typical: true }));
   expect(await printed(page)).toEqual({ sheets: 4, pdf: 4, copy: 2 });
   await expect(page.getByText('Page 2 of 2').first()).toBeVisible();
 });
@@ -257,12 +330,12 @@ async function overflowing(page: Page): Promise<string[]> {
     );
 }
 
-test('nothing overflows: a 24/24 bill, and one with the header at its caps', async ({ page }) => {
-  await openBill(page, snapshot({ ...plain(24), typical: true }));
+test('nothing overflows: a 20/20 bill, and one with the header at its caps', async ({ page }) => {
+  await openBill(page, snapshot({ ...plain(20), typical: true }));
   expect(await overflowing(page)).toEqual([]);
   await page.unroute('**/api/own-bills/*');
   await page.route('**/api/own-bills/*', (route) =>
-    route.fulfill({ json: { bill: snapshot({ ...plain(24), text: words80 }), revisions: [], ticket_id: 1 } }),
+    route.fulfill({ json: { bill: snapshot({ ...plain(20), text: words80 }), revisions: [], ticket_id: 1 } }),
   );
   await page.emulateMedia({ media: 'screen' });
   await page.reload();

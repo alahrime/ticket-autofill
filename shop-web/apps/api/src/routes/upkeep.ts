@@ -24,7 +24,7 @@ export function upkeepRoutes(): Router {
 
   r.post('/api/upkeep/import', admin, jsonBody, validRequest, (req, res) => {
     const r = depsOf(req).nightly.importNow();
-    if (r === 'off') throw new BadInput('the InvoMax import is turned off in shop-settings.json');
+    if (r === 'off') throw new BadInput('the old bills import is turned off in shop-settings.json');
     if (r === 'running') return void res.status(409).json({ error: 'an import is already running' });
     res.status(202).json({ started: true });
   });

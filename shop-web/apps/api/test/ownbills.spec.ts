@@ -688,7 +688,7 @@ describe('the /api/own-bills routes', () => {
     on(true); // the temp InvoMax folder is empty: the import fails
     const a = await s.admin();
     const g = await s.call('/api/own-bills/first-number', undefined, a);
-    expect([g.status, typeof (g.body as J).error]).toEqual([503, 'string']);
+    expect([g.status, (g.body as J).error]).toEqual([503, "couldn't read the old bills; try again in a minute"]); // shown on the desk: no program named
     const p = await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a);
     expect(p.status).toBe(503);
     expect(s.deps.ownBills.firstNumber().confirmed).toBe(false);
@@ -774,6 +774,7 @@ describe('the /api/own-bills routes', () => {
     const high = await s.call(`/api/invoices/t${id}/final`, { ...money, invoice_no: '9000010' }, a);
     expect(high.status).toBe(409);
     expect((high.body as J).error).toMatch(/9000010/);
+    expect((high.body as J).error).toContain("can't be an old bill"); // shown on the page: no program named
     expect((await s.call(`/api/invoices/t${id}/final`, { ...money, invoice_no: '9000009' }, a)).status).toBe(200);
   });
 

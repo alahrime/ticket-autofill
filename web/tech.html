@@ -493,7 +493,7 @@ function card(t, waiting) {
   info.append(top, el("span", "car", vehicle(t)));
   if (t.request) info.append(el("span", "req", t.request));
   if (!waiting && t.back_note) info.append(el("span", "tag", "Sent back"));
-  if (t.status === "approved") info.append(el("span", "tag", "Ready to bill · " + money((t.totals || {}).total)));
+  if (t.status === "approved") info.append(el("span", "tag", "Sent to billing · " + money((t.totals || {}).total)));
   c.append(info);
   if (waiting) {
     const b = btn("Accept", "", () => accept(t, b));

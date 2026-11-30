@@ -61,10 +61,10 @@ describe('move', () => {
       'say what to fix when sending back',
     );
     expect(thrown(() => move(tk({ status: 'working', lines: one }), 'approved')).message).toBe(
-      'pick the mechanic before sending to InvoMax',
+      'pick the mechanic before sending to billing',
     );
     expect(thrown(() => move(tk({ status: 'working', mechanic: 'M' }), 'approved')).message).toBe(
-      'add at least one line before sending to InvoMax',
+      'add at least one line before sending to billing',
     );
   });
 

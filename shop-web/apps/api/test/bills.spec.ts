@@ -369,7 +369,7 @@ describe('upkeep', () => {
   it('with the import turned off, status says so and the button is 400', async () => {
     s.config.importInvomax = false;
     expect((await get('/api/upkeep/status'))[1].import).toEqual({ running: false, last: null, off: true });
-    expect(await post('/api/upkeep/import', {})).toEqual([400, { error: 'the InvoMax import is turned off in shop-settings.json' }]);
+    expect(await post('/api/upkeep/import', {})).toEqual([400, { error: 'the old bills import is turned off in shop-settings.json' }]);
   });
 
   it('import: 202 started, then 409 while it runs', async () => {

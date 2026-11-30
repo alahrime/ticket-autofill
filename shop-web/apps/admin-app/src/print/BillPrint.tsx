@@ -7,7 +7,7 @@ import { errorText } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { useQueryState } from '../lib/useQueryState';
 import * as text from './billText';
-import { chunks, type HeaderText, headScale, LABOR_CPL, linesOf, PARTS_CPL, pageBudget, paginatePairs } from './paginate';
+import { type HeaderText, headScale, LABOR_DESC_IN, linesOf, PARTS_DESC_IN, pageBudget, paginatePairs, pieces } from './paginate';
 import { printPhone } from './printPhone';
 import './print.css';
 
@@ -64,7 +64,11 @@ function useShopLogo(): LogoState {
 /** The logo spot: the logo once loaded (already in the browser's memory, so on paper too), else blank space. */
 function Logo() {
   const state = useContext(LogoContext);
-  return <div className="logo">{state === 'shown' && <img src={LOGO_URL} alt="" />}</div>;
+  return (
+    <div className="logo" data-logo={state}>
+      {state === 'shown' && <img src={LOGO_URL} alt="" />}
+    </div>
+  );
 }
 
 /** A list of label / value pairs: the label on the left, the value on the right. */
@@ -215,10 +219,10 @@ const num = (n: number | null | undefined): string => (n === null || n === undef
  */
 function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
   const labor: LaborRow[] = bill.labor.flatMap((l) =>
-    chunks(l.desc, budget * LABOR_CPL).map((desc, i) => ({ desc, amount: i === 0 ? l.amount : null })),
+    pieces(l.desc, LABOR_DESC_IN, budget).map((desc, i) => ({ desc, amount: i === 0 ? l.amount : null })),
   );
   const parts: PartRow[] = bill.parts.flatMap((p) =>
-    chunks(p.desc, budget * PARTS_CPL).map((desc, i) => ({
+    pieces(p.desc, PARTS_DESC_IN, budget).map((desc, i) => ({
       desc,
       qty: i === 0 ? p.qty : null,
       price: i === 0 ? p.price : null,
@@ -230,7 +234,7 @@ function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
 
 /** Printed lines a pair takes: its taller side. */
 const weightOf = (p: Pair): number =>
-  Math.max(p.labor ? linesOf(p.labor.desc, LABOR_CPL) : 1, p.parts ? linesOf(p.parts.desc, PARTS_CPL) : 1);
+  Math.max(p.labor ? linesOf(p.labor.desc, LABOR_DESC_IN) : 1, p.parts ? linesOf(p.parts.desc, PARTS_DESC_IN) : 1);
 
 type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number };
 

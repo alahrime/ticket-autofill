@@ -68,7 +68,7 @@ function staleReply(res: Response, e: unknown): void {
 async function imported(res: Response): Promise<boolean> {
   const r = await depsOf(res.req).nightly.importWait();
   if (r !== 'failed') return true;
-  res.status(503).json({ error: "couldn't read InvoMax's latest bills; try again in a minute" });
+  res.status(503).json({ error: "couldn't read the old bills; try again in a minute" });
   return false;
 }
 

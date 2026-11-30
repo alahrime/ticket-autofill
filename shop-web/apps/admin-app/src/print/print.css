@@ -224,7 +224,7 @@
   table-layout: fixed; /* fixed columns: no value widens one; a long description wraps and the budget counts it */
 }
 
-/* the cell widths LABOR_CPL / PARTS_CPL were measured for: labor description 3.3in, parts description 1.9in */
+/* the cell widths LABOR_DESC_IN / PARTS_DESC_IN (paginate.ts) were measured for: labor description what is left (3.23in), parts description 1.9in */
 .bill-print .lines .w-price {
   width: 0.7in;
 }
@@ -278,9 +278,10 @@
 /* ---- bottom: approval, notes, signature | fine print | totals ---- */
 .bill-print .bottom {
   display: grid;
-  /* the totals never narrower than they need (BALANCE DUE and its amount, unbroken): a narrower track let them
-     poke 0.12in past the right margin, the bill off-centre on its last page */
-  grid-template-columns: 1.15fr 1.25fr minmax(min-content, 0.85fr);
+  /* the totals' track is fixed, wide enough for BALANCE DUE -99999.99 unbroken (2.25in measured for 99999.99): a
+     track narrower than they need let them poke 0.12in past the right margin, the bill off-centre on its last
+     page, and one that grew with the amounts would narrow the fine print and make the block taller than BOTTOM_IN */
+  grid-template-columns: 1.15fr 1.25fr 2.4in;
   gap: 0.14in;
   margin-top: 0.1in;
 }

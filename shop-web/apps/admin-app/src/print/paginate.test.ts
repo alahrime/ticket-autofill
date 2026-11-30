@@ -1,22 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { chunks, type HeaderText, headScale, linesOf, rowsLeft, MIN_ROWS, pageBudget, paginatePairs, ROWS_PER_PAGE } from './paginate';
+import {
+  type HeaderText,
+  headScale,
+  LABOR_DESC_IN,
+  linesOf,
+  MIN_ROWS,
+  pageBudget,
+  paginatePairs,
+  PARTS_DESC_IN,
+  pieces,
+  rowsLeft,
+  ROWS_PER_PAGE,
+  wrap,
+} from './paginate';
 
 describe('paginatePairs', () => {
   const ones = (n: number): number[] => Array<number>(n).fill(1);
 
-  it('the page size print uses is 24', () => {
-    expect(ROWS_PER_PAGE).toBe(24);
+  it('the page size print uses is 20 (the owner: a 24-line bill never happens; the rest is headroom)', () => {
+    expect(ROWS_PER_PAGE).toBe(20);
   });
 
   it('an empty bill is one empty page', () => {
-    expect(paginatePairs([], 24)).toEqual([[0, 0]]);
+    expect(paginatePairs([], 20)).toEqual([[0, 0]]);
   });
 
-  it('24 one-line pairs are one page; 25 take a second', () => {
-    expect(paginatePairs(ones(24), 24)).toEqual([[0, 24]]);
-    expect(paginatePairs(ones(25), 24)).toEqual([
-      [0, 24],
-      [24, 25],
+  it('20 one-line pairs are one page; 21 take a second', () => {
+    expect(paginatePairs(ones(20), 20)).toEqual([[0, 20]]);
+    expect(paginatePairs(ones(21), 20)).toEqual([
+      [0, 20],
+      [20, 21],
     ]);
   });
 
@@ -28,8 +41,8 @@ describe('paginatePairs', () => {
   });
 
   it('a pair heavier than a page still gets a page of its own (never lost)', () => {
-    expect(paginatePairs([30], 24)).toEqual([[0, 1]]);
-    expect(paginatePairs([1, 30, 1], 24)).toEqual([
+    expect(paginatePairs([30], 20)).toEqual([[0, 1]]);
+    expect(paginatePairs([1, 30, 1], 20)).toEqual([
       [0, 1],
       [1, 2],
       [2, 3],
@@ -41,25 +54,66 @@ describe('paginatePairs', () => {
   });
 });
 
-describe('linesOf and chunks', () => {
-  it('counts lines, at least one', () => {
-    expect([linesOf('', 30), linesOf('A', 30), linesOf('A'.repeat(30), 30), linesOf('A'.repeat(31), 30)]).toEqual([1, 1, 1, 2]);
+describe('wrap, linesOf and pieces', () => {
+  /** Arial's own widths (em) of the letters used below: what Chromium lays out. */
+  const ARIAL: Record<string, number> = { M: 0.833, W: 0.944, O: 0.778, ' ': 0.278, A: 0.667, I: 0.278 };
+  const realLines = (text: string, widthIn: number): number => {
+    let lines = 1;
+    let used = 0;
+    for (const word of text.split(' ')) {
+      const w = [...word].reduce((t, c) => t + (ARIAL[c] ?? 0.778) * 9, 0);
+      const gap = used > 0 ? ARIAL[' '] * 9 : 0;
+      if (used > 0 && used + gap + w > widthIn * 72) {
+        lines++;
+        used = w;
+      } else used += gap + w;
+    }
+    return lines;
+  };
+
+  it('counts at least one line, even for an empty text', () => {
+    expect([linesOf('', LABOR_DESC_IN), linesOf('A', LABOR_DESC_IN), linesOf('   ', PARTS_DESC_IN)]).toEqual([1, 1, 1]);
   });
 
-  it('cuts a description too long for a page into pieces that rejoin to all of it', () => {
-    const text = Array.from({ length: 60 }, (_, i) => `WORD${i}`).join(' ');
-    const parts = chunks(text, 100);
-    expect(parts.length).toBeGreaterThan(2);
-    expect(parts.every((p) => p.length <= 100)).toBe(true);
+  it('never counts fewer lines than the browser prints, for the widest capitals', () => {
+    for (const unit of ['MMMM WWWW ', 'WWWWWWWW ', 'OOO MMM ', 'MW ', 'A I ']) {
+      for (let n = 1; n <= 160; n++) {
+        const text = unit.repeat(40).slice(0, n).trimEnd();
+        if (!text) continue;
+        expect(linesOf(text, LABOR_DESC_IN)).toBeGreaterThanOrEqual(realLines(text, LABOR_DESC_IN));
+        expect(linesOf(text, PARTS_DESC_IN)).toBeGreaterThanOrEqual(realLines(text, PARTS_DESC_IN));
+      }
+    }
+  });
+
+  it('is not wildly cautious: a short plain line is one line, two cells of wide capitals two', () => {
+    expect(linesOf('REPLACE FRONT BRAKE PADS AND ROTORS', LABOR_DESC_IN)).toBe(1);
+    expect(linesOf('MMMM WWWW MMMM WWWW MMMM WWWW MMMM WWWW', LABOR_DESC_IN)).toBe(2);
+  });
+
+  it('wraps words whole and breaks a word wider than a line anywhere', () => {
+    const lines = wrap('W'.repeat(60), PARTS_DESC_IN);
+    expect(lines.length).toBeGreaterThan(2);
+    expect(lines.map(([a, b]) => 'W'.repeat(60).slice(a, b)).join('')).toBe('W'.repeat(60));
+    const text = 'AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA';
+    for (const [a, b] of wrap(text, PARTS_DESC_IN)) expect(text.slice(a, b)).toMatch(/^\S(.*\S)?$/);
+  });
+
+  it('cuts a description too long for a page into pieces of at most a page each, none of it lost', () => {
+    const text = Array.from({ length: 300 }, (_, i) => `WORD${i}`).join(' ');
+    const parts = pieces(text, LABOR_DESC_IN, 20);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => linesOf(p, LABOR_DESC_IN) <= 20)).toBe(true);
     expect(parts.join(' ')).toBe(text);
   });
 
-  it('cuts an unbroken string anywhere, none of it lost', () => {
-    const text = 'Q'.repeat(250);
-    const parts = chunks(text, 100);
-    expect(parts.map((p) => p.length)).toEqual([100, 100, 50]);
+  it('cuts an unbroken string anywhere, none of it lost; a short one is left whole', () => {
+    const text = 'Q'.repeat(2000);
+    const parts = pieces(text, PARTS_DESC_IN, 20);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => linesOf(p, PARTS_DESC_IN) <= 20)).toBe(true);
     expect(parts.join('')).toBe(text);
-    expect(chunks('SHORT', 100)).toEqual(['SHORT']);
+    expect(pieces('SHORT', PARTS_DESC_IN, 20)).toEqual(['SHORT']);
   });
 });
 
@@ -72,7 +126,7 @@ describe('pageBudget', () => {
   };
   const W = 'W'.repeat(80);
 
-  it('a typical header keeps the full page: 24 rows', () => {
+  it('a typical header keeps the full page: 20 rows', () => {
     expect(pageBudget('JAPANESE AUTO SERVICE', typical)).toBe(ROWS_PER_PAGE);
   });
 
@@ -106,7 +160,7 @@ describe('pageBudget', () => {
   });
 
   it('a longer shop name costs rows only when it wraps', () => {
-    expect(pageBudget('JAPANESE AUTO', typical)).toBe(ROWS_PER_PAGE);
-    expect(pageBudget('W'.repeat(40), typical)).toBeLessThan(ROWS_PER_PAGE);
+    expect(rowsLeft('JAPANESE AUTO', typical)).toBe(rowsLeft('JAPANESE AUTO SERVICE', typical));
+    expect(rowsLeft('W'.repeat(40), typical)).toBeLessThan(rowsLeft('JAPANESE AUTO', typical));
   });
 });

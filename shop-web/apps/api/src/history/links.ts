@@ -390,7 +390,7 @@ export class LinkStore {
       const next = this.ownNext();
       if (no && /^\d+$/.test(no) && next !== undefined && Number(no) >= next)
         throw new Refused(
-          `#${no} is at or above our next invoice number (#${next}), so it can't be an InvoMax bill: check the number on the paper bill`,
+          `#${no} is at or above our next invoice number (#${next}), so it can't be an old bill: check the number on the paper bill`,
         );
       if (no && /^\d+$/.test(no) && this.ownDeleted(no))
         throw new Refused(`#${no} was one of our bills, deleted; it can't be used again`);
