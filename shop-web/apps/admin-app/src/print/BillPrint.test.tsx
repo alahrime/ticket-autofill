@@ -354,11 +354,11 @@ describe('BillPrint', () => {
 
 describe('blanksFor: blank rows fill a page to its budget, less FILL_GAP_ROWS', () => {
   it('fills a short page, counts wrapped lines, and never goes below 0', () => {
-    expect(FILL_GAP_ROWS).toBe(8);
-    expect(blanksFor([1], 20)).toBe(11);
-    expect(blanksFor([1, 3, 1], 20)).toBe(7);
+    expect(FILL_GAP_ROWS).toBe(12);
+    expect(blanksFor([1], 20)).toBe(7);
+    expect(blanksFor([1, 3, 1], 20)).toBe(3);
     expect(blanksFor(Array(20).fill(1), 20)).toBe(0);
-    expect(blanksFor([], 20)).toBe(12);
+    expect(blanksFor([], 20)).toBe(8);
     expect(blanksFor([40], 20)).toBe(0);
   });
 });

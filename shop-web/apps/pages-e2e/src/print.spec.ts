@@ -171,10 +171,10 @@ for (const n of [1, 10, 20]) {
     await openBill(page, real(n));
     const copy = page.locator('.copy').first();
     await expect(copy.locator('.lines tbody tr:not(.blank)')).toHaveCount(n);
-    if (n < 10) expect(await copy.locator('.lines tbody tr.blank').count()).toBeGreaterThan(0);
+    if (n < 5) expect(await copy.locator('.lines tbody tr.blank').count()).toBeGreaterThan(0);
     const h = await tallestSheet(page);
-    if (n < 10) expect(h).toBeGreaterThan(7); // the totals sit in the lower part of the page
-    if (n < 10) expect(h).toBeLessThanOrEqual(8.2); // SPARE_IN and FILL_GAP_ROWS (1.6in) kept free: room for a phone's print margins
+    if (n < 5) expect(h).toBeGreaterThan(6.3); // the totals sit in the lower part of the page
+    if (n < 10) expect(h).toBeLessThanOrEqual(7.4); // SPARE_IN and FILL_GAP_ROWS (2.4in) kept free: room for a phone's print margins
   });
 }
 

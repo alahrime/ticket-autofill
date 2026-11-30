@@ -306,11 +306,11 @@ function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
 }
 
 /**
- * Rows kept empty below the page's budget when it is filled with blank rows: 8 rows (1.6in) on top of SPARE_IN.
- * 1 row was too many for the owner's phone print (each copy spilled onto a 2nd sheet, 2026-11-29), so a filled
- * sheet now stops near 8in and leaves about 2in of the page free.
+ * Rows kept empty below the page's budget when it is filled with blank rows: 12 rows (2.4in) on top of SPARE_IN.
+ * 1 row was too many for the owner's phone print (each copy spilled onto a 2nd sheet, 2026-11-29), and at 8 the
+ * signature box was still cut off at the foot, so a filled sheet now stops near 7.3in.
  */
-export const FILL_GAP_ROWS = 8;
+export const FILL_GAP_ROWS = 12;
 
 /** Blank rows that fill a page whose lines weigh `weights` up to its `budget`, less FILL_GAP_ROWS (never below 0). */
 export function blanksFor(weights: number[], budget: number): number {
