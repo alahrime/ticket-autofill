@@ -2,6 +2,11 @@
 
 **Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Line notes and new hours — LIVE (2026-12-01)
+- **Line note:** each part or labor line has an optional `note` (max 200, spaces squashed), stored and returned only when set. Desk: "Note (optional)" in the entry box and on saved rows; phone: Note in the line form, shown on the card. Printed in italics as "Note: ..." on its own row(s) under the line (part row if the line has a part, else labor row), counted by paginate. The Python fallback (`tickets.py from_dict`) skips the key.
+- **Hours:** `shop.hours` in the git-ignored `shop-settings.json` is now "MON–FRI 8:00 AM – 7:00 PM, SAT 9:00 AM – 3:00 PM". Bills snapshot it at approval, so older bills reprint with the old hours. Same 2 header lines as before.
+- **Live:** main 61edd2b + this note, built, `start-shop.bat`; 401 locally and through the tunnel. Not printed on paper yet.
+
 ## UI fixes: entry box, Technician, dark theme, print bottom — LIVE (2026-12-01)
 - **Desk lines:** "Add part"/"Add labor" open one entry box; "Add to bill" or Enter appends the line and closes it (no new empty line). A typed but unadded entry blocks save, send, bill, approve & print, fix-save, mark filled and deposits (`entryInTheWay()` in web/admin.html).
 - **Wording:** "mechanic" is "Technician" everywhere the owner sees.
