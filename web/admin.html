@@ -82,6 +82,18 @@ td .sugg{font-size:13px;color:#555;margin-top:2px}
 td .sugg div{overflow-wrap:anywhere}
 td .sugg button[hidden]{display:none}
 td .sugg button{display:inline-flex;align-items:center;min-height:44px;min-width:0;padding:2px 0;background:none;border:0;color:#06c;text-decoration:underline;font:inherit;cursor:pointer}
+/* the entry box Add part / Add labor open: one line typed, then Add to bill */
+#tLineAdd[hidden]{display:none}
+.line-entry{margin-top:10px;padding:12px;border:1px solid #bbb;border-radius:10px;background:#f7f9fc}
+.line-entry .kind{display:inline-block;margin:0 0 6px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
+.line-entry .kind.part{background:#dbe7fb;color:#1f3f7a}
+.line-entry .kind.labor{background:#fde8cf;color:#6b3a00}
+.line-entry .code{display:block;font-size:13px;color:#666;margin-top:2px}
+.line-entry .sugg{font-size:13px;color:#555;margin-top:2px}
+.line-entry .sugg div{overflow-wrap:anywhere}
+.line-entry .sugg button[hidden]{display:none}
+.line-entry .sugg button{display:inline-flex;align-items:center;min-height:44px;min-width:0;padding:2px 0;background:none;border:0;color:#06c;text-decoration:underline;font:inherit;cursor:pointer}
+.le-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
 .totals{display:flex;gap:20px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px;font-size:18px}
 .totals b{font-size:20px}
 .deps td{border-bottom:1px solid #eee;padding:8px 4px}
@@ -123,6 +135,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   table.lines td.num{text-align:left}
   table.lines td[data-label]::before{content:attr(data-label);display:block;font-size:14px;color:#555;margin-bottom:4px}
   table.lines td .x{width:100%}
+  .le-nums{grid-template-columns:1fr}
 }
 /* make / model: a searchable list under the box (a combobox); anything typed is kept */
 .cb{position:relative}
@@ -394,7 +407,7 @@ class Http extends Error {
 
 function formTyped(f) { return [...f.elements].some(e => (e.tagName === "INPUT" || e.tagName === "TEXTAREA") && e.value.trim()); }
 function hasTyping() {
-  return S.dirty || (S.view === "ticket" && depTyped()) ||
+  return S.dirty || (S.view === "ticket" && asideTyped()) ||
          (S.view === "users" && (formTyped($("addForm")) || (!$("resetBox").hidden && formTyped($("resetForm")))));
 }
 
@@ -560,7 +573,7 @@ function combo(input, choices, name) {
 function carField(ev) {
   const root = ev.target.closest && ev.target.closest("#viewTicket");
   if (root && ev.type !== "focusin" && ["year", "make", "model"].includes(ev.target.name)) {
-    for (const tr of root.querySelectorAll("#tLines tr")) if (tr.suggStale) tr.suggStale();  // offer, never fetch
+    for (const tr of root.querySelectorAll("#tLines tr, #tEntry")) if (tr.suggStale) tr.suggStale();  // offer, never fetch
   }
 }
 
@@ -583,7 +596,7 @@ function show(view) {
 }
 
 function leaveTicket() {
-  if (S.view === "ticket" && (S.dirty || depTyped()) && !confirm("Leave without saving your changes?")) return;
+  if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
   S.cur = null; S.dirty = false; S.newer = null; S.fix = null;
   flash("");
   show("board");
@@ -645,7 +658,7 @@ async function poll() {
 
 function isField(e) { return e && (e.tagName === "INPUT" || e.tagName === "TEXTAREA" || e.tagName === "SELECT") && !e.readOnly; }
 function editingNow() {
-  return S.dirty || depTyped() || ($("viewTicket").contains(document.activeElement) && isField(document.activeElement));
+  return S.dirty || depTyped() || !!$("tEntry") || ($("viewTicket").contains(document.activeElement) && isField(document.activeElement));
 }
 
 async function syncOpen(changed) {
@@ -811,11 +824,8 @@ function loadTicket(t) {
       tbody),
     (t.lines || []).length || ed ? null : el("div", {class: "empty", text: "No lines yet."}),
     el("div", {class: "ferr", "data-for": "lines", role: "status", "aria-live": "polite"}),
-    ed ? el("div", {class: "actions"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
-      el("button", {type: "button", class: "light", text, onclick: () => {  // the kind first, then the description
-        const row = lineRow({desc: "", qty: 1, price: null, labor: null, code: "", id: 0}, true, kind);
-        $("tLines").append(row); markDirty(); recalc(); row.querySelector(".d").focus();
-      }}))) : null,
+    ed ? el("div", {class: "actions", id: "tLineAdd"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
+      el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)}))) : null,  // the kind first
     el("div", {class: "totals"},
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
@@ -857,7 +867,8 @@ function loadTicket(t) {
 
   v.replaceChildren(...parts);
   if (dep) setDepForm(dep);
-  v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox")) markDirty(); }) : null;  // deposits save on their own
+  v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox, #tEntry")) markDirty(); }) : null;  // deposits save on their own;
+                                                                                    // the entry box's line, once added
   $("title").textContent = fix ? "Fix bill #" + S.fix.no : t.id ? "Ticket #" + t.id : "New ticket";
   if (ed) recalc();
   if (S.ownBilling && t.status === "filled" && t.id && !own && !S.billAsked.has(t.id)) askBillOf(t);
@@ -880,7 +891,6 @@ const KIND = {
 };
 
 function lineRow(ln, ed, kind = lineKind(ln)) {
-  const K = KIND[kind];
   const tr = el("tr", {class: "k-" + kind});
   tr.dataset.kind = kind;
   tr.dataset.id = ln.id || 0;
@@ -889,43 +899,16 @@ function lineRow(ln, ed, kind = lineKind(ln)) {
   tr.dataset.codeDesc = squash(ln.desc);  // the description the code came with
   const total = el("td", {class: "num lt", "data-label": "Line total"});
   const code = el("span", {class: "code"});
-  const showCode = () => { code.textContent = tr.dataset.code ? "Code " + tr.dataset.code : ""; code.hidden = !tr.dataset.code; };
   const paint = () => { const c = rowCents(tr); total.textContent = centsText(c.parts + c.labor); };
   const upd = () => { paint(); if (ed) recalc(); if (tr.suggRefresh) tr.suggRefresh(); };
   const desc = el("input", {class: "d", value: ln.desc || "", readOnly: !ed, autocomplete: "off", "aria-label": "Description",
-    list: ed ? "part-list" : null, ...NAMEISH,
-    oninput: () => {  // a different description is no longer that catalog part
-      const box = tr.querySelector(K.box);
-      const h = PARTS.get(squash(desc.value));
-      if (tr.dataset.code && squash(desc.value) !== tr.dataset.codeDesc) {
-        tr.dataset.code = ""; showCode(); suggDrop(tr);
-        if (tr.dataset[K.auto] && box.value === tr.dataset[K.auto]) box.value = "";  // a price that part brought goes
-        delete tr.dataset[K.auto];                                                    // with it; a typed one stays
-        if (!h) upd();
-      }
-      if (!h) return partHints(desc.value);
-      const same = tr.dataset.code === h.code && tr.dataset.codeDesc === squash(h.description);  // already this part
-      tr.dataset.code = h.code; tr.dataset.codeDesc = squash(h.description);  // a parts.csv part: its code, and the
-      const v = h[K.catalog];                                                  // row kind's price where none was typed
-      if (v && !(box.value.trim() && box.value !== tr.dataset[K.auto])) box.value = tr.dataset[K.auto] = v.toFixed(2);
-      showCode(); upd();                                                       // (0 stays blank)
-      if (!same) suggest(tr);  // a code was just picked: ask for the shop's usual prices, once
-    }});
-  const link = el("button", {type: "button", text: "Update suggested prices", onclick: () => suggest(tr)});
-  const untouched = () => !!tr.dataset[K.auto] && tr.querySelector(K.box).value === tr.dataset[K.auto];
-  const showLink = () => {  // only while some box still holds a suggestion and the car or qty has moved on
-    link.hidden = !(tr.suggStaleNow && untouched());
-    link.setAttribute("aria-label", "Update suggested prices for " + (desc.value.trim() || "this line"));
-  };
-  tr.suggStale = () => { if (tr.suggHas) { tr.suggStaleNow = true; showLink(); } };
-  tr.suggRefresh = showLink;
+    list: ed ? "part-list" : null, ...NAMEISH});
+  const showCode = wireLine(tr, desc, code, upd, ed);
   const cell = (cls, val, label, on) => el("td", {"data-label": label}, el("input", {class: cls, value: val, readOnly: !ed, inputMode: "decimal",
     autocomplete: "off", oninput: on || upd, "aria-label": label}));
-  link.hidden = true;
-  tr.suggLink = link;  // lives in the line's .sugg, which exists only while there is a suggestion to show
   const part = kind === "part";
   tr.append(
-    el("td", {}, el("span", {class: "kind " + kind, text: K.tag}), desc, code),
+    el("td", {}, el("span", {class: "kind " + kind, text: KIND[kind].tag}), desc, code),
     part ? cell("q", fmtCell(ln.qty, false), "Quantity", () => { tr.suggStale(); upd(); }) : el("td", {}),
     part ? cell("p", fmtCell(ln.price, true), "Price") : el("td", {}),
     part ? el("td", {}) : cell("l", fmtCell(ln.labor, true), "Labor"),
@@ -936,6 +919,122 @@ function lineRow(ln, ed, kind = lineKind(ln)) {
   paint();
   return tr;
 }
+
+// A line's description box: a parts-list pick keeps its code and fills only the kind's price, and asks for the shop's
+// usual prices; and its "Update suggested prices" link. host is a line's row or the entry box (its first child holds
+// the description, where a suggestion shows). Returns showCode.
+function wireLine(host, desc, code, upd, ed) {
+  const K = KIND[host.dataset.kind];
+  const showCode = () => { code.textContent = host.dataset.code ? "Code " + host.dataset.code : ""; code.hidden = !host.dataset.code; };
+  if (ed) desc.addEventListener("input", () => {  // a different description is no longer that catalog part
+    const box = host.querySelector(K.box);
+    const h = PARTS.get(squash(desc.value));
+    if (host.dataset.code && squash(desc.value) !== host.dataset.codeDesc) {
+      host.dataset.code = ""; showCode(); suggDrop(host);
+      if (host.dataset[K.auto] && box.value === host.dataset[K.auto]) box.value = "";  // a price that part brought goes
+      delete host.dataset[K.auto];                                                      // with it; a typed one stays
+      if (!h) upd();
+    }
+    if (!h) return partHints(desc.value);
+    const same = host.dataset.code === h.code && host.dataset.codeDesc === squash(h.description);  // already this part
+    host.dataset.code = h.code; host.dataset.codeDesc = squash(h.description);  // a parts.csv part: its code, and the
+    const v = h[K.catalog];                                                      // kind's price where none was typed
+    if (v && !(box.value.trim() && box.value !== host.dataset[K.auto])) box.value = host.dataset[K.auto] = v.toFixed(2);
+    showCode(); upd();                                                           // (0 stays blank)
+    if (!same) suggest(host);  // a code was just picked: ask for the shop's usual prices, once
+  });
+  const link = el("button", {type: "button", text: "Update suggested prices", onclick: () => suggest(host)});
+  const untouched = () => !!host.dataset[K.auto] && host.querySelector(K.box).value === host.dataset[K.auto];
+  const showLink = () => {  // only while some box still holds a suggestion and the car or qty has moved on
+    link.hidden = !(host.suggStaleNow && untouched());
+    link.setAttribute("aria-label", "Update suggested prices for " + (desc.value.trim() || "this line"));
+  };
+  host.suggStale = () => { if (host.suggHas) { host.suggStaleNow = true; showLink(); } };
+  host.suggRefresh = showLink;
+  link.hidden = true;
+  host.suggLink = link;  // lives in the line's .sugg, which exists only while there is a suggestion to show
+  return showCode;
+}
+
+/* ---------- the entry box: Add part / Add labor open it; "Add to bill" puts the line in the list and closes it ---------- */
+
+function closeEntry(focus) {
+  const box = $("tEntry");
+  if (box) { suggDrop(box); box.remove(); }
+  if ($("tLineAdd")) $("tLineAdd").hidden = false;
+  if (focus) focus.focus();
+}
+
+function openEntry(kind) {
+  closeEntry();
+  const K = KIND[kind], part = kind === "part";
+  const box = el("div", {class: "line-entry k-" + kind, id: "tEntry", role: "group", "aria-label": "New " + K.label.toLowerCase() + " line"});
+  box.dataset.kind = kind;
+  box.dataset.code = "";
+  const err = el("div", {class: "ferr", id: "tEntryErr", role: "status", "aria-live": "polite"});
+  const upd = () => { err.textContent = ""; if (box.suggRefresh) box.suggRefresh(); };
+  const code = el("span", {class: "code"});
+  const desc = el("input", {class: "d", id: "le-d", autocomplete: "off", list: "part-list", maxLength: 200, ...NAMEISH});
+  const showCode = wireLine(box, desc, code, upd, true);
+  const field = (cls, id, label, value) => el("div", {},
+    el("label", {for: id, text: label}),
+    el("input", {class: cls, id, value, inputMode: "decimal", autocomplete: "off",
+                 oninput: cls === "q" ? () => { box.suggStale(); upd(); } : upd}));
+  const nums = part ? [field("q", "le-q", "Qty", "1"), field("p", "le-p", "Price", "")] : [field("l", "le-l", "Labor charge", "")];
+  const lastBox = nums[nums.length - 1].querySelector("input");
+  lastBox.addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); addEntry(); } });
+  desc.addEventListener("input", () => { err.textContent = ""; });
+  box.append(
+    el("div", {class: "le-desc"}, el("span", {class: "kind " + kind, text: K.tag}),
+      el("label", {for: "le-d", text: "Description"}), desc, code),
+    el("div", {class: "le-nums"}, nums),
+    err,
+    el("div", {class: "actions"},
+      el("button", {type: "button", id: "btnEntryAdd", text: "Add to bill", onclick: addEntry}),
+      el("button", {type: "button", class: "light", text: "Cancel", onclick: () => closeEntry($("btnAdd-" + kind))})));
+  showCode();
+  $("tLineAdd").before(box);
+  $("tLineAdd").hidden = true;
+  desc.focus();
+}
+
+// The entry box's line, checked as the phone checks one: into the list as a normal row, and the box closes
+function addEntry() {
+  const box = $("tEntry");
+  if (!box || S.busy) return;
+  const kind = box.dataset.kind, K = KIND[kind], part = kind === "part";
+  const val = c => (box.querySelector(c) ? box.querySelector(c).value.trim() : "");
+  const ln = {desc: val(".d"), qty: part ? val(".q") : 1, price: part ? val(".p") : null, labor: part ? null : val(".l"),
+              code: box.dataset.code || "", id: 0};
+  const bad = !ln.desc ? [".d", "Type a description."] : part && !ln.price ? [".p", "Type the part price (0 if none)."]
+            : !part && !ln.labor ? [".l", "Type the labor charge."] : null;
+  if (bad) {
+    $("tEntryErr").textContent = bad[1];
+    box.querySelector(bad[0]).focus();
+    return;
+  }
+  const row = lineRow(ln, true, kind);
+  if (box.dataset.code) row.dataset.codeDesc = box.dataset.codeDesc;
+  if (box.dataset[K.auto] && val(K.box) === box.dataset[K.auto]) row.dataset[K.auto] = box.dataset[K.auto];  // still the pick's
+  const pending = !!box.suggCtl;  // the usual prices were still on their way: asked again for the row
+  if (box.suggBox) {  // the suggestion it showed goes with it
+    row.suggBox = el("div", {class: "sugg"}, el("div", {text: box.suggBox.firstElementChild.textContent}), row.suggLink);
+    row.firstElementChild.append(row.suggBox);
+    row.suggHas = true; row.suggStaleNow = !!box.suggStaleNow; row.suggRefresh();
+  }
+  $("tLines").append(row);
+  markDirty(); recalc();
+  $("viewTicket").querySelector('.ferr[data-for="lines"]').textContent = "";
+  closeEntry($("btnAdd-" + kind));
+  if (pending) suggest(row);
+}
+
+// The entry box holds something typed that isn't in the list yet (its Qty starts at 1)
+function entryTyped() {
+  const box = $("tEntry");
+  return !!box && [...box.querySelectorAll("input")].some(i => i.value.trim() && !(i.classList.contains("q") && i.value.trim() === "1"));
+}
+function asideTyped() { return depTyped() || entryTyped(); }
 
 /* ---------- suggested prices: the shop's own history, for a picked code (the desk can always change them) ---------- */
 
@@ -1123,7 +1222,7 @@ function readForm() {
   const mech = v.querySelector("select#t-mechanic");
   if (mech && mech.value) body.mechanic = mech.value;
   for (const [k] of TEXTS) body[k] = v.querySelector("#t-" + k).value;
-  body.lines = [...v.querySelectorAll("#tLines tr")].map(tr => {
+  body.lines = [...v.querySelectorAll("#tLines tr")].filter(tr => !blankRow(tr)).map(tr => {
     const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d")};
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
                                       : {...base, qty: tr.dataset.qty || 1, price: null, labor: g(".l")};  // Labor: no price
@@ -1131,13 +1230,16 @@ function readForm() {
   return body;
 }
 
+// A row left completely empty (no description, no price or labor): not a line, so Save leaves it out
+function blankRow(tr) { return ![".d", ".p", ".l"].some(c => boxVal(tr, c).trim()); }
+
 // Every line needs its charge: a Part line its price (0 is fine), a Labor line its labor. A blank one is marked and
 // focused, and nothing is sent: a line with neither a price nor a labor charge is never saved.
 function linesCharged() {
   const v = $("viewTicket");
   for (const [i, tr] of [...v.querySelectorAll("#tLines tr")].entries()) {
     const box = tr.querySelector(KIND[tr.dataset.kind].box);
-    if (!box || box.value.trim()) continue;
+    if (!box || box.value.trim() || blankRow(tr)) continue;
     v.querySelector('.ferr[data-for="lines"]').textContent = "Line " + (i + 1) + ": " +
       (tr.dataset.kind === "part" ? "type the part price (0 if none)." : "type the labor charge.");
     box.focus();
@@ -1285,6 +1387,11 @@ let savedTimer = 0;
 async function save(quiet) {
   if (!S.cur || !editable(S.cur)) return S.cur;
   clearTicketErrors();
+  if (entryTyped()) {  // a line still in the entry box isn't on the bill yet: never dropped silently
+    $("tEntryErr").textContent = "Add this line to the bill, or Cancel it, first.";
+    $("tEntry").querySelector(".d").focus();
+    return null;
+  }
   if (!linesCharged()) return null;
   const body = readForm();
   if (!S.cur.id) { delete body.version; body.token = S.cur.token; }  // new: created as typed, lines and all
@@ -1400,7 +1507,7 @@ async function askBillOf(t) {
   const no = await ownBillOf(t.id);
   if (no === undefined) S.billAsked.delete(t.id);
   if (!no) return;
-  if (S.cur === t && !S.dirty && !depTyped()) loadTicket(t);
+  if (S.cur === t && !S.dirty && !asideTyped()) loadTicket(t);
 }
 function billFlash(text, no, shown) {
   flash(text + (shown ? " It's open in a new tab to print." : ""), "ok");
@@ -1656,7 +1763,7 @@ async function approvePrint() {
 // Fix bill: our bill's ticket, open for editing (from the Fix bill button, or /admin#fix=<no> from Bill history)
 async function openFix(no) {
   if (S.busy || !/^[0-9]{1,9}$/.test(no)) return;
-  if (S.view === "ticket" && (S.dirty || depTyped()) && !confirm("Leave without saving your changes?")) return;
+  if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
   const n = ++S.openSeq;
   flash("");
   try {
@@ -1732,7 +1839,7 @@ function confirmDelete(t, opener) {
   $("delKeep").textContent = KEPT.includes(t.status) ? "This ticket stays in the records."
     : deps > 0 ? "It stays in the Deleted list until you restore it."  // R10: a ticket with a deposit is never purged
     : "Deleted tickets can be restored for 14 days.";
-  $("delDirty").hidden = !(S.dirty || depTyped());
+  $("delDirty").hidden = !(S.dirty || asideTyped());
   dlg.returnValue = "";
   dlg.showModal();
   $("delNo").focus();

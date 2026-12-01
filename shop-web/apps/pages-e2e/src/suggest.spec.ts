@@ -39,9 +39,12 @@ async function openTicket(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Add part' }).click();
 }
 
-const row = (page: Page) => page.locator('#tLines tr').last();
+/** The entry box Add part / Add labor open, where the line is typed and a pick is suggested */
+const row = (page: Page) => page.locator('#tEntry');
+const listed = (page: Page) => page.locator('#tLines tr').last();
+const addToBill = (page: Page) => page.getByRole('button', { name: 'Add to bill' }).click();
 
-/** Types into the last line's description until the catalog hint is loaded, then completes the part name. */
+/** Types into the entry box's description until the catalog hint is loaded, then completes the part name. */
 async function pick(page: Page, name = 'FRONT BRAKE PADS'): Promise<void> {
   const d = row(page).locator('.d');
   await d.fill(name.slice(0, 11));
@@ -56,6 +59,9 @@ test('picking a part fills its row kind from history and says where it comes fro
   await expect(row(page).locator('.p')).toHaveValue('50.00');
   await expect(row(page).locator('.sugg')).toContainText('Part: from 14 jobs · 2017–2021 HONDA HR-V · last 2 yrs: $45.00–$55.00');
   await expect(row(page).locator('.sugg')).not.toContainText('Labor:');
+  await addToBill(page);
+  await expect(listed(page).locator('.p')).toHaveValue('50.00');
+  await expect(listed(page).locator('.sugg')).toContainText('Part: from 14 jobs');
   await page.getByRole('button', { name: 'Add labor' }).click();
   await pick(page);
   await expect(row(page).locator('.l')).toHaveValue('90.00');
@@ -95,7 +101,7 @@ test('the request carries the qty; a bad year is left out and a bad qty skips th
 test('a labor charge typed first stays', async ({ page }) => {
   await stub(page, { part: PART, labor: LABOR });
   await openTicket(page);
-  await page.getByRole('button', { name: 'Remove line' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Add labor' }).click();
   await row(page).locator('.l').fill('33.00');
   await pick(page);
@@ -155,19 +161,44 @@ test('saving stores the prices shown', async ({ page }) => {
   await openTicket(page);
   await pick(page);
   await expect(row(page).locator('.p')).toHaveValue('50.00');
+  await addToBill(page);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#saved')).toHaveText('Saved.');
-  await expect(row(page).locator('.p')).toHaveValue('50.00');
-  await expect(row(page).locator('.lt')).toHaveText('$50.00');
+  await expect(listed(page).locator('.p')).toHaveValue('50.00');
+  await expect(listed(page).locator('.lt')).toHaveText('$50.00');
 });
 
 test('removing a line drops its suggestion and a late reply', async ({ page }) => {
   await stub(page, { part: PART, labor: LABOR }, { delay: 500 });
   await openTicket(page);
   await pick(page);
+  await addToBill(page); // the reply still out: asked again for the line in the list
   await page.getByRole('button', { name: 'Remove line' }).click();
   await page.waitForTimeout(800);
   await expect(page.locator('.sugg')).toHaveCount(0);
+  await expect(page.locator('#tLines tr')).toHaveCount(0);
+  await expect(page.locator('#flash')).toBeHidden();
+});
+
+test('a reply still out when the line is added fills the line in the list', async ({ page }) => {
+  await stub(page, { part: PART, labor: LABOR }, { delay: 500 });
+  await openTicket(page);
+  await pick(page);
+  await expect(row(page).locator('.p')).toHaveValue('100.00'); // the parts list's price, for now
+  await addToBill(page);
+  await expect(listed(page).locator('.sugg')).toContainText('Part: from 14 jobs', { timeout: 5000 });
+  await expect(listed(page).locator('.p')).toHaveValue('50.00');
+  await expect(page.locator('#tParts')).toHaveText('$50.00');
+});
+
+test('Cancel drops the entry box suggestion and a late reply', async ({ page }) => {
+  await stub(page, { part: PART, labor: LABOR }, { delay: 500 });
+  await openTicket(page);
+  await pick(page);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(800);
+  await expect(page.locator('.sugg')).toHaveCount(0);
+  await expect(page.locator('#tLines tr')).toHaveCount(0);
   await expect(page.locator('#flash')).toBeHidden();
 });
 

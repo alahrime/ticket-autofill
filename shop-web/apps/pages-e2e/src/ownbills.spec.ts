@@ -161,14 +161,16 @@ test.describe('own billing on', () => {
     await expect(page.getByRole('button', { name: 'Send to billing' })).toHaveCount(0);
     await expect(page.locator('#viewTicket')).not.toContainText(/\bnull\b/); // no stray "null" in the action row
     await page.getByRole('button', { name: 'Add part' }).click();
-    const partRow = page.locator('#tLines tr').last();
-    await partRow.locator('.d').fill('TEST PART XKS');
-    await partRow.locator('.q').fill('1');
-    await partRow.locator('.p').fill('100.00');
+    const entry = page.locator('#tEntry');
+    await entry.getByLabel('Description').fill('TEST PART XKS');
+    await entry.getByLabel('Qty').fill('1');
+    await entry.getByLabel('Price').fill('100.00');
+    await entry.getByRole('button', { name: 'Add to bill' }).click();
     await page.getByRole('button', { name: 'Add labor' }).click();
-    const laborRow = page.locator('#tLines tr').last();
-    await laborRow.locator('.d').fill('TEST LABOR XKS');
-    await laborRow.locator('.l').fill('50.00');
+    await entry.getByLabel('Description').fill('TEST LABOR XKS');
+    await entry.getByLabel('Labor charge').fill('50.00');
+    await entry.getByRole('button', { name: 'Add to bill' }).click();
+    await expect(page.locator('#tLines tr')).toHaveCount(2);
 
     // 2. Approve & print: saved, InvoMax checked, the first number asked once
     await page.getByRole('button', { name: 'Approve & print' }).click();

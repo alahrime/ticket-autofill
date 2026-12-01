@@ -110,12 +110,28 @@ test('desk at 375px: boxes >= 16px and >= 44px tall, no sideways scroll, a line 
   for (const b of await page.locator('#tLines button:visible').all()) {
     expect((await b.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
   }
-  // a new line too
+  // the entry box for a new line too: its boxes stack, its buttons are tappable
   await page.getByRole('button', { name: 'Add part' }).click();
+  const entry = page.locator('#tEntry');
+  await expect(entry).toBeVisible();
   await expectTappable(page.locator('#viewTicket'));
+  await expectTappable(entry);
+  await expectStacked(entry, ['.d', '.q', '.p']);
+  await expect(entry.locator('.q')).toHaveAttribute('inputmode', 'decimal');
+  await expect(entry.locator('.p')).toHaveAttribute('inputmode', 'decimal');
+  for (const b of await entry.locator('button:visible').all()) {
+    expect((await b.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
   await expectNoSideways(page);
+  await entry.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Add labor' }).click();
+  await expectTappable(entry);
+  await expectStacked(entry, ['.d', '.l']);
+  await expect(entry.locator('.l')).toHaveAttribute('inputmode', 'decimal');
+  await expectNoSideways(page);
+  await entry.getByLabel('Description').fill('TEST LABOR');
   // and the board
-  page.once('dialog', (d) => void d.accept()); // leave the new line unsaved
+  page.once('dialog', (d) => void d.accept()); // leave the typed line unsaved
   await page.getByRole('button', { name: 'Back to board' }).click();
   await expectNoSideways(page);
   await close();

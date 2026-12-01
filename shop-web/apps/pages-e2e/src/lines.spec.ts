@@ -1,5 +1,6 @@
-// The desk's lines are Labor or Part, picked first: each row has only its own boxes, a suggestion fills only its
-// own price, and an old combined line (price and labor) opens as a Part row and a Labor row, with the same totals.
+// The desk's lines are Labor or Part, picked first: Add part / Add labor open an entry box with only that kind's
+// boxes, Add to bill puts the line in the list and closes the box; a suggestion fills only its own price, and an old
+// combined line (price and labor) opens as a Part row and a Labor row, with the same totals.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { car, createTicket, signIn, type Ticket } from './shop';
@@ -26,6 +27,8 @@ async function openTicket(page: Page, body: Record<string, unknown> = {}): Promi
 
 const rows = (page: Page) => page.locator('#tLines tr');
 const last = (page: Page) => rows(page).last();
+const entry = (page: Page) => page.locator('#tEntry');
+const addBtn = (page: Page, kind: 'part' | 'labor') => page.getByRole('button', { name: kind === 'labor' ? 'Add labor' : 'Add part', exact: true });
 
 async function stored(page: Page, id: number): Promise<Ticket & { lines: Record<string, unknown>[]; totals: Record<string, number> }> {
   const r = await page.context().request.get(`/api/tickets/${id}`);
@@ -33,47 +36,78 @@ async function stored(page: Page, id: number): Promise<Ticket & { lines: Record<
   return (await r.json()) as Ticket & { lines: Record<string, unknown>[]; totals: Record<string, number> };
 }
 
-/** Types the start of the part name until the parts-list hint is loaded, then completes it. */
+/** In the entry box: types the start of the part name until the parts-list hint is loaded, then completes it. */
 async function pick(page: Page, name = 'FRONT BRAKE PADS'): Promise<void> {
-  const d = last(page).locator('.d');
+  const d = entry(page).locator('.d');
   await d.fill(name.slice(0, 11));
   await expect(page.locator(`#part-list option[value="${name}"]`)).toHaveCount(1);
   await d.fill(name);
 }
 
-test('Add labor and Add part replace Add line; each row has only its own boxes and a kind tag', async ({ page }) => {
+/** Add part / Add labor, the line typed into the entry box, then Add to bill. */
+async function addLine(page: Page, kind: 'part' | 'labor', desc: string, charge: string, qty?: string): Promise<void> {
+  await addBtn(page, kind).click();
+  await entry(page).getByLabel('Description').fill(desc);
+  if (qty !== undefined) await entry(page).getByLabel('Qty').fill(qty);
+  await entry(page).getByLabel(kind === 'labor' ? 'Labor charge' : 'Price').fill(charge);
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await expect(entry(page)).toHaveCount(0);
+}
+
+test('Add labor and Add part open an entry box with only its own boxes; Add to bill puts the line in the list', async ({ page }) => {
   await openTicket(page);
   await expect(page.getByRole('button', { name: 'Add line' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Add labor' }).click();
+  await addBtn(page, 'labor').click();
+  await expect(rows(page)).toHaveCount(0); // nothing in the list until it's added
+  await expect(entry(page)).toBeVisible();
+  await expect(entry(page).getByLabel('Description')).toBeFocused();
+  await expect(entry(page).getByLabel('Labor charge')).toBeVisible();
+  await expect(entry(page).locator('.q')).toHaveCount(0);
+  await expect(entry(page).locator('.p')).toHaveCount(0);
+  await expect(entry(page).locator('.kind')).toHaveText('LABOR');
+  await expect(entry(page).locator('.kind')).toBeVisible();
+  await expect(addBtn(page, 'labor')).toBeHidden(); // no Add buttons while the box is open
+  await expect(addBtn(page, 'part')).toBeHidden();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await entry(page).getByLabel('Description').fill('TEST LABOR');
+  await entry(page).getByLabel('Labor charge').fill('40.00');
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await expect(entry(page)).toHaveCount(0);
+  await expect(addBtn(page, 'labor')).toBeFocused();
+
+  await addBtn(page, 'part').click();
+  await expect(entry(page).getByLabel('Description')).toBeFocused();
+  await expect(entry(page).getByLabel('Qty')).toHaveValue('1');
+  await expect(entry(page).getByLabel('Price')).toBeVisible();
+  await expect(entry(page).locator('.l')).toHaveCount(0);
+  await expect(entry(page).locator('.kind')).toHaveText('PART');
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await entry(page).getByLabel('Qty').fill('2');
+  await entry(page).getByLabel('Price').fill('12.50');
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await expect(entry(page)).toHaveCount(0);
+  await expect(addBtn(page, 'part')).toBeFocused();
+
+  await expect(rows(page)).toHaveCount(2);
   const labor = rows(page).nth(0);
-  await expect(labor.locator('.d')).toBeFocused();
-  await expect(labor.locator('.d')).toBeVisible();
-  await expect(labor.locator('.l')).toBeVisible();
+  const part = rows(page).nth(1);
+  await expect(labor.locator('.kind')).toHaveText('LABOR');
+  await expect(labor.locator('.d')).toHaveValue('TEST LABOR');
+  await expect(labor.locator('.l')).toHaveValue('40.00');
   await expect(labor.locator('.q')).toHaveCount(0);
   await expect(labor.locator('.p')).toHaveCount(0);
-  await expect(labor.locator('.kind')).toHaveText('LABOR');
-  await expect(labor.locator('.kind')).toBeVisible();
-
-  await page.getByRole('button', { name: 'Add part' }).click();
-  const part = rows(page).nth(1);
-  await expect(part.locator('.d')).toBeFocused();
-  await expect(part.locator('.q')).toBeVisible();
-  await expect(part.locator('.p')).toBeVisible();
-  await expect(part.locator('.lt')).toBeVisible();
-  await expect(part.locator('.l')).toHaveCount(0);
   await expect(part.locator('.kind')).toHaveText('PART');
-  await expect(part.locator('.kind')).toBeVisible();
-
-  await labor.locator('.d').fill('TEST LABOR');
-  await labor.locator('.l').fill('40.00');
-  await part.locator('.d').fill('TEST PADS');
-  await part.locator('.q').fill('2');
-  await part.locator('.p').fill('12.50');
+  await expect(part.locator('.q')).toHaveValue('2');
+  await expect(part.locator('.p')).toHaveValue('12.50');
+  await expect(part.locator('.l')).toHaveCount(0);
   await expect(part.locator('.lt')).toHaveText('$25.00');
   await expect(page.locator('#tParts')).toHaveText('$25.00');
   await expect(page.locator('#tLabor')).toHaveText('$40.00');
   await expect(page.locator('#tTotal')).toHaveText('$65.00');
+  await part.locator('.p').fill('13.00'); // a row in the list stays editable in place
+  await expect(part.locator('.lt')).toHaveText('$26.00');
+  await expect(page.locator('#tTotal')).toHaveText('$66.00');
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -82,44 +116,184 @@ test('Add labor and Add part replace Add line; each row has only its own boxes a
   const t = await stored(page, id);
   expect(t.lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([
     ['TEST LABOR', 1, null, 40],
-    ['TEST PADS', 2, 12.5, null],
+    ['TEST PADS', 2, 13, null],
   ]);
   await expect(rows(page).nth(0).locator('.kind')).toHaveText('LABOR');
   await expect(rows(page).nth(1).locator('.kind')).toHaveText('PART');
 });
 
-test('a parts-list pick on a Labor row fills only the labor charge, on a Part row only the price', async ({ page }) => {
+test('adding a part then a labor leaves exactly 2 rows and no entry box open', async ({ page }) => {
+  const t = await openTicket(page);
+  await addLine(page, 'part', 'TEST PADS', '12.50', '2');
+  await addLine(page, 'labor', 'TEST LABOR', '40.00');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(entry(page)).toHaveCount(0);
+  await expect(addBtn(page, 'part')).toBeVisible();
+  await expect(addBtn(page, 'labor')).toBeVisible();
+  expect(await rows(page).locator('.d').evaluateAll((ds) => ds.map((d) => (d as HTMLInputElement).value))).toEqual(['TEST PADS', 'TEST LABOR']);
+  await page.getByRole('button', { name: 'Save', exact: true }).click(); // nothing to remove first
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  expect((await stored(page, t.id)).lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([
+    ['TEST PADS', 2, 12.5, null],
+    ['TEST LABOR', 1, null, 40],
+  ]);
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test('Enter in the entry box\'s last box adds the line and closes the box', async ({ page }) => {
+  await openTicket(page);
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await entry(page).getByLabel('Price').fill('12.50');
+  await entry(page).getByLabel('Price').press('Enter');
+  await expect(entry(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(last(page).locator('.p')).toHaveValue('12.50');
+  await expect(page.locator('#tParts')).toHaveText('$12.50');
+
+  await addBtn(page, 'labor').click();
+  await entry(page).getByLabel('Description').fill('TEST LABOR');
+  await entry(page).getByLabel('Labor charge').fill('40.00');
+  await entry(page).getByLabel('Labor charge').press('Enter');
+  await expect(entry(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(last(page).locator('.l')).toHaveValue('40.00');
+  await expect(page.locator('#tTotal')).toHaveText('$52.50');
+});
+
+test('Cancel closes the entry box and adds nothing', async ({ page }) => {
+  const t = await openTicket(page);
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await entry(page).getByLabel('Price').fill('12.50');
+  await entry(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(entry(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(addBtn(page, 'part')).toBeFocused();
+  await expect(addBtn(page, 'labor')).toBeVisible();
+  await expect(page.locator('#tTotal')).toHaveText('$0.00');
+  page.on('dialog', () => {
+    throw new Error('nothing was changed: no question on leaving');
+  });
+  await page.getByRole('button', { name: 'Back to board' }).click();
+  await expect(page.locator('#board')).toBeVisible();
+  expect((await stored(page, t.id)).lines).toEqual([]);
+});
+
+test('the entry box checks its line as the phone does, and adds nothing until it is right', async ({ page }) => {
+  await openTicket(page);
+  await addBtn(page, 'labor').click();
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await expect(entry(page).locator('.ferr')).toHaveText('Type a description.');
+  await expect(entry(page).getByLabel('Description')).toBeFocused();
+  await entry(page).getByLabel('Description').fill('TEST LABOR');
+  await entry(page).getByLabel('Description').press('Enter'); // only the last box adds
+  await expect(entry(page)).toBeVisible();
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await expect(entry(page).locator('.ferr')).toHaveText('Type the labor charge.');
+  await expect(entry(page).getByLabel('Labor charge')).toBeFocused();
+  await expect(rows(page)).toHaveCount(0);
+  await entry(page).getByRole('button', { name: 'Cancel' }).click();
+
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await entry(page).getByLabel('Price').press('Enter');
+  await expect(entry(page).locator('.ferr')).toHaveText('Type the part price (0 if none).');
+  await expect(entry(page).getByLabel('Price')).toBeFocused();
+  await expect(rows(page)).toHaveCount(0);
+  await entry(page).getByLabel('Price').fill('0');
+  await entry(page).getByLabel('Price').press('Enter');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(last(page).locator('.p')).toHaveValue('0');
+});
+
+test('Save with a line still in the entry box says so and sends nothing', async ({ page }) => {
+  const t = await openTicket(page);
+  const before = await stored(page, t.id);
+  let posts = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/tickets')) posts += 1;
+  });
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
+  await expect(entry(page).getByLabel('Description')).toBeFocused();
+  expect(posts).toBe(0);
+  expect((await stored(page, t.id)).version).toBe(before.version);
+});
+
+test('a row left completely empty is ignored on Save', async ({ page }) => {
+  const t = await openTicket(page, {
+    lines: [
+      { desc: 'TEST PADS', qty: 1, price: '12.50', labor: null },
+      { desc: 'TEST LABOR', qty: 1, price: null, labor: '40.00' },
+    ],
+  });
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).nth(0).locator('.d').fill('');
+  await rows(page).nth(0).locator('.p').fill('');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('');
+  const after = await stored(page, t.id);
+  expect(after.lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([['TEST LABOR', 1, null, 40]]);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.locator('#tTotal')).toHaveText('$40.00');
+});
+
+test('a parts-list pick on Add labor fills only the labor charge, on Add part only the price', async ({ page }) => {
   await stubSugg(page, 404); // no history: the parts list's own prices ($100 part, $100 labor)
   await openTicket(page);
-  await page.getByRole('button', { name: 'Add labor' }).click();
+  await addBtn(page, 'labor').click();
   await pick(page);
+  await expect(entry(page).locator('.l')).toHaveValue('100.00');
+  await expect(entry(page).locator('.p')).toHaveCount(0);
+  await expect(entry(page).locator('.code')).toHaveText('Code FBP');
+  await expect(page.locator('#tLabor')).toHaveText('$0.00'); // not on the bill yet
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await expect(last(page).locator('.l')).toHaveValue('100.00');
-  await expect(last(page).locator('.p')).toHaveCount(0);
+  await expect(last(page).locator('.code')).toHaveText('Code FBP');
   await expect(page.locator('#tParts')).toHaveText('$0.00');
   await expect(page.locator('#tLabor')).toHaveText('$100.00');
 
-  await page.getByRole('button', { name: 'Add part' }).click();
+  await addBtn(page, 'part').click();
   await pick(page);
+  await expect(entry(page).locator('.p')).toHaveValue('100.00');
+  await expect(entry(page).locator('.l')).toHaveCount(0);
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await expect(last(page).locator('.p')).toHaveValue('100.00');
-  await expect(last(page).locator('.l')).toHaveCount(0);
   await expect(page.locator('#tParts')).toHaveText('$100.00');
   await expect(page.locator('#tLabor')).toHaveText('$100.00');
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  const id = Number(/#(\d+)/.exec((await page.locator('#title').textContent()) ?? '')?.[1]);
+  expect((await stored(page, id)).lines.map((l) => [l['code'], l['price'], l['labor']])).toEqual([
+    ['FBP', null, 100],
+    ['FBP', 100, null],
+  ]);
 });
 
-test('a suggested price from history fills only the row kind, and says only that kind', async ({ page }) => {
+test('a suggested price from history fills only the kind, says only that kind, and goes into the list with the line', async ({ page }) => {
   await stubSugg(page);
   await openTicket(page);
-  await page.getByRole('button', { name: 'Add labor' }).click();
+  await addBtn(page, 'labor').click();
   await pick(page);
-  await expect(last(page).locator('.l')).toHaveValue('90.00');
+  await expect(entry(page).locator('.l')).toHaveValue('90.00');
+  await expect(entry(page).locator('.sugg')).toContainText('Labor: from 1 job');
+  await expect(entry(page).locator('.sugg')).not.toContainText('Part:');
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await expect(last(page).locator('.sugg')).toContainText('Labor: from 1 job');
-  await expect(last(page).locator('.sugg')).not.toContainText('Part:');
 
-  await page.getByRole('button', { name: 'Add part' }).click();
+  await addBtn(page, 'part').click();
   await pick(page);
+  await expect(entry(page).locator('.p')).toHaveValue('50.00');
+  await expect(entry(page).locator('.sugg')).toContainText('Part: from 14 jobs');
+  await expect(entry(page).locator('.sugg')).not.toContainText('Labor:');
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await expect(last(page).locator('.p')).toHaveValue('50.00');
   await expect(last(page).locator('.sugg')).toContainText('Part: from 14 jobs');
-  await expect(last(page).locator('.sugg')).not.toContainText('Labor:');
   await expect(page.locator('#tParts')).toHaveText('$50.00');
   await expect(page.locator('#tLabor')).toHaveText('$90.00');
 });
@@ -169,15 +343,17 @@ test('an old combined line opens as a Part row and a Labor row, and saves that w
 });
 
 for (const kind of ['labor', 'part'] as const) {
-  test(`a ${kind} row with no charge shows the field error and nothing is saved`, async ({ page }) => {
-    const t = await openTicket(page);
+  test(`a ${kind} row whose charge was cleared shows the field error and nothing is saved`, async ({ page }) => {
+    const t = await openTicket(page, {
+      lines: [kind === 'labor' ? { desc: 'TEST LABOR', qty: 1, price: null, labor: '40.00' } : { desc: 'TEST PADS', qty: 1, price: '12.50', labor: null }],
+    });
     const before = await stored(page, t.id);
     let posts = 0;
     page.on('request', (r) => {
       if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/tickets')) posts += 1;
     });
-    await page.getByRole('button', { name: kind === 'labor' ? 'Add labor' : 'Add part' }).click();
-    await last(page).locator('.d').fill(kind === 'labor' ? 'TEST LABOR' : 'TEST PADS');
+    await expect(rows(page)).toHaveCount(1);
+    await last(page).locator(kind === 'labor' ? '.l' : '.p').fill(''); // the description stays: not an empty row
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('.ferr[data-for="lines"]')).toHaveText(
       kind === 'labor' ? 'Line 1: type the labor charge.' : 'Line 1: type the part price (0 if none).',
@@ -252,8 +428,9 @@ test('Update suggested prices on a Labor row: stale after a make change, refresh
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...SUGG, labor: { ...SUGG.labor, price: labor } }) });
   });
   await openTicket(page);
-  await page.getByRole('button', { name: 'Add labor' }).click();
+  await addBtn(page, 'labor').click();
   await pick(page);
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await expect(last(page).locator('.l')).toHaveValue('90.00');
   const link = page.getByRole('button', { name: /Update suggested prices/ });
   await expect(link).toHaveCount(0);
