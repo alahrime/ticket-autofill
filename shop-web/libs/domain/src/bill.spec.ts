@@ -46,6 +46,20 @@ describe('billRows', () => {
       { desc: 'OIL FILTER', qty: 6, price: 1299, total: 7794 },
     ]);
   });
+  it("a line's note goes with its part row, else its labor row, once", () => {
+    const r = billRows([
+      { ...ln('PADS', 1, 50, 80), note: 'BOTH' },
+      { ...ln('DIAG', 1, null, 40), note: 'LABOR ONLY' },
+      { ...ln('FILTER', 1, 9, null), note: 'PART ONLY' },
+      ln('WIPER', 1, 5, null),
+    ]);
+    expect(r.labor).toEqual([
+      { desc: 'Remove & Install: PADS', amount: 8000 },
+      { desc: 'DIAG', amount: 4000, note: 'LABOR ONLY' },
+    ]);
+    expect(r.parts.map((p) => p.note)).toEqual(['BOTH', 'PART ONLY', undefined]);
+    expect('note' in r.parts[2]).toBe(false);
+  });
   it('a line with neither gives nothing', () => {
     expect(billRows([ln('NOTE', 1, null, null)])).toEqual({ labor: [], parts: [] });
   });

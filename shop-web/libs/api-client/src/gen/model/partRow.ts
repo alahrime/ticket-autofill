@@ -12,4 +12,6 @@ export interface PartRow {
   /** Each. */
   price: number;
   total: number;
+  /** The line's note, printed under it; absent when it has none. */
+  note?: string;
 }

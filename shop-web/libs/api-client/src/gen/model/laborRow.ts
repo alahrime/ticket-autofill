@@ -10,4 +10,6 @@ export interface LaborRow {
   /** A line with a part too reads "Remove & Install: <desc>". */
   desc: string;
   amount: number;
+  /** The line's note, printed under it; absent when it has none. */
+  note?: string;
 }

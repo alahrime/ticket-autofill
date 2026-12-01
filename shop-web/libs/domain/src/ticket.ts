@@ -7,6 +7,8 @@ export type Line = {
   labor: number | null; // labor charge
   code: string; // catalog code when matched
   id: number;
+  /** An optional note printed under the line; absent when there is none. */
+  note?: string;
 };
 
 export type Deposit = {

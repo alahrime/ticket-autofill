@@ -124,6 +124,27 @@ describe('BillPrint', () => {
     }
   });
 
+  it("a line's note prints in italics on its own row under the line, with no amounts, and moves the next line down", async () => {
+    api({
+      ...SNAPSHOT,
+      labor: [{ desc: 'DIAGNOSTIC', amount: 55, note: 'CHECK ENGINE LIGHT ON' }, { desc: 'TIRE ROTATION', amount: 25 }],
+      parts: [{ desc: 'BRAKE PADS', qty: 1, price: 100, total: 100, note: 'CUSTOMER SUPPLIED ROTORS' }],
+    });
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const copy of copies()) {
+      const rows = Array.from(copy.querySelectorAll('table.lines tbody tr'));
+      expect(rows).toHaveLength(3);
+      const cells = rows.map((r) => Array.from(r.querySelectorAll('td'), (td) => td.textContent));
+      expect(cells[0]).toEqual(['DIAGNOSTIC', '55.00', 'BRAKE PADS', '1.00', '100.00', '100.00']);
+      expect(cells[1]).toEqual(['Note: CHECK ENGINE LIGHT ON', '', 'Note: CUSTOMER SUPPLIED ROTORS', '', '', '']);
+      expect(cells[2][0]).toBe('TIRE ROTATION');
+      expect(rows[1].querySelector('td.ld')?.classList.contains('note')).toBe(true);
+      expect(rows[1].querySelector('td.pd')?.classList.contains('note')).toBe(true);
+      expect(rows[0].querySelector('td.note')).toBeNull();
+    }
+  });
+
   it('the approval box heading is one word per column, each a whole word', async () => {
     api(SNAPSHOT);
     show();

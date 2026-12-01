@@ -105,6 +105,8 @@ col.c-del{width:56px}
 .kind.labor{background:var(--labor-bg);color:var(--labor-text)}
 td .x{min-width:48px;padding:10px;background:var(--raised);border-color:var(--border-strong);color:var(--danger-text)}
 .code{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+input.n{margin-top:6px;font-style:italic}
+input.n[readonly]{border-color:transparent;background:none;padding-left:0}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .sugg{font-size:13px;color:var(--muted);margin-top:2px}
 .sugg div{overflow-wrap:anywhere}
@@ -113,6 +115,8 @@ td .x{min-width:48px;padding:10px;background:var(--raised);border-color:var(--bo
 /* the entry box Add part / Add labor open: one line typed, then Add to bill */
 #tLineAdd[hidden]{display:none}
 .line-entry{margin-top:12px;padding:14px;border:1px solid var(--accent);border-radius:var(--radius);background:var(--raised)}
+.le-note{margin-top:12px}
+.le-note label{display:block}
 .le-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-top:12px}
 .totals{display:flex;gap:8px 20px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:17px;color:var(--muted)}
 .totals b{font-size:19px;color:var(--text);font-variant-numeric:tabular-nums}
@@ -943,11 +947,12 @@ function lineRow(ln, ed, kind = lineKind(ln)) {
   const desc = el("input", {class: "d", value: ln.desc || "", readOnly: !ed, autocomplete: "off", "aria-label": "Description",
     list: ed ? "part-list" : null, ...NAMEISH});
   const showCode = wireLine(tr, desc, code, upd, ed);
+  const note = noteBox(ln.note, ed);
   const cell = (cls, val, label, on) => el("td", {"data-label": label}, el("input", {class: cls, value: val, readOnly: !ed, inputMode: "decimal",
     autocomplete: "off", oninput: on || upd, "aria-label": label}));
   const part = kind === "part";
   tr.append(
-    el("td", {}, el("span", {class: "kind " + kind, text: KIND[kind].tag}), desc, code),
+    el("td", {}, el("span", {class: "kind " + kind, text: KIND[kind].tag}), desc, code, note),
     part ? cell("q", fmtCell(ln.qty, false), "Quantity", () => { tr.suggStale(); upd(); }) : el("td", {}),
     part ? cell("p", fmtCell(ln.price, true), "Price") : el("td", {}),
     part ? el("td", {}) : cell("l", fmtCell(ln.labor, true), "Labor"),
@@ -957,6 +962,15 @@ function lineRow(ln, ed, kind = lineKind(ln)) {
   showCode();
   paint();
   return tr;
+}
+
+// A line's note box: optional, printed in italics under the line on the bill. Read-only with no note: not shown.
+const NOTE_MAX = 200;
+function noteBox(value, ed, id) {
+  const n = el("input", {class: "n", id: id || null, value: value || "", readOnly: !ed, autocomplete: "off", maxLength: NOTE_MAX,
+    placeholder: ed ? "Note (optional, prints under the line)" : "", "aria-label": "Note", oninput: ed ? markDirty : null});
+  n.hidden = !ed && !n.value;
+  return n;
 }
 
 // A line's description box: a parts-list pick keeps its code and fills only the kind's price, and asks for the shop's
@@ -1023,10 +1037,13 @@ function openEntry(kind) {
   const lastBox = nums[nums.length - 1].querySelector("input");
   lastBox.addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); addEntry(); } });
   desc.addEventListener("input", () => { err.textContent = ""; });
+  const noteDiv = el("div", {class: "le-note"}, el("label", {for: "le-n", text: "Note (optional)"}), noteBox("", true, "le-n"));
+  noteDiv.querySelector("input").addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); addEntry(); } });
   box.append(
     el("div", {class: "le-desc"}, el("span", {class: "kind " + kind, text: K.tag}),
       el("label", {for: "le-d", text: "Description"}), desc, code),
     el("div", {class: "le-nums"}, nums),
+    noteDiv,
     err,
     el("div", {class: "actions"},
       el("button", {type: "button", id: "btnEntryAdd", text: "Add to bill", onclick: addEntry}),
@@ -1044,7 +1061,7 @@ function addEntry() {
   const kind = box.dataset.kind, K = KIND[kind], part = kind === "part";
   const val = c => (box.querySelector(c) ? box.querySelector(c).value.trim() : "");
   const ln = {desc: val(".d"), qty: part ? val(".q") : 1, price: part ? val(".p") : null, labor: part ? null : val(".l"),
-              code: box.dataset.code || "", id: 0};
+              code: box.dataset.code || "", id: 0, note: val(".n")};
   const bad = !ln.desc ? [".d", "Type a description."] : part && !ln.price ? [".p", "Type the part price (0 if none)."]
             : !part && !ln.labor ? [".l", "Type the labor charge."] : null;
   if (bad) {
@@ -1273,7 +1290,7 @@ function readForm() {
   if (mech && mech.value) body.mechanic = mech.value;
   for (const [k] of TEXTS) body[k] = v.querySelector("#t-" + k).value;
   body.lines = [...v.querySelectorAll("#tLines tr")].filter(tr => !blankRow(tr)).map(tr => {
-    const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d")};
+    const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d"), note: g(".n")};
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
                                       : {...base, qty: tr.dataset.qty || 1, price: null, labor: g(".l")};  // Labor: no price
   });
@@ -1336,7 +1353,7 @@ function changesMade(typed, base) {
   const same = (k, x, y) => k === "phone" ? String(x).replace(/\D/g, "") === String(y || "").replace(/\D/g, "") : squash(x) === squash(y);
   const fields = {};
   for (const k of Object.keys(LABELS)) if (k in typed && !same(k, typed[k], base[k])) fields[k] = typed[k];
-  const key = ln => [squash(ln.desc), hundredths(ln.qty === "" ? 1 : ln.qty), hundredths(ln.price ?? ""), hundredths(ln.labor ?? "")].join("|");
+  const key = ln => [squash(ln.desc), hundredths(ln.qty === "" ? 1 : ln.qty), hundredths(ln.price ?? ""), hundredths(ln.labor ?? ""), squash(ln.note || "")].join("|");
   const linesChanged = typed.lines.map(key).join("~") !== splitLines(base.lines).map(key).join("~");  // as the desk showed them
   return {fields, lines: linesChanged ? typed.lines : null, had: (base.lines || []).map(ln => ln.id), sibs: splitSiblings(base.lines)};
 }
@@ -1345,7 +1362,7 @@ function showUnsaved(ch, t) {
   const items = Object.entries(ch.fields).map(([k, v]) => LABELS[k] + ": " + (v || "(blank)"));
   if (ch.lines) {
     items.push("Lines: " + (ch.lines.map(ln => [ln.desc, ln.qty && "qty " + ln.qty, ln.price && "price " + ln.price,
-      ln.labor && "labor " + ln.labor].filter(Boolean).join(", ")).join(" / ") || "(none)"));
+      ln.labor && "labor " + ln.labor, ln.note && "note " + ln.note].filter(Boolean).join(", ")).join(" / ") || "(none)"));
   }
   const box = $("unsaved");
   if (!box || !items.length) return;

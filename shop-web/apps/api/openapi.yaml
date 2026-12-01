@@ -1247,6 +1247,7 @@ components:
         labor: { type: [number, 'null'] }
         code: { type: string, description: The parts.csv code when matched. }
         id: { type: integer }
+        note: { type: string, maxLength: 200, description: 'Optional, printed under the line; absent when there is none.' }
 
     Deposit:
       type: object
@@ -1363,6 +1364,7 @@ components:
         labor: { type: [number, string, 'null'] }
         code: { type: string }
         id: { type: integer }
+        note: { type: string, description: 'Optional, printed under the line (at most 200 characters once spaces are squashed).' }
 
     DepositIn:
       description: A deposit as typed; method defaults to cash, date to today.
@@ -1974,6 +1976,7 @@ components:
       properties:
         desc: { type: string, description: 'A line with a part too reads "Remove & Install: <desc>".' }
         amount: { type: number }
+        note: { type: string, description: "The line's note, printed under it; absent when it has none." }
 
     PartRow:
       type: object
@@ -1983,6 +1986,7 @@ components:
         qty: { type: number }
         price: { type: number, description: Each. }
         total: { type: number }
+        note: { type: string, description: "The line's note, printed under it; absent when it has none." }
 
     ShopInfo:
       type: object

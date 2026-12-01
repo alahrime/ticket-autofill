@@ -128,6 +128,20 @@ describe('normalize', () => {
     expect(errs(lines(...Array(100).fill({ desc: 'x' })))).toEqual({});
   });
 
+  it("a line's note: spaces squashed, kept only when there is one, at most 200 characters", () => {
+    const { clean: out, errors } = normalize(
+      lines({ desc: 'pads', price: 1, note: '  customer   supplied  ' }, { desc: 'diag', labor: 5, note: '   ' }, { desc: 'oil', labor: 5 }),
+    );
+    expect(errors).toEqual({});
+    const [a, b, c] = out.lines ?? [];
+    expect(a?.note).toBe('customer supplied');
+    expect(b && 'note' in b).toBe(false); // blank: no note at all, the stored shape unchanged
+    expect(c && 'note' in c).toBe(false);
+    expect(errs(lines({ desc: 'x', note: 'n'.repeat(200) }))).toEqual({});
+    expect(errs(lines({ desc: 'x', note: 'n'.repeat(201) })).lines).toBe('line 1: note is too long (max 200)');
+    expect(errs(lines({ desc: 'x', note: ['n'] })).lines).toBe('line 1: note must be text');
+  });
+
   it('lines', () => {
     const { clean: out, errors } = normalize(
       lines(

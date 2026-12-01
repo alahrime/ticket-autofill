@@ -158,6 +158,9 @@ function itemId(d: Record<string, unknown>): number {
   return n > 0 && n <= 1e9 ? n : 0;
 }
 
+/** The longest a line's note may be, once its spaces are squashed. */
+export const NOTE_MAX = 200;
+
 function cleanLine(d: unknown): Line {
   if (!isRecord(d)) throw new Error('bad line');
   const desc = pySplit(text(d['desc'], 'description', 200)).join(' ');
@@ -165,6 +168,7 @@ function cleanLine(d: unknown): Line {
   const q = d['qty'];
   const qty = money(q === undefined || q === null || q === '' ? 1 : q, 'qty', MAX_QTY);
   if (!qty) throw new Error('qty must be more than 0');
+  const note = pySplit(text(d['note'], 'note', NOTE_MAX)).join(' ');
   return {
     desc,
     qty,
@@ -172,6 +176,7 @@ function cleanLine(d: unknown): Line {
     labor: money(d['labor'], 'labor'),
     code: text(d['code'], 'code', 40).toUpperCase(),
     id: itemId(d),
+    ...(note ? { note } : {}), // only when there is one: a line without keeps its stored shape
   };
 }
 

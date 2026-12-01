@@ -11,8 +11,9 @@ export type BillAmounts = {
   deposit: number;
   balance: number;
 };
-export type LaborRow = { desc: string; amount: number };
-export type PartRow = { desc: string; qty: number; price: number; total: number };
+/** `note`: the line's note, printed under it; absent when it has none. */
+export type LaborRow = { desc: string; amount: number; note?: string };
+export type PartRow = { desc: string; qty: number; price: number; total: number; note?: string };
 
 const SUPPLIES_CAP = 2000n;
 const cents = (dollars: number): bigint => dec(dollars.toFixed(2));
@@ -44,16 +45,21 @@ export function billAmounts(t: Pick<Ticket, 'lines' | 'deposits'>): BillAmounts 
 
 const has = (v: number | null | undefined): v is number => v !== null && v !== undefined;
 
-/** The bill's labor rows and part rows, in line order. A line with neither gives nothing. */
+/**
+ * The bill's labor rows and part rows, in line order. A line with neither gives nothing. A line's note goes with
+ * its part row when it has a part, else with its labor row (once, never on both).
+ */
 export function billRows(lines: Line[]): { labor: LaborRow[]; parts: PartRow[] } {
   const labor: LaborRow[] = [];
   const parts: PartRow[] = [];
   for (const ln of lines) {
     if (has(ln.labor)) {
-      labor.push({ desc: has(ln.price) ? `Remove & Install: ${ln.desc}` : ln.desc, amount: Number(dec(ln.labor)) });
+      const note = !has(ln.price) && ln.note ? { note: ln.note } : {};
+      labor.push({ desc: has(ln.price) ? `Remove & Install: ${ln.desc}` : ln.desc, amount: Number(dec(ln.labor)), ...note });
     }
     if (has(ln.price)) {
-      parts.push({ desc: ln.desc, qty: ln.qty, price: Number(dec(ln.price)), total: Number(mulCents(ln.qty, ln.price)) });
+      const note = ln.note ? { note: ln.note } : {};
+      parts.push({ desc: ln.desc, qty: ln.qty, price: Number(dec(ln.price)), total: Number(mulCents(ln.qty, ln.price)), ...note });
     }
   }
   return { labor, parts };

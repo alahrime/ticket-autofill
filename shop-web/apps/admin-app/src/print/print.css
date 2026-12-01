@@ -304,6 +304,11 @@
   text-align: right;
 }
 
+/* a line's note, on its own row(s) under the line: italic Arial has the same letter widths, so paginate's count holds */
+.bill-print .lines td.note {
+  font-style: italic;
+}
+
 .bill-print .lines .split {
   border-right: 1px solid var(--ink);
 }

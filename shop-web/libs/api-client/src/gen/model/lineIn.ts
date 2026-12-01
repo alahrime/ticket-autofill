@@ -19,4 +19,6 @@ export interface LineIn {
   labor?: number | string | null;
   code?: string;
   id?: number;
+  /** Optional, printed under the line (at most 200 characters once spaces are squashed). */
+  note?: string;
 }

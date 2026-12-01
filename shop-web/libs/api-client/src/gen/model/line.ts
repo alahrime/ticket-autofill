@@ -19,4 +19,9 @@ export interface Line {
   /** The parts.csv code when matched. */
   code: string;
   id: number;
+  /**
+     * Optional, printed under the line; absent when there is none.
+     * @maxLength 200
+     */
+  note?: string;
 }

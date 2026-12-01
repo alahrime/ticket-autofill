@@ -81,6 +81,7 @@ label input,label textarea,label+.cb input{margin-top:6px}
 #hints button{display:block;width:100%;text-align:left;background:var(--raised);border-color:var(--border-strong);color:var(--text);font-weight:500;margin-top:4px;font-size:16px}
 #hints small{display:block;color:var(--muted)}
 .line .desc{font-weight:600}
+.line .lnote{font-style:italic;color:var(--muted);overflow-wrap:anywhere}
 .line .kind{display:inline-block;margin:0 0 4px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
 .line .kind.part{background:var(--part-bg);color:var(--part-text)}
 .line .kind.labor{background:var(--labor-bg);color:var(--labor-text)}
@@ -167,6 +168,7 @@ dialog p{margin:8px 0}
       <label>Price each <input id="lprice" inputmode="decimal" placeholder="0.00"></label>
     </div>
     <label class="laboronly">Labor <input id="llabor" inputmode="decimal" placeholder="0.00"></label>
+    <label>Note (optional, prints under the line) <input id="lnote" maxlength="200"></label>
     <p id="lerr" class="ferr" role="alert"></p>
     <div class="row" style="margin-top:12px"><button type="submit" id="lsave">Save line</button><button type="button" class="light" id="lcancel">Cancel</button></div>
   </form>
@@ -734,6 +736,7 @@ function renderLines() {
   box.replaceChildren(...rowsOf(cur.lines).map(({ln, parent}) => {  // an old combined line: a Part, then a Labor
     const kind = lineKind(ln), c = el("div", "card line " + kind);
     c.append(el("div", "kind " + kind, kind === "part" ? "PART" : "LABOR"), el("div", "desc", ln.desc));
+    if (ln.note) c.append(el("div", "lnote", "Note: " + ln.note));
     c.append(el("div", "det", kind === "part" ? `${ln.qty} × ${money(ln.price)}` : "Labor " + money(ln.labor)));
     const acts = el("div", "acts");
     acts.append(btn("Edit", "light", () => openForm(kind, ln, parent)),
@@ -762,7 +765,7 @@ function enqueue(fn) {
 }
 const isStale = e => e.status === 409 && e.data.error === "changed on another device";
 
-const LINE_KEYS = ["id", "desc", "qty", "price", "labor", "code"];
+const LINE_KEYS = ["id", "desc", "qty", "price", "labor", "code", "note"];
 const sameLines = (a, b) => (a || []).length === (b || []).length &&
   a.every((x, i) => LINE_KEYS.every(k => (x[k] ?? null) === (b[i][k] ?? null)));
 
@@ -892,7 +895,7 @@ $("reload").addEventListener("click", async () => {
 });
 
 // ---- add / edit a line
-const formValues = () => ["ldesc", "lqty", "lprice", "llabor"].map(id => $(id).value).join("\u0000");
+const formValues = () => ["ldesc", "lqty", "lprice", "llabor", "lnote"].map(id => $(id).value).join("\u0000");
 const lineTyped = () => !!editing && formValues() !== formStart;
 function discardLine() {  // true when it's fine to go on (nothing half-typed, or the mechanic said discard)
   if (!lineTyped()) return true;
@@ -910,6 +913,7 @@ function openForm(mode, ln, parent) {
   $("lqty").value = ln ? String(ln.qty) : "1";
   $("lprice").value = ln && ln.price != null ? plain(ln.price) : "";
   $("llabor").value = ln && ln.labor != null ? plain(ln.labor) : "";
+  $("lnote").value = ln ? ln.note || "" : "";
   formStart = formValues();
   code = ln ? ln.code || "" : "";
   hintDesc = ln ? ln.desc : "";
@@ -972,7 +976,8 @@ $("lineform").addEventListener("submit", async ev => {
   if (!editing || !cur) return;
   const part = editing.mode === "part", id = editing.id, parent = editing.parent;
   const ln = {desc: $("ldesc").value.trim(), qty: part ? $("lqty").value.trim() : editing.qty,
-              price: part ? $("lprice").value.trim() : null, labor: part ? null : $("llabor").value.trim(), code};
+              price: part ? $("lprice").value.trim() : null, labor: part ? null : $("llabor").value.trim(), code,
+              note: $("lnote").value.trim()};
   const bad = !ln.desc ? "Type a description." : part && !ln.price ? "Type the part price (0 if none)."
             : !part && !ln.labor ? "Type the labor charge." : "";
   $("lerr").textContent = bad;

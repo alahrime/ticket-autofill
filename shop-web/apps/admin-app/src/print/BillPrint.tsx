@@ -207,29 +207,37 @@ function Bottom({ bill }: { bill: BillSnapshot }) {
   );
 }
 
-type LaborRow = { desc: string; amount: number | null };
-type PartRow = { desc: string; qty: number | null; price: number | null; total: number | null };
+/** `note`: a row of the line's note (printed in italics under the line), never with amounts. */
+type LaborRow = { desc: string; amount: number | null; note?: boolean };
+type PartRow = { desc: string; qty: number | null; price: number | null; total: number | null; note?: boolean };
 type Pair = { labor?: LaborRow; parts?: PartRow };
 
 /** The numbers of a row, or blank (a continuation row of a description too long for one page has none). */
 const num = (n: number | null | undefined): string => (n === null || n === undefined ? '' : fixed(n));
 
+/** A line's note as printed under it: "Note: " and the note (counted in the row's width like any text). */
+export const noteText = (note: string): string => `Note: ${note}`;
+
 /**
  * The rows to print, labor line N beside parts line N. A description too long for a page goes over several
- * lines of its side, the amounts on the first.
+ * lines of its side, the amounts on the first; a line's note follows it on its own row(s) of the same side.
  */
 function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
-  const labor: LaborRow[] = bill.labor.flatMap((l) =>
-    pieces(l.desc, LABOR_DESC_IN, budget).map((desc, i) => ({ desc, amount: i === 0 ? l.amount : null })),
-  );
-  const parts: PartRow[] = bill.parts.flatMap((p) =>
-    pieces(p.desc, PARTS_DESC_IN, budget).map((desc, i) => ({
+  const notes = (note: string | undefined, widthIn: number): string[] =>
+    note ? pieces(noteText(note), widthIn, budget) : [];
+  const labor: LaborRow[] = bill.labor.flatMap((l) => [
+    ...pieces(l.desc, LABOR_DESC_IN, budget).map((desc, i) => ({ desc, amount: i === 0 ? l.amount : null })),
+    ...notes(l.note, LABOR_DESC_IN).map((desc) => ({ desc, amount: null, note: true })),
+  ]);
+  const parts: PartRow[] = bill.parts.flatMap((p) => [
+    ...pieces(p.desc, PARTS_DESC_IN, budget).map((desc, i) => ({
       desc,
       qty: i === 0 ? p.qty : null,
       price: i === 0 ? p.price : null,
       total: i === 0 ? p.total : null,
     })),
-  );
+    ...notes(p.note, PARTS_DESC_IN).map((desc) => ({ desc, qty: null, price: null, total: null, note: true })),
+  ]);
   return Array.from({ length: Math.max(labor.length, parts.length) }, (_, i) => ({ labor: labor[i], parts: parts[i] }));
 }
 
@@ -282,9 +290,9 @@ function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
           <tbody>
             {pairs.map(({ labor: l, parts: p }, i) => (
               <tr key={i}>
-                <td className="ld">{l?.desc ?? ''}</td>
+                <td className={l?.note ? 'ld note' : 'ld'}>{l?.desc ?? ''}</td>
                 <td className="lp num split">{num(l?.amount)}</td>
-                <td className="pd">{p?.desc ?? ''}</td>
+                <td className={p?.note ? 'pd note' : 'pd'}>{p?.desc ?? ''}</td>
                 <td className="pq num">{num(p?.qty)}</td>
                 <td className="pp num">{num(p?.price)}</td>
                 <td className="pt num">{num(p?.total)}</td>

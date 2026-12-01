@@ -52,7 +52,8 @@ const pick = (o: object, keys: readonly string[]): Json =>
  */
 export function asJson(t: Ticket, role: string): Json {
   const d = pick(t, TICKET_FIELDS);
-  d['lines'] = t.lines.map((ln: Line) => pick(ln, LINE_FIELDS));
+  // a line's note only when it has one (as stored)
+  d['lines'] = t.lines.map((ln: Line) => ({ ...pick(ln, LINE_FIELDS), ...(ln.note ? { note: ln.note } : {}) }));
   d['deposits'] = t.deposits.map((x: Deposit) => pick(x, DEPOSIT_FIELDS));
   const tot = totals(t);
   if (role !== 'admin') {

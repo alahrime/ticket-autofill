@@ -394,7 +394,9 @@ def to_draft(ticket, catalog, today=None):
 def from_dict(d):
     names = {f.name for f in dc_fields(Ticket)}
     t = Ticket(**{k: v for k, v in d.items() if k in names})
-    t.lines = [ln if isinstance(ln, Line) else Line(**ln) for ln in t.lines]
+    # keys this server doesn't know (shop-web's line "note") are left out, so a rollback can still read the line
+    known = {f.name for f in dc_fields(Line)}
+    t.lines = [ln if isinstance(ln, Line) else Line(**{k: v for k, v in ln.items() if k in known}) for ln in t.lines]
     t.deposits = [x if isinstance(x, Deposit) else Deposit(**x) for x in t.deposits]
     return t
 
