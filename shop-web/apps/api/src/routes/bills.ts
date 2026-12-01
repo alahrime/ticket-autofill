@@ -79,6 +79,7 @@ export function billRoutes(): Router {
     const to = first(url, 'to');
     res.json(
       depsOf(req).history.search({
+        invoice: first(url, 'invoice'),
         name: first(url, 'name'),
         phone: first(url, 'phone'),
         tag: first(url, 'tag'),
@@ -94,6 +95,12 @@ export function billRoutes(): Router {
     const b = depsOf(req).history.bill(String(req.params['key']));
     if (!b) throw new NotFound('no such bill');
     res.json(b);
+  });
+
+  r.get('/api/invoices/:key/new-ticket', admin, validKey, (req, res) => {
+    const f = depsOf(req).history.newTicket(String(req.params['key']));
+    if (!f) throw new NotFound('no such bill');
+    res.json(f);
   });
 
   r.get('/api/customers/:phone', admin, (req, res) => {

@@ -64,7 +64,7 @@ export type Bill = {
   } | null;
 };
 
-export type Search = { tag?: string; name?: string; phone?: string; vin?: string; from?: string; to?: string; page?: number };
+export type Search = { invoice?: string; tag?: string; name?: string; phone?: string; vin?: string; from?: string; to?: string; page?: number };
 
 export type Customer = { phone: string; vehicles: { plate: string; vin: string; vehicle: string; bills: BillRow[] }[] };
 
@@ -131,6 +131,13 @@ const T_DAY = "(CASE WHEN f.source = 'ours' THEN substr(f.linked_at, 1, 10) ELSE
 /** The SQL conditions for a search, for the InvoMax side (i, with its linked ticket t) and the ticket side (t). */
 function conditions(q: Search & { phoneIs?: string }): Where {
   const w: Where = { im: [], t: [], args: {} };
+  const invoice = (q.invoice ?? '').replace(/\s+/g, '').toUpperCase();
+  if (invoice) {
+    // part of the bill's number: InvoMax's, or the one our ticket was billed or typed with (a bill-less ticket has none)
+    w.args['invoice'] = contains(invoice);
+    w.im.push(like('upper(i.invoice_no)', '$invoice'));
+    w.t.push(`(f.invoice_no IS NOT NULL AND ${like('upper(f.invoice_no)', '$invoice')})`);
+  }
   const name = (q.name ?? '').trim().replace(/\s+/g, ' ');
   if (name) {
     w.args['name'] = contains(name);
@@ -210,6 +217,22 @@ function rowsSql(w: Where): string {
 }
 
 const ORDER = 'ORDER BY date DESC, key DESC';
+
+/** What a new ticket for a past bill's customer starts with. */
+export type NewTicketFields = { first: string; last: string; phone: string; plate: string; year: string; make: string; model: string };
+
+/**
+ * InvoMax's vehicle text ("2015 HONDA CIVIC EX", "98 FORD F150") as year, make and model: a 2-digit year is this
+ * century up to next year, else the last one. Text that doesn't start with a year is all model.
+ */
+export function splitVehicle(text: string, now = new Date()): Pick<NewTicketFields, 'year' | 'make' | 'model'> {
+  const m = /^(\d{2}|\d{4})\s+(\S+)\s*(.*)$/.exec(text.trim().replace(/\s+/g, ' '));
+  if (!m) return { year: '', make: '', model: text.trim().replace(/\s+/g, ' ') };
+  const [, y = '', make = '', model = ''] = m;
+  const next = (now.getFullYear() + 1) % 100;
+  const year = y.length === 4 ? y : String((Number(y) <= next ? 2000 : 1900) + Number(y));
+  return { year, make, model };
+}
 
 export class History {
   private readonly db: Db;
@@ -424,6 +447,42 @@ export class History {
           ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [] }
           : null;
       return { key: inv ? imKey(inv.invoice_no) : `t${ticket?.id ?? ''}`, customer, before, after, link, difference, own };
+    });
+  }
+
+  /**
+   * A row's customer and car for a new ticket (the desk's "New ticket for this customer"): from our ticket when
+   * there is one, else from InvoMax's bill (its first line's vehicle, split). Keys as bill(); null when unknown.
+   */
+  newTicket(key: string): NewTicketFields | null {
+    return this.read(() => {
+      const im = /^im([^]{1,40})$/.exec(key);
+      const t = /^t(\d{1,9})$/.exec(key);
+      let ticket: Ticket | null = null;
+      let inv: ImInvoice | null = null;
+      if (im) {
+        inv = this.invoice(im[1] as string);
+        if (!inv) return null;
+        const fin = this.finalOf('invoice_no', inv.invoice_no);
+        ticket = fin ? this.tickets.get(fin.ticket_id) : null;
+      } else if (t) {
+        const id = Number(t[1]);
+        ticket = this.tickets.get(id);
+        if (!ticket || (ticket.status !== 'filled' && !this.finalOf('ticket_id', id))) return null;
+      } else return null;
+      if (ticket) {
+        const { first, last, phone, plate, year, make, model } = ticket;
+        return { first, last, phone, plate, year, make, model };
+      }
+      const i = inv as ImInvoice;
+      const named = (i.first + i.last).trim() !== '';
+      return {
+        first: named ? i.first.trim() : '',
+        last: named ? i.last.trim() : i.name.trim(), // no first or last kept: the whole name, to fix by hand
+        phone: i.phone,
+        plate: i.plate.trim(),
+        ...splitVehicle(this.firstVehicle(i.invoice_no)),
+      };
     });
   }
 

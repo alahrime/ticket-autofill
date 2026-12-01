@@ -285,6 +285,10 @@ export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = f
           <p className="customer">
             {[bill.customer.name, phone(bill.customer.phone), bill.customer.vehicle, bill.customer.plate].filter(Boolean).join(' · ')}
           </p>
+          <p className="new-for">
+            {/* the key is already safe in a URL (im + the encoded number, or t + the ticket id) */}
+            <a href={`/admin#new-from=${bill.key}`}>New bill for this customer</a>
+          </p>
           {bill.link && <p className="linked">{linkedHow(bill.link)}</p>}
           {bill.own && bill.own.revisions > 1 && (
             <p className="linked">

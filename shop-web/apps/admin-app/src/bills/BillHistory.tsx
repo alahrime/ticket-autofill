@@ -1,5 +1,5 @@
-// /bills: the tickets that still need their bill, then every bill and filled ticket searched by tag, name,
-// phone, VIN and dates, 50 a page. The filters, the page and the open row live in the URL query, so Back,
+// /bills: the tickets that still need their bill, then every bill and filled ticket searched by invoice number (its
+// own search bar, on its own), or by tag, name, phone, VIN and dates, 50 a page. The filters, the page and the open row live in the URL query, so Back,
 // reload and a shared link all show the same thing. A row opens beside the table (below it on a phone). At the
 // bottom, the notes our deleted bills left (own billing only).
 import { keepPreviousData } from '@tanstack/react-query';
@@ -17,7 +17,7 @@ import { useQueryState } from '../lib/useQueryState';
 import { BillDetail } from './BillDetail';
 import { NeedsBill } from './NeedsBill';
 
-type Filter = keyof Omit<ListInvoicesParams, 'page'>;
+type Filter = Exclude<keyof ListInvoicesParams, 'page' | 'invoice'>;
 
 const FILTERS: ReadonlyArray<{ name: Filter; label: string; type: 'text' | 'tel' | 'date'; max?: number; note?: string }> = [
   { name: 'tag', label: 'Tag', type: 'text', max: 20 },
@@ -37,6 +37,8 @@ const draftOf = (q: URLSearchParams): Draft =>
 /** The request's parameters from the URL, in the filters' order, blanks left out. */
 function paramsOf(q: URLSearchParams): ListInvoicesParams {
   const p: ListInvoicesParams = {};
+  const invoice = q.get('invoice')?.trim();
+  if (invoice) p.invoice = invoice;
   for (const n of NAMES) {
     const v = q.get(n)?.trim();
     if (v) p[n] = v;
@@ -93,6 +95,42 @@ function Filters({ query, onSearch }: { query: URLSearchParams; onSearch(d: Draf
           Clear
         </button>
       </div>
+    </form>
+  );
+}
+
+/** The invoice number search: its own bar. A search here drops the other filters, and theirs drops this one. */
+function InvoiceSearch({ query, onFind }: { query: URLSearchParams; onFind(no: string): void }) {
+  const id = useId();
+  const fromUrl = query.get('invoice') ?? '';
+  const [value, setValue] = useState(fromUrl);
+  const [seen, setSeen] = useState(fromUrl);
+  if (seen !== fromUrl) {
+    // the URL changed under the box (Back, Clear): show what it says now
+    setSeen(fromUrl);
+    setValue(fromUrl);
+  }
+  const submit = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    onFind(value.trim());
+  };
+  return (
+    <form className="invoice-search" role="search" aria-label="Find a bill by invoice number" onSubmit={submit}>
+      <label htmlFor={id}>Invoice #</label>
+      <input
+        id={id}
+        name="invoice"
+        type="search"
+        inputMode="numeric"
+        maxLength={20}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <button type="submit" className="primary">
+        Find
+      </button>
     </form>
   );
 }
@@ -223,8 +261,13 @@ export function BillHistory() {
   const pages = list ? Math.max(1, Math.ceil(list.total / list.per_page)) : 1;
 
   const search = (d: Draft | null): void => {
-    const patch: Record<string, string | null> = { page: null };
+    const patch: Record<string, string | null> = { page: null, invoice: null };
     for (const n of NAMES) patch[n] = d ? d[n].trim() || null : null;
+    setQuery(patch, { push: true });
+  };
+  const find = (no: string): void => {
+    const patch: Record<string, string | null> = { page: null, invoice: no || null };
+    for (const n of NAMES) patch[n] = null;
     setQuery(patch, { push: true });
   };
   const open = (key: string | null, focus = true): void => {
@@ -241,6 +284,7 @@ export function BillHistory() {
       </p>
       <NeedsBill onOpen={(key) => open(key)} />
       <section className="search" aria-label="Search">
+        <InvoiceSearch query={query} onFind={find} />
         <Filters query={query} onSearch={search} />
       </section>
       <div className={openKey ? 'split open' : 'split'}>

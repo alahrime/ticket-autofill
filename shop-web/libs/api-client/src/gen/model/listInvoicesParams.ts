@@ -19,6 +19,11 @@ export type ListInvoicesParams = {
    */
   phone?: string;
   /**
+   * Part of the bill's number (InvoMax's or ours); spaces are ignored.
+   * @maxLength 20
+   */
+  invoice?: string;
+  /**
    * Part of the plate; spaces and dashes are ignored.
    * @maxLength 20
    */

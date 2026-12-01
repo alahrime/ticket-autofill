@@ -79,6 +79,16 @@ describe('BillDetail', () => {
     expect(screen.queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument(); // nothing of ours to change
   });
 
+  it('"New bill for this customer" opens the desk with the row key, for an InvoMax bill and a ticket alike', async () => {
+    api(BILL);
+    const { unmount } = show(BILL);
+    expect(await screen.findByRole('link', { name: 'New bill for this customer' })).toHaveAttribute('href', '/admin#new-from=im9000001');
+    unmount();
+    api(TICKET_ONLY);
+    show(TICKET_ONLY);
+    expect(await screen.findByRole('link', { name: 'New bill for this customer' })).toHaveAttribute('href', '/admin#new-from=t14');
+  });
+
   it('our bill: Reprint and Fix bill links, no link changes, no revised note with one revision', async () => {
     api(OURS);
     show(OURS);

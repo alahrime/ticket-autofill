@@ -1880,6 +1880,31 @@ function fixFromHash() {  // /admin#fix=<no>: taken once, then the address goes 
   openFix(m[1]);
 }
 
+// /admin#new-from=<bill key> (Bill history's "New bill for this customer"): a new ticket with that bill's
+// customer and car already typed in (nothing saved until Save). Taken once, then the address goes back to /admin.
+async function newFromHash() {
+  const m = /^#new-from=((?:im|t)[A-Za-z0-9%._~-]{1,130})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
+  let f;
+  try {
+    f = (await api("GET", "/api/invoices/" + m[1] + "/new-ticket")).data;
+  } catch (e) {
+    if (e.status !== 401) flash("Couldn't start a ticket for that customer: " + ((e.data && e.data.error) || e.message));
+    return;
+  }
+  newTicket();
+  const v = $("viewTicket");
+  for (const k of ["first", "last", "phone", "plate", "year", "make", "model"]) {
+    const i = v.querySelector("#t-" + k);
+    if (i && typeof f[k] === "string") i.value = f[k];
+  }
+  S.dirty = true;  // typed in for the desk: leaving asks first
+  (v.querySelector("#t-odometer") || v.querySelector("#t-first")).focus();
+}
+function fromHash() { fixFromHash(); newFromHash(); }
+
 /* ---------- delete, and the Deleted list ---------- */
 
 // On /delete and /restore the two 404s differ by body: the TS server's missing ticket (purged) is "no such
@@ -2292,7 +2317,7 @@ async function loadUpkeep() {
       S.ownBilling = own;
       if (S.view === "ticket" && S.cur && !editingNow()) loadTicket(S.cur);  // its buttons follow the switch
     }
-    fixFromHash();
+    fromHash();
   } catch (e) {
     if (e.status === 404) {  // shop.py: no such route; hide it all, say nothing
       S.upkeepGone = true; S.upkeepOk = false;
@@ -2315,7 +2340,7 @@ $("btnCancelReset").addEventListener("click", closeReset);
 $("btnDeleted").addEventListener("click", showDeleted);
 for (const e of ["focusin", "input", "change"]) document.addEventListener(e, carField);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); loadUpkeep(); } });
-window.addEventListener("hashchange", fixFromHash);
+window.addEventListener("hashchange", fromHash);
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // from the back/forward cache: ask the server again
 
 show("board");

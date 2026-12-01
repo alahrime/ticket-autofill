@@ -67,6 +67,7 @@ import type {
   Me,
   Move,
   NewTicket,
+  NewTicketFields,
   NewUser,
   NotAllowedResponse,
   NotFoundResponse,
@@ -2568,6 +2569,137 @@ export function useGetInvoice<TData = Awaited<ReturnType<typeof getInvoice>>, TE
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetInvoiceQueryOptions(key,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type getNewTicketFieldsResponse200 = {
+  data: NewTicketFields
+  status: 200
+}
+
+export type getNewTicketFieldsResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type getNewTicketFieldsResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type getNewTicketFieldsResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type getNewTicketFieldsResponseSuccess = (getNewTicketFieldsResponse200) & {
+  headers: Headers;
+};
+export type getNewTicketFieldsResponseError = (getNewTicketFieldsResponse401 | getNewTicketFieldsResponse403 | getNewTicketFieldsResponse404) & {
+  headers: Headers;
+};
+
+export type getNewTicketFieldsResponse = (getNewTicketFieldsResponseSuccess | getNewTicketFieldsResponseError)
+
+export const getGetNewTicketFieldsUrl = (key: string,) => {
+
+
+
+
+  return `/api/invoices/${key}/new-ticket`
+}
+
+/**
+ * From our ticket when the row has one, else from InvoMax's bill (its vehicle text split into year, make and model).
+ * @summary A past bill's customer and car, to start a new ticket with (admin)
+ */
+export const getNewTicketFields = async (key: string, options?: Parameters<typeof shopFetch>[1]): Promise<getNewTicketFieldsResponse> => {
+
+  return shopFetch<getNewTicketFieldsResponse>(getGetNewTicketFieldsUrl(key),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetNewTicketFieldsQueryKey = (key: string,) => {
+    return [
+    `/api/invoices/${key}/new-ticket`
+    ] as const;
+    }
+
+
+export const getGetNewTicketFieldsQueryOptions = <TData = Awaited<ReturnType<typeof getNewTicketFields>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetNewTicketFieldsQueryKey(key);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getNewTicketFields>>> = ({ signal }) => getNewTicketFields(key, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: key !== null && key !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetNewTicketFieldsQueryResult = NonNullable<Awaited<ReturnType<typeof getNewTicketFields>>>
+export type GetNewTicketFieldsQueryError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>
+
+
+export function useGetNewTicketFields<TData = Awaited<ReturnType<typeof getNewTicketFields>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ key: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNewTicketFields>>,
+          TError,
+          Awaited<ReturnType<typeof getNewTicketFields>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNewTicketFields<TData = Awaited<ReturnType<typeof getNewTicketFields>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNewTicketFields>>,
+          TError,
+          Awaited<ReturnType<typeof getNewTicketFields>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNewTicketFields<TData = Awaited<ReturnType<typeof getNewTicketFields>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A past bill's customer and car, to start a new ticket with (admin)
+ */
+
+export function useGetNewTicketFields<TData = Awaited<ReturnType<typeof getNewTicketFields>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNewTicketFields>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetNewTicketFieldsQueryOptions(key,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

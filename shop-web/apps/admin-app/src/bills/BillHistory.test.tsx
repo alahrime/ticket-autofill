@@ -60,6 +60,39 @@ describe('BillHistory', () => {
     await waitFor(() => expect(invoiceCalls()).toContain(`/api/invoices?${want}`));
   });
 
+  it('the invoice number bar searches on its own: it drops the other filters, and their Search drops it', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/bills?tag=xks&page=2');
+    renderWithClient(<BillHistory />);
+    await screen.findByRole('row', { name: /9000001/ });
+    const box = screen.getByRole('searchbox', { name: 'Invoice #' });
+    await user.type(box, ' 9000001 ');
+    await user.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => expect(window.location.search).toBe('?invoice=9000001'));
+    await waitFor(() => expect(invoiceCalls()).toContain('/api/invoices?invoice=9000001'));
+    expect(screen.getByLabelText('Tag')).toHaveValue('');
+
+    await user.type(screen.getByLabelText('Name'), 'jane');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(window.location.search).toBe('?name=jane'));
+    expect(box).toHaveValue('');
+  });
+
+  it('starts from the invoice number in the URL; Enter finds; Clear empties it', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/bills?invoice=900');
+    renderWithClient(<BillHistory />);
+    const box = screen.getByRole('searchbox', { name: 'Invoice #' });
+    expect(box).toHaveValue('900');
+    await waitFor(() => expect(invoiceCalls()).toContain('/api/invoices?invoice=900'));
+    await user.clear(box);
+    await user.type(box, '9000002{Enter}');
+    await waitFor(() => expect(window.location.search).toBe('?invoice=9000002'));
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(window.location.search).toBe(''));
+    expect(box).toHaveValue('');
+  });
+
   it('starts from the filters in the URL', async () => {
     window.history.replaceState(null, '', '/bills?tag=xks&page=2');
     renderWithClient(<BillHistory />);

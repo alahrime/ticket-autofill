@@ -314,9 +314,20 @@ h3 {
   margin: 8px 0;
 }
 
-/* the filter form */
+/* the filter form, under the invoice number bar */
 .search {
   margin-bottom: 16px;
+}
+.invoice-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.invoice-search input {
+  flex: 1 1 12em;
+  max-width: 20em;
 }
 .filters {
   display: grid;

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused } from '@shop/domain';
 import { normalPlate } from '@shop/invomax';
+import { splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
 
 jest.setTimeout(60_000);
@@ -127,6 +128,45 @@ describe('Bill history', () => {
     expect(await keys('?from=2026-11-01')).toEqual(['im9000001', `t${t2}`]);
     expect(await keys('?to=2026-11-15')).toEqual([`t${t2}`, 'im9000002']);
     expect(await keys('?from=2026-11-15&to=2026-11-15')).toEqual([`t${t2}`]);
+  });
+
+  it('searches by part of the invoice number, on its own or with other filters', async () => {
+    expect(await keys('?invoice=9000002')).toEqual(['im9000002']);
+    expect(await keys('?invoice=0001')).toEqual(['im9000001']);
+    expect(await keys('?invoice=%209000%20')).toEqual(['im9000001', 'im9000002']); // spaces ignored
+    expect(await keys('?invoice=9000&name=roe')).toEqual(['im9000002']);
+    expect(await keys('?invoice=1234567')).toEqual([]);
+    expect(await keys('?invoice=%25')).toEqual([]); // % is plain text
+    expect((await get(`/api/invoices?invoice=${'9'.repeat(21)}`))[0]).toBe(400);
+  });
+
+  it('a new ticket for a past customer: from our ticket when there is one, else from InvoMax (vehicle split)', async () => {
+    expect(await get('/api/invoices/im9000001/new-ticket')).toEqual([
+      200,
+      { first: 'JANE', last: 'TESTCASE', phone: '(555)010-0000', plate: 'TST-0001', year: '2019', make: 'CADILLAC', model: 'XT5' },
+    ]);
+    expect(await get('/api/invoices/im9000002/new-ticket')).toEqual([
+      200,
+      { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
+    ]);
+    expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
+    bill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' });
+    expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
+      first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
+    });
+    expect((await get('/api/invoices/im9999999/new-ticket'))[0]).toBe(404);
+    expect((await get('/api/invoices/t999/new-ticket'))[0]).toBe(404);
+    expect((await get('/api/invoices/zz/new-ticket'))[0]).toBe(404);
+  });
+
+  it("splits InvoMax's vehicle text into year, make and model", () => {
+    const now = new Date(2026, 11, 1);
+    expect(splitVehicle('2015 Honda Civic LX', now)).toEqual({ year: '2015', make: 'Honda', model: 'Civic LX' });
+    expect(splitVehicle(' 98  FORD   F150 ', now)).toEqual({ year: '1998', make: 'FORD', model: 'F150' });
+    expect(splitVehicle('27 TESLA', now)).toEqual({ year: '2027', make: 'TESLA', model: '' });
+    expect(splitVehicle('28 FORD MODEL A', now)).toEqual({ year: '1928', make: 'FORD', model: 'MODEL A' });
+    expect(splitVehicle('FORKLIFT', now)).toEqual({ year: '', make: '', model: 'FORKLIFT' });
+    expect(splitVehicle('', now)).toEqual({ year: '', make: '', model: '' });
   });
 
   it('combines filters', async () => {
@@ -423,7 +463,7 @@ describe('who may', () => {
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/customers/5550100000', '/api/needs-bill'];
+  const GETS = ['/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
   const POSTS: Array<[string, unknown]> = [
     ['/api/upkeep/import', {}],
     ['/api/upkeep/copy-backups', {}],

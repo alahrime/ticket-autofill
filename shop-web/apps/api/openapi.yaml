@@ -525,6 +525,10 @@ paths:
           in: query
           description: Some of the phone's digits; punctuation is ignored.
           schema: { type: string, maxLength: 20, pattern: '^[0-9 ()+.-]*[0-9][0-9 ()+.-]*$', x-error: phone must be digits }
+        - name: invoice
+          in: query
+          description: Part of the bill's number (InvoMax's or ours); spaces are ignored.
+          schema: { type: string, maxLength: 20 }
         - name: tag
           in: query
           description: Part of the plate; spaces and dashes are ignored.
@@ -581,6 +585,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/invoices/{key}/new-ticket:
+    get:
+      operationId: getNewTicketFields
+      tags: [bills]
+      summary: A past bill's customer and car, to start a new ticket with (admin)
+      description: From our ticket when the row has one, else from InvoMax's bill (its vehicle text split into year, make and model).
+      parameters:
+        - $ref: '#/components/parameters/BillKey'
+      responses:
+        '200':
+          description: The fields.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NewTicketFields' }
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1587,6 +1609,18 @@ components:
         qty: { type: number }
         unit: { type: number }
         amount: { type: number }
+
+    NewTicketFields:
+      type: object
+      required: [first, last, phone, plate, year, make, model]
+      properties:
+        first: { type: string }
+        last: { type: string }
+        phone: { type: string }
+        plate: { type: string }
+        year: { type: string }
+        make: { type: string }
+        model: { type: string }
 
     BillCustomer:
       description: Who and what, from our ticket when there is one, else from InvoMax's bill.

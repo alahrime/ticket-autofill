@@ -90,6 +90,7 @@ export * from './method.js';
 export * from './move.js';
 export * from './needsBill.js';
 export * from './newTicket.js';
+export * from './newTicketFields.js';
 export * from './newUser.js';
 export * from './notAllowedResponse.js';
 export * from './notFoundResponse.js';
