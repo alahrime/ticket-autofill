@@ -674,7 +674,7 @@ describe('accounts', () => {
     ).toBeTruthy();
     await a.add('Sam', 'mechanic', PIN);
     expect((await rejects(makeAdmin(a, 'sam', PW), Invalid)).errors).toEqual({
-      name: 'Sam is a mechanic',
+      name: 'Sam is a technician',
     });
     expect(a.list('admin').length).toBe(2);
     expect(boss.role).toBe('admin');

@@ -391,7 +391,7 @@ export class Accounts {
       typeof role !== 'string' ||
       !(ROLES as readonly string[]).includes(role)
     ) {
-      errors['role'] = 'role must be admin or technician';
+      errors['role'] = 'role must be admin or technician (mechanic)';
     } else {
       try {
         checkNewSecret(role, secret);
@@ -689,7 +689,7 @@ export async function makeAdmin(
   if (!user) {
     user = await accounts.add(name, 'admin', password);
   } else if (user.role !== 'admin') {
-    throw new Invalid({ name: `${user.name} is a mechanic` });
+    throw new Invalid({ name: `${user.name} is a technician` });
   } else {
     await accounts.setSecret(user.id, password); // validates, revokes sessions, unlocks
     accounts.setActive(user.id, true);
