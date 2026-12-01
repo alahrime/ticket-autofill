@@ -2,6 +2,11 @@
 
 **Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Header menu and modern look — LIVE (2026-12-01)
+- **One header** on the desk (web/admin.html) and the admin app (`AppHeader.tsx`): Back to board, New ticket and Bill history big (hidden while a ticket is open, as before), and a menu button (`#btnMenu`/`#menuPanel`) with Technicians & admins, Deleted, Job mapping, Sign out. Escape / outside click closes it. `/admin#new`, `#users`, `#deleted` open those screens (the admin app's menu links there).
+- **Look:** board columns with a dot + count pill, lifting cards, section headings, a soft background glow; Bill history panels, a highlighted Invoice # bar, the other filters in a `<details>` (open on wide screens or when set), phone bill cards led by number and total. The old sliding phone toolbar is gone.
+- **Live:** main 83b1480 + this note, built, `start-shop.bat`; 401 locally and through the tunnel.
+
 ## Invoice search, new bill for a past customer, Part/Labor colours — LIVE (2026-12-01)
 - **Invoice # bar** on Bill history (`?invoice=`, part of the number, InvoMax's or ours); it and the other filters clear each other.
 - **"New bill for this customer"** on a bill's detail -> `/admin#new-from=<key>` -> GET `/api/invoices/{key}/new-ticket` (admin) -> a new, unsaved ticket with first, last, phone, plate, year, make, model. From our ticket, else InvoMax (`splitVehicle`: 2-digit years up to next year are 20xx; ~150 old bills with no first/last put the whole name in Last).
