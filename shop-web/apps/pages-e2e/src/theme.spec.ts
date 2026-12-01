@@ -52,6 +52,18 @@ test('desk board at 375px: dark, no serious axe findings', async ({ browser }) =
   await page.goto('/admin');
   await expect(page.locator('#board .card').first()).toBeVisible();
   await dark(page);
+  // the top bar's buttons: one row that slides, with a fade at the right edge saying there is more
+  const bar = await page.locator('header .tools').evaluate((t) => {
+    const s = getComputedStyle(t);
+    const shown = [...t.children].filter((c) => (c as HTMLElement).offsetParent !== null);
+    return {
+      rows: new Set(shown.map((c) => Math.round(c.getBoundingClientRect().top))).size,
+      slides: t.scrollWidth > t.clientWidth,
+      snap: s.scrollSnapType.split(' ')[0], // "x" (proximity is the default, left out)
+      fade: (s.maskImage || s.getPropertyValue('-webkit-mask-image')).includes('linear-gradient'),
+    };
+  });
+  expect(bar).toEqual({ rows: 1, slides: true, snap: 'x', fade: true });
   await noSerious(page);
   await shot(page, 'desk-board', false); // the board holds every test's tickets: the first screenful
   await context.close();
@@ -105,25 +117,74 @@ test('Bill history at 375px: dark, each bill a card, no serious axe findings', a
   await context.close();
 });
 
-test('the print page stays black on white: the dark theme never reaches .bill-print', async ({ browser }) => {
+/** A made-up bill, as the API sends it (print.spec.ts's typical one, shortened). */
+const BILL = {
+  invoice_no: '9000010',
+  revision: 1,
+  date: '2026-11-23',
+  time: '14:22',
+  customer: { first: 'JANE', last: 'DOE', phone: '(555)010-0000' },
+  vehicle: { year: '2019', make: 'CADILLAC', model: 'XT5', plate: 'XKS-4827', vin: '1GYKNCRS5KZ000000', odometer: '48215' },
+  mechanic: 'AL FIXIT',
+  labor: [{ desc: 'REPLACE FRONT PADS', amount: 120 }],
+  parts: [
+    { desc: 'FRONT BRAKE PADS', qty: 1, price: 89.95, total: 89.95 },
+    { desc: 'OIL FILTER', qty: 2, price: 8.5, total: 17 },
+  ],
+  amounts: { parts: 106.95, labor: 120, supplies: 11.35, tax: 7.28, total: 245.58, deposit: 0, balance: 245.58 },
+  shop: { name: 'TEST AUTO SERVICE', address: ['100 MAIN ST', 'ANYTOWN, VA 22000'], phone: '(555)010-0001', hours: 'MON–FRI 8:00 AM – 6:00 PM' },
+};
+
+test('the printed bill stays black on white: none of the dark theme reaches .bill-print', async ({ browser }) => {
   const { context, page } = await phone(browser, 'admin', 'Owner Test');
-  await page.addInitScript(() => {
-    window.print = () => undefined;
-  });
-  await page.goto('/bills/9000010/print');
-  await expect(page.getByRole('alert')).toBeVisible();
-  const c = await page.evaluate(() => {
-    const s = (e: Element, p = '') => getComputedStyle(e, p || null);
-    const bill = document.querySelector('.bill-print') as Element;
-    return {
-      scheme: s(document.documentElement).colorScheme,
-      html: s(document.documentElement).backgroundColor,
-      body: s(document.body).backgroundColor,
-      ink: s(bill).color,
-      paper: s(bill).backgroundColor,
-    };
-  });
-  expect(c).toEqual({ scheme: 'light', html: 'rgb(255, 255, 255)', body: 'rgb(255, 255, 255)', ink: 'rgb(0, 0, 0)', paper: 'rgb(255, 255, 255)' });
+  await page.route('**/api/own-bills/*', (route) => route.fulfill({ json: { bill: BILL, revisions: [], ticket_id: 1 } }));
+  await page.goto('/bills/9000010/print?noprint=1');
+  await expect(page.locator('.bill-print .sheet').first()).toBeVisible();
+  const look = () =>
+    page.evaluate(() => {
+      const s = (e: Element) => getComputedStyle(e);
+      const bill = document.querySelector('.bill-print') as Element;
+      const all = (sel: string) => [...bill.querySelectorAll(sel)];
+      const uniq = (xs: string[]) => [...new Set(xs)];
+      return {
+        scheme: s(document.documentElement).colorScheme,
+        html: s(document.documentElement).backgroundColor,
+        body: s(document.body).backgroundColor,
+        paper: s(bill).backgroundColor,
+        ink: s(bill).color,
+        thCase: uniq(all('th').map((e) => s(e).textTransform)),
+        thSpacing: uniq(all('th').map((e) => s(e).letterSpacing)),
+        topBorder: uniq(all('.top').map((e) => s(e).borderBottomStyle)),
+        topShadow: uniq(all('.top').map((e) => s(e).boxShadow)),
+        notesBorder: uniq(all('.notes').map((e) => s(e).borderTopStyle)),
+        notesBg: uniq(all('.notes').map((e) => s(e).backgroundColor)),
+        notesDisplay: uniq(all('.notes').map((e) => s(e).display)),
+      };
+    });
+  const want = {
+    scheme: 'light',
+    html: 'rgb(255, 255, 255)',
+    body: 'rgb(255, 255, 255)',
+    paper: 'rgb(255, 255, 255)',
+    ink: 'rgb(0, 0, 0)',
+    thCase: ['none'],
+    thSpacing: ['normal'],
+    topBorder: ['none'],
+    topShadow: ['none'],
+    notesBorder: ['none'],
+    notesBg: ['rgba(0, 0, 0, 0)'],
+    notesDisplay: ['block'],
+  };
+  expect(await page.locator('.bill-print th').count()).toBeGreaterThan(0);
+  expect(await page.locator('.bill-print .top').count()).toBeGreaterThan(0);
+  expect(await page.locator('.bill-print .notes').count()).toBeGreaterThan(0);
+  expect(await look()).toEqual(want); // a phone's width: the app's under-600px rules are on
+  await page.setViewportSize({ width: 900, height: 1100 });
+  expect(await look()).toEqual(want); // the desk's width
+  await page.emulateMedia({ media: 'print' });
+  expect(await look()).toEqual(want); // on paper
+  await page.emulateMedia({ media: 'screen' });
   await noSerious(page);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'print-preview.png'), fullPage: true });
   await context.close();
 });

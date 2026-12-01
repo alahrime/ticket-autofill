@@ -175,6 +175,10 @@ label {
   align-items: center;
   padding: 10px 16px;
   background: var(--surface);
+  box-shadow: 0 1px 4px #0002;
+}
+/* the app's header only (the printed bill has a .top of its own) */
+.top:not(.bill-print *) {
   border-bottom: 1px solid var(--line);
   box-shadow: 0 2px 12px #0005;
 }
@@ -371,8 +375,12 @@ td {
   vertical-align: top;
 }
 th {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
+}
+/* the app's own table headings (never the printed bill's: it shares th) */
+th:not(.bill-print *) {
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -637,19 +645,19 @@ select {
   .results tbody,
   .results tr,
   .results td,
-  .notes,
-  .notes tbody,
-  .notes tr,
-  .notes td {
+  .deleted-bills .notes,
+  .deleted-bills .notes tbody,
+  .deleted-bills .notes tr,
+  .deleted-bills .notes td {
     display: block;
     width: 100%;
   }
   .results thead,
-  .notes thead {
+  .deleted-bills .notes thead {
     display: none;
   }
   .results tr,
-  .notes tr {
+  .deleted-bills .notes tr {
     margin: 0 0 10px;
     padding: 8px 12px;
     border: 1px solid var(--border-strong);
@@ -661,7 +669,7 @@ select {
     background: var(--selected);
   }
   .results td,
-  .notes td {
+  .deleted-bills .notes td {
     display: flex;
     gap: 12px;
     justify-content: space-between;
@@ -672,7 +680,7 @@ select {
     overflow-wrap: anywhere;
   }
   .results td[data-label]::before,
-  .notes td[data-label]::before {
+  .deleted-bills .notes td[data-label]::before {
     content: attr(data-label);
     flex: none;
     color: var(--muted);
