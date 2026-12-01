@@ -391,7 +391,7 @@ export class Accounts {
       typeof role !== 'string' ||
       !(ROLES as readonly string[]).includes(role)
     ) {
-      errors['role'] = 'role must be admin or mechanic';
+      errors['role'] = 'role must be admin or technician';
     } else {
       try {
         checkNewSecret(role, secret);

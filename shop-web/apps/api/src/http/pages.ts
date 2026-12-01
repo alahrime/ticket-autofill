@@ -29,7 +29,7 @@ ${body}
 }
 
 /** The front page: one link per sign-in (the check-in kiosk is retired). */
-export const CHOOSER = page(TITLE, '<a class="big" href="/tech">Mechanic</a><br><a class="big" href="/admin">Admin</a>');
+export const CHOOSER = page(TITLE, '<a class="big" href="/tech">Technician</a><br><a class="big" href="/admin">Admin</a>');
 
 /** The sign-in page for a page's role, with an error line and the name typed (both escaped). */
 export function signInPage(role: 'admin' | 'mechanic', msg = '', name = ''): string {
@@ -39,7 +39,7 @@ export function signInPage(role: 'admin' | 'mechanic', msg = '', name = ''): str
     : '<input type="password" name="secret" inputmode="numeric" pattern="[0-9]*" ' +
       'autocomplete="current-password" placeholder="PIN" required>';
   return page(
-    admin ? 'Shop admin' : 'Mechanic sign-in',
+    admin ? 'Shop admin' : 'Technician sign-in',
     `<form method="post" action="/login/${admin ? 'admin' : 'tech'}">
 <input name="name" autocomplete="username" placeholder="${admin ? 'Username' : 'Name'}" value="${escapeHtml(name)}"
 autocapitalize="words" autofocus required><br>${secret}<br><button>Sign in</button></form><p class="err">${escapeHtml(msg)}</p>`,

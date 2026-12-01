@@ -81,12 +81,12 @@ export function move(t: Ticket, to: string, mechanic?: string | null, note?: str
   if (!MOVES.has(`${frm}>${to}`)) throw new Refused(`can't go from ${frm} to ${to}`);
   if (to === 'approved') {
     // from waiting, working or review: an invoice needs who did it and what was done
-    if (!squash(t.mechanic)) throw new Refused('pick the mechanic before sending to billing');
+    if (!squash(t.mechanic)) throw new Refused('pick the technician before sending to billing');
     if (!t.lines.length) throw new Refused('add at least one line before sending to billing');
     t.back_note = '';
   } else if (frm === 'waiting') {
     const who = squash(mechanic);
-    if (!who) throw new Refused('pick a mechanic to accept');
+    if (!who) throw new Refused('pick a technician to accept');
     t.mechanic = who;
   } else if (frm === 'working') {
     if (!t.lines.length) throw new Refused('add at least one line before finishing');

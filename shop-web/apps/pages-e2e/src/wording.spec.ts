@@ -10,7 +10,7 @@ import { REPO } from './global-setup';
 
 const OLD = /invomax/i;
 /** A key, not words: `source === 'invomax'`, `"invomax" in b`, a settings key, a path. */
-const isKey = (s: string): boolean => /^[\w./@-]*$/.test(s) && !/\s/.test(s) && !/^[A-Z]/.test(s);
+const isKey = (s: string): boolean => /^[\w./@#:=[\]"'-]*$/.test(s) && !/\s/.test(s) && !/^[A-Z]/.test(s);
 
 /** The readable strings of a script: its string literals (not import paths or bare keys) and its JSX text. */
 function scriptStrings(code: string, name: string): string[] {
@@ -38,7 +38,7 @@ function pageStrings(html: string, name: string): string[] {
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-  for (const m of rest.matchAll(/\s(?:aria-label|title|placeholder|alt|value|content)="([^"]*)"/gi)) out.push(m[1] ?? '');
+  for (const m of rest.matchAll(/\s(?:aria-label|title|placeholder|alt|value|content)="([^"]*)"/gi)) if (!isKey(m[1] ?? '')) out.push(m[1] ?? '');
   out.push(...rest.replace(/<[^>]*>/g, ' ').split('\n'));
   return out;
 }
@@ -50,16 +50,17 @@ const sources = (dir: string): string[] =>
     return /\.tsx?$/.test(f) && !/\.(test|spec)\.tsx?$/.test(f) && f !== 'test-utils.tsx' && f !== 'test-setup.ts' ? [p] : [];
   });
 
-/** "file: the string" for every readable string naming the old program. */
-function offenders(): string[] {
+/** "file: the string" for every readable string matching `word` (src/print/ left out when `skipPrint`). */
+function offenders(word: RegExp = OLD, skipPrint = false): string[] {
   const found: string[] = [];
   for (const page of ['admin.html', 'tech.html']) {
     const p = join(REPO, 'web', page);
-    for (const s of pageStrings(readFileSync(p, 'utf8'), page)) if (OLD.test(s)) found.push(`${page}: ${s.trim().slice(0, 120)}`);
+    for (const s of pageStrings(readFileSync(p, 'utf8'), page)) if (word.test(s)) found.push(`${page}: ${s.trim().slice(0, 120)}`);
   }
   const src = join(REPO, 'shop-web', 'apps', 'admin-app', 'src');
   for (const p of sources(src)) {
-    for (const s of scriptStrings(readFileSync(p, 'utf8'), p)) if (OLD.test(s)) found.push(`${relative(src, p)}: ${s.trim()}`);
+    if (skipPrint && relative(src, p).split(/[\\/]/)[0] === 'print') continue;
+    for (const s of scriptStrings(readFileSync(p, 'utf8'), p)) if (word.test(s)) found.push(`${relative(src, p)}: ${s.trim()}`);
   }
   return found;
 }
@@ -73,4 +74,24 @@ test('the scan sees what it should: a string, a label and JSX text are caught; k
   expect(pageStrings(html, 't').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['To InvoMax', 'InvoMax', 'Send to InvoMax']);
   const tsx = "import x from '@shop/invomax';\n// InvoMax\nconst a = k === 'invomax' ? `InvoMax bill #${n}` : '';\nconst b = <p>No InvoMax bill</p>;";
   expect(scriptStrings(tsx, 't.tsx').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['InvoMax bill #', 'No InvoMax bill']);
+});
+
+// The people who do the work are technicians on every page: no "Mechanic" anyone reads (the `mechanic` field, the
+// 'mechanic' role, /api/mechanics and comments keep the old word; the printed bill is changed on its own).
+const MECH = /mechanic/i;
+
+test('no page calls the technicians mechanics in anything a person reads', () => {
+  expect(offenders(MECH, true)).toEqual([]);
+});
+
+test('the technician scan catches readable text, and skips keys, selectors and paths', () => {
+  const html =
+    '<title>Mechanic</title>\n<h2>Mechanics &amp; admins</h2>\n<option value="mechanic">Mechanic</option>\n' +
+    '<script>// mechanic\nq("#t-mechanic"); q(\'.ferr[data-for="mechanic"]\'); api("/api/mechanics"); say("Pick the mechanic first.");</script>';
+  expect(pageStrings(html, 't').filter((s) => MECH.test(s)).map((s) => s.trim()).filter(Boolean)).toEqual([
+    'Pick the mechanic first.',
+    'Mechanic',
+    'Mechanics &amp; admins',
+    'Mechanic',
+  ]); // the option's value="mechanic" is a key, not words
 });

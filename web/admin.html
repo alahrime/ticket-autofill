@@ -150,7 +150,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
  <span id="net" role="status" aria-live="polite"></span>
  <span id="me"></span>
  <button type="button" id="btnNew">New ticket</button>
- <button type="button" id="btnUsers" class="light">Mechanics &amp; admins</button>
+ <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
  <button type="button" id="btnDeleted" class="light">Deleted</button>
  <a href="/bills" id="linkBills" class="btn" hidden>Bill history</a>
  <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
@@ -169,7 +169,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 
  <section id="viewUsers" hidden>
   <div class="box">
-   <h2>Mechanics &amp; admins</h2>
+   <h2>Technicians &amp; admins</h2>
    <div id="uErr" class="msg err" role="status" aria-live="polite" hidden></div>
    <div id="uOk" class="msg ok" role="status" aria-live="polite" hidden></div>
    <table class="users">
@@ -192,12 +192,12 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   </div>
 
   <div class="box">
-   <h2>Add a mechanic or admin</h2>
+   <h2>Add a technician or admin</h2>
    <div id="addErr" class="msg err" role="status" aria-live="polite" hidden></div>
    <form id="addForm" autocomplete="off" novalidate>
     <div class="grid">
      <div><label for="a-name">Name</label><input id="a-name" name="name" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="40"><div class="ferr" data-for="name"></div></div>
-     <div><label for="a-role">Role</label><select id="a-role" name="role"><option value="mechanic">Mechanic</option><option value="admin">Admin</option></select><div class="ferr" data-for="role"></div></div>
+     <div><label for="a-role">Role</label><select id="a-role" name="role"><option value="mechanic">Technician</option><option value="admin">Admin</option></select><div class="ferr" data-for="role"></div></div>
      <div><label for="a-secret" id="a-label">PIN</label><input id="a-secret" name="secret" type="text" class="pin" autocomplete="off" inputmode="numeric"><div class="hint" id="a-hint"></div><div class="ferr" data-for="secret"></div></div>
      <div><label for="a-again" id="a-label2">Same PIN again</label><input id="a-again" name="again" type="text" class="pin" autocomplete="off" inputmode="numeric"><div class="ferr" data-for="again"></div></div>
     </div>
@@ -270,7 +270,7 @@ const FIELDS = [  // [key, label, extra attributes], in the order the desk types
 const SENDABLE = ["new", "waiting", "working", "review"];  // Send to InvoMax (own billing: Approve & print) is offered from these
 const IMPORT_MS = 300000;  // the first invoice number waits for a full InvoMax import
 const TEXTS = [["request", "What the customer wants done"], ["notes", "Notes"]];
-const LABELS = Object.fromEntries([...FIELDS, ...TEXTS, ["mechanic", "Mechanic"]].map(([k, l]) => [k, l]));
+const LABELS = Object.fromEntries([...FIELDS, ...TEXTS, ["mechanic", "Technician"]].map(([k, l]) => [k, l]));
 
 const S = {
   upkeepBusy: new Set(),
@@ -591,7 +591,7 @@ function show(view) {
   $("btnBoard").hidden = view === "board";
   $("linkBills").hidden = view !== "board" || !S.upkeepOk;
   $("linkJobs").hidden = view !== "board" || !S.upkeepOk;
-  if (view !== "ticket") $("title").textContent = view === "users" ? "Mechanics & admins" : view === "deleted" ? "Deleted" : "Desk";
+  if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
 
@@ -618,7 +618,7 @@ function renderBoard() {
                                onclick: () => openTicket(t.id)},
         el("span", {class: "name", text: fullName(t) || "(no name)"}),
         el("span", {class: "car", text: vehicle(t)}),
-        t.mech_edit ? el("span", {class: "meta", text: "Changed by the mechanic — check it"}) : null,
+        t.mech_edit ? el("span", {class: "meta", text: "Changed by the technician — check it"}) : null,
         meta));
     }
     return col;
@@ -745,7 +745,7 @@ function billNo(t) { return t && t.status === "filled" ? S.bills.get(t.id) : und
 function markDirty() { S.dirty = true; }
 
 function mechanicField(t) {
-  const label = el("label", {for: "t-mechanic", text: "Mechanic"});
+  const label = el("label", {for: "t-mechanic", text: "Technician"});
   if (!editable(t)) {
     return el("div", {}, label, el("input", {id: "t-mechanic", value: t.mechanic || "", readOnly: true}));
   }
@@ -773,17 +773,17 @@ function loadTicket(t) {
     t.id ? el("h2", {}, el("span", {text: (fullName(t) || "Ticket") + " — " + vehicle(t)}),
       el("span", {class: "status " + t.status, text: t.status})) : el("h2", {text: "New ticket"}),
     el("div", {class: "meta", text: t.id ? "#" + t.id + (t.created ? " · opened " + age(t.created) + " ago" : "")
-      : "Type the customer, the car, the mechanic and every part and labor charge. " +
+      : "Type the customer, the car, the technician and every part and labor charge. " +
         (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")})));
 
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
   if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Sent to billing"}));
   if (t.mech_edit && t.status !== "filled") parts.push(el("div", {class: "msg note",
-    text: (t.mechanic || "The mechanic") + " changed this invoice on the phone after it was sent (" + age(t.mech_edit) +
+    text: (t.mechanic || "The technician") + " changed this invoice on the phone after it was sent (" + age(t.mech_edit) +
           " ago). Check the lines; Save when they're right. If it's already billed on the shop PC, fix it there too."}));
   if (t.status === "working") parts.push(el("div", {class: "msg note",
-    text: "With " + (t.mechanic || "the mechanic") + " — they can add lines on their phone too."}));
+    text: "With " + (t.mechanic || "the technician") + " — they can add lines on their phone too."}));
   const fix = fixing(t), own = billNo(t);
   if (fix) parts.push(el("div", {class: "msg note", text: "Fixing bill #" + S.fix.no + ". Save & reprint keeps its number and date."}));
   else if (own) parts.push(el("div", {class: "msg ok", text: "Billed as #" + own + "."}));
@@ -1425,17 +1425,17 @@ async function move(to, note) {
 async function sendBack() {
   const mech = $("t-mechanic");
   if (!(mech ? mech.value : S.cur.mechanic).trim()) {
-    tError("Pick the mechanic first — the ticket goes back to them.");
+    tError("Pick the technician first — the ticket goes back to them.");
     return;
   }
   let note = "";
   while (!note) {
-    const n = prompt("What should the mechanic fix? (required)");
+    const n = prompt("What should the technician fix? (required)");
     if (n === null) return;
     note = n.trim();
   }
   const t = await move("working", note);
-  if (t) { S.dirty = false; leaveTicket(); flash("Sent back to " + (t.mechanic || "the mechanic") + ".", "ok"); }
+  if (t) { S.dirty = false; leaveTicket(); flash("Sent back to " + (t.mechanic || "the technician") + ".", "ok"); }
 }
 
 // A mechanic and a line, as InvoMax and our bill both need: false (and marked) when one is missing
@@ -1443,7 +1443,7 @@ function readyToBill() {
   const v = $("viewTicket"), mech = v.querySelector("#t-mechanic");
   clearTicketErrors();
   if (!(mech && mech.value.trim())) {
-    v.querySelector('.ferr[data-for="mechanic"]').textContent = "Pick the mechanic who did the work.";
+    v.querySelector('.ferr[data-for="mechanic"]').textContent = "Pick the technician who did the work.";
     mech.focus();
     return false;
   }
@@ -1957,7 +1957,7 @@ $("logoutForm").addEventListener("submit", ev => {
 /* ---------- mechanics & admins ---------- */
 
 const SECRET = {  // what each role signs in with (accounts.py: PIN 6-8 digits, password 10+ characters)
-  mechanic: {word: "PIN", hint: "6 to 8 digits. The mechanic signs in on the phone page with their name and this PIN.",
+  mechanic: {word: "PIN", hint: "6 to 8 digits. The technician signs in on the phone page with their name and this PIN.",
              inputMode: "numeric", pattern: "[0-9]*", maxLength: 8},
   admin: {word: "password", hint: "At least 10 characters. Signs in on this admin page.",
           inputMode: "text", pattern: "", maxLength: 200},
@@ -2021,7 +2021,7 @@ async function loadUsers() {
 
 function renderUsers() {
   const rows = S.users.map(u => {
-    const me = isMe(u), word = secretKind(u.role).word, role = u.role === "admin" ? "Admin" : "Mechanic";
+    const me = isMe(u), word = secretKind(u.role).word, role = u.role === "admin" ? "Admin" : "Technician";
     return el("tr", {class: u.active ? "" : "off"},
       el("td", {class: "c-name"}, el("b", {text: u.name}), me ? el("span", {class: "you", text: "you"}) : null,
         el("span", {class: "role-inline", text: role})),  // narrow screens: the role under the name
@@ -2070,7 +2070,7 @@ async function addUser(ev) {
   try {
     const r = await api("POST", "/api/users", {name: f.elements.name.value, role, secret: f.elements.secret.value});
     f.reset(); addRoleChanged();
-    boxMsg("uOk", "Added " + r.data.name + " (" + (r.data.role === "admin" ? "admin" : "mechanic") + ").");
+    boxMsg("uOk", "Added " + r.data.name + " (" + (r.data.role === "admin" ? "admin" : "technician") + ").");
     loadUsers();
   } catch (e) {
     if (e.status === 400) fieldErrors(f, e, "addErr");
@@ -2136,7 +2136,7 @@ async function setActive(u, active) {
   const q = active ? "Turn " + u.name + " back on? They can sign in again."
           : me ? "Turn off your own account? You'll be signed out right away and can't sign in again until another admin turns you back on."
           : "Turn off " + u.name + "? They'll be signed out everywhere and can't sign in" +
-            (u.role === "mechanic" ? "; their name leaves the mechanic list." : ".");
+            (u.role === "mechanic" ? "; their name leaves the technician list." : ".");
   if (!confirm(q)) return;
   boxMsg("uErr", ""); boxMsg("uOk", "");
   usersBusy(true);

@@ -382,7 +382,7 @@ describe('tickets', () => {
 
     [code, r] = await call(`${burl}/move`, { version: 1, to: 'approved' }, a); // no mechanic, no lines: not an invoice
     expect([code, r.ticket.status]).toEqual([409, 'waiting']);
-    expect(r.error).toContain('mechanic');
+    expect(r.error).toContain('technician');
     await call(burl, { version: 1, mechanic: 'Bo Wrench' }, a);
     [code, r] = await call(`${burl}/move`, { version: 2, to: 'approved' }, a);
     expect(code).toBe(409);

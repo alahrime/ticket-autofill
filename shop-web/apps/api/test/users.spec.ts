@@ -128,7 +128,7 @@ describe('users', () => {
   it('only admin and mechanic accounts can be made', async () => {
     const a = await s.admin();
     const [code, r] = await call('/api/users', { name: 'Ki Osk', role: 'kiosk', secret: '11223344' }, a);
-    expect([code, r.errors]).toEqual([400, { role: 'role must be admin or mechanic' }]);
+    expect([code, r.errors]).toEqual([400, { role: 'role must be admin or technician' }]);
     expect(s.accounts.find('Ki Osk')).toBeNull();
   });
 

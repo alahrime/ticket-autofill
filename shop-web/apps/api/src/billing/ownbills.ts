@@ -130,7 +130,7 @@ function billable(
   if (!sent.lines && !Array.isArray(o['lines'])) throw new BadInput("the ticket's lines are damaged: fix them before billing");
   if (!sent.deposits && o['deposits'] !== undefined && !Array.isArray(o['deposits']))
     throw new BadInput("the ticket's deposits are damaged: fix them before billing");
-  if (!squash(t.mechanic)) throw new BadInput('pick the mechanic before billing');
+  if (!squash(t.mechanic)) throw new BadInput('pick the technician before billing');
   if (!t.lines.length) throw new BadInput('add at least one line before billing');
   const { clean, errors } = normalize(
     { lines: t.lines, deposits: t.deposits },

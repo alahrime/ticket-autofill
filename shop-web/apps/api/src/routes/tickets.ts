@@ -75,7 +75,7 @@ export function mechanicNamed(
   if (typeof name === 'string' && keep && same(name, keep)) return keep;
   const found = activeMechanic(accounts, name);
   if (found === undefined)
-    throw new Invalid({ mechanic: 'pick a mechanic from the list' });
+    throw new Invalid({ mechanic: 'pick a technician from the list' });
   return found;
 }
 
@@ -100,7 +100,7 @@ function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body): void {
     // the desk accepting for a mechanic: an active account
     mechanic = activeMechanic(accounts, mechanic);
     if (mechanic === undefined)
-      throw new BadInput('pick a mechanic from the list');
+      throw new BadInput('pick a technician from the list');
   }
   move(
     t,

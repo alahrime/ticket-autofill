@@ -55,13 +55,13 @@ describe('move', () => {
     refused(tk({ status: 'review' }), 'review');
     expect(MOVES.size).toBe(7);
     expect(thrown(() => move(tk({ status: 'approved' }), 'waiting')).message).toBe("can't go from approved to waiting");
-    expect(thrown(() => move(tk({ status: 'waiting' }), 'working')).message).toBe('pick a mechanic to accept');
+    expect(thrown(() => move(tk({ status: 'waiting' }), 'working')).message).toBe('pick a technician to accept');
     expect(thrown(() => move(tk({ status: 'working' }), 'review')).message).toBe('add at least one line before finishing');
     expect(thrown(() => move(tk({ status: 'review', lines: one }), 'working')).message).toBe(
       'say what to fix when sending back',
     );
     expect(thrown(() => move(tk({ status: 'working', lines: one }), 'approved')).message).toBe(
-      'pick the mechanic before sending to billing',
+      'pick the technician before sending to billing',
     );
     expect(thrown(() => move(tk({ status: 'working', mechanic: 'M' }), 'approved')).message).toBe(
       'add at least one line before sending to billing',
