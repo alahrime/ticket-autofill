@@ -118,7 +118,7 @@ function Header({ bill, page, pages, scale }: { bill: BillSnapshot; page: number
             <Pairs
               rows={[
                 ['License', plate],
-                ['Mechanic', mechanic],
+                ['Technician', mechanic], // the label only: the snapshot's field is still `mechanic`
               ]}
             />
             <Pairs
@@ -177,6 +177,7 @@ function Bottom({ bill }: { bill: BillSnapshot }) {
     <div className="bottom">
       <div className="stack">
         <div className="approval box">
+          {/* one row of headings, each word whole (print.css), with room under them to write the values */}
           <p className="approval-cols">
             {text.APPROVAL_COLUMNS.map((c) => (
               <span key={c}>{c}</span>
@@ -236,14 +237,16 @@ function pairsOf(bill: BillSnapshot, budget: number): Pair[] {
 const weightOf = (p: Pair): number =>
   Math.max(p.labor ? linesOf(p.labor.desc, LABOR_DESC_IN) : 1, p.parts ? linesOf(p.parts.desc, PARTS_DESC_IN) : 1);
 
-type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number; blanks: number };
+type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number };
 
 /**
- * One paper page: its lines, then `blanks` empty rows, so the totals sit near the foot of the page (the owner's
- * call). The rows are filled to FILL_GAP_ROWS short of the page's budget, and the budget (PAGE_IN) already fits
- * an iPhone's ~9.3in, so a printer that can't print near the edge still gets the sheet on one page.
+ * One paper page, at least 8.9in tall on paper (print.css .sheet; at most the PAGE_IN budget): its header, its
+ * lines, and the lines box stretched to fill the rest, ruled and shaded like the rows above it (.fill), so the
+ * bottom block (on the last page) or "Continued on the next page" sits at the foot of the page (the owner's call).
+ * The rows themselves never take more than the budget (pageBudget), so the stretch only ever takes up spare paper;
+ * on an iPhone that wraps a little more it is simply shorter.
  */
-function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
+function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
   const last = page === pages;
   return (
     <article className="sheet">
@@ -287,36 +290,14 @@ function Sheet({ bill, page, pages, pairs, scale, blanks }: SheetProps) {
                 <td className="pt num">{num(p?.total)}</td>
               </tr>
             ))}
-            {Array.from({ length: blanks }, (_, i) => (
-              <tr key={`b${i}`} className="blank" aria-hidden="true">
-                <td className="ld" />
-                <td className="lp num split" />
-                <td className="pd" />
-                <td className="pq num" />
-                <td className="pp num" />
-                <td className="pt num" />
-              </tr>
-            ))}
           </tbody>
         </table>
+        {/* the ruled rows below the lines: shaded every other row, the next row's shade first after an odd count */}
+        <div className={pairs.length % 2 ? 'fill shade-first' : 'fill'} aria-hidden="true" />
       </div>
       {last ? <Bottom bill={bill} /> : <p className="more">Continued on the next page</p>}
     </article>
   );
-}
-
-/**
- * Rows kept empty below the page's budget when it is filled with blank rows: 5 rows (1in), so a short bill with
- * the shop's header ends about 7.3in below its top in Chromium (the owner: the totals toward the foot), the same on
- * desktop and iPhone, with about 1.6in to spare in an iPhone's ~9.3in for its heavier wrapping. It was 12 while a
- * sheet could take Chrome's 9.7in and was 7.7in wide; the 9.2in budget (PAGE_IN) now keeps the iPhone's room itself.
- */
-export const FILL_GAP_ROWS = 5;
-
-/** Blank rows that fill a page whose lines weigh `weights` up to its `budget`, less FILL_GAP_ROWS (never below 0). */
-export function blanksFor(weights: number[], budget: number): number {
-  const used = weights.reduce((n, w) => n + Math.min(w, budget), 0);
-  return Math.max(0, budget - FILL_GAP_ROWS - used);
 }
 
 function Copy({ bill, n }: { bill: BillSnapshot; n: number }) {
@@ -336,7 +317,6 @@ function Copy({ bill, n }: { bill: BillSnapshot; n: number }) {
           pages={pages.length}
           pairs={pairs.slice(from, to)}
           scale={scale}
-          blanks={blanksFor(weights.slice(from, to), budget)}
         />
       ))}
     </section>

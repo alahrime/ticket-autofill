@@ -1,10 +1,11 @@
 /* The bill print page: letter paper, the bill twice (spec 2026-11-27-bill-print-design.md, layout A "classic,
    cleaned up"). The shop name in a bold serif, the rest in Arial; thin black rules; grey heading bands; every
    other line shaded. --row (0.2in) goes with ROW_IN in paginate.ts, and the header and bottom heights with its
-   head constants and BOTTOM_IN: change them together. A sheet's lines are followed by blank rows up to its budget
-   less FILL_GAP_ROWS (BillPrint blanksFor), so the totals sit near the foot and the page keeps its spare. Each
-   sheet is 7.2in wide (.sheet), inside both Chrome's 8.5in page and iOS Safari's ~7.25in between its own margins:
-   the bill sits centred, and a short one has room to spare on any printer. */
+   head constants and BOTTOM_IN: change them together. Every sheet is at least 8.9in tall on paper (its top inset
+   included; FILLED_IN in the spec) and its lines box stretches to fill it, ruled and shaded on down (.fill), so the
+   bottom block sits at the foot of the page whatever the number of lines; a full page's content can take it up to
+   the 9.2in budget (PAGE_IN). Each sheet is 7.2in wide (.sheet), inside both Chrome's
+   8.5in page and iOS Safari's ~7.25in between its own margins: the bill sits centred. */
 /* margin 0: Chrome then prints no header or footer of its own (the page's title, its URL); each sheet keeps its
    own 0.4in at the top (padding-top, on paper) and is centred, so the bill still has white space on every side */
 @page {
@@ -85,6 +86,13 @@
   width: 7.2in;
   max-width: 100%;
   margin-inline: auto;
+  /* 8.9in on paper with its 0.4in inset (@media print below; 8.5in here, without it): the lines box takes up what
+     the lines leave, so the bottom block sits at the foot. 0.3in under the 9.2in budget (paginate.ts PAGE_IN), so a
+     short bill keeps ~0.4in of slack under iOS Safari's ~9.3in: the owner's iPhone cut the signature box off a
+     sheet that ran near its limit. A minimum, never a cap: a full page's lines (within the budget) make the sheet
+     taller, and were the content ever taller still, the sheet grows rather than printing over the next one. */
+  box-sizing: border-box;
+  min-height: 8.5in;
 }
 
 /* every sheet after the first (the next page of a copy, and the second copy) starts a new paper page */
@@ -224,8 +232,29 @@
 
 /* ---- lines: labor N beside parts N, one row ---- */
 .bill-print .lines-box {
+  flex: 1 0 auto; /* stretches to fill the sheet: the bottom block goes to its foot */
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--ink);
   margin-top: 0.1in;
+}
+
+/* The lines box below the last line: more ruled rows (--row tall, every other one shaded, carrying on the rows'
+   own alternation) and the labor | parts rule down to the box's foot. One drawn background, no extra rows: it is
+   only as tall as the paper the lines leave, so nothing in it can push the sheet past its page. The rule sits where
+   the table's .split border is: the 3.75in of fixed columns (price 0.7in, parts 1.9in, qty 0.45in, price 0.7in,
+   total 0.7in, less the price column left of it) from the right. */
+.bill-print .fill {
+  flex: 1 0 0;
+  background-image: linear-gradient(var(--ink), var(--ink)), linear-gradient(to bottom, transparent 50%, var(--shade) 50%);
+  background-size: 1px 100%, 100% calc(2 * var(--row));
+  background-repeat: no-repeat, repeat-y;
+  background-position: right 3.75in top 0, left 0 top 0;
+}
+
+/* after an odd number of lines the next row is a shaded one */
+.bill-print .fill.shade-first {
+  background-position: right 3.75in top 0, left 0 top var(--row);
 }
 
 .bill-print .lines {
@@ -291,10 +320,22 @@
   /* the totals' track is fixed, wide enough for BALANCE DUE -99999.99 unbroken (2.25in measured for 99999.99): a
      track narrower than they need let them poke 0.12in past the right margin, the bill off-centre on its last
      page, and one that grew with the amounts would narrow the fine print and make the block taller than BOTTOM_IN */
-  grid-template-columns: 1.15fr 1.25fr 2.4in;
+  /* the approval column (1.3fr, 2.35in) is wide enough for its five headings on one row, words whole (they broke
+     mid-word on an iPhone at 1.15fr); the fine print beside it, a little taller, is still under BOTTOM_IN */
+  grid-template-columns: 1.3fr 1.2fr 2.4in;
   gap: 0.14in;
   margin-top: 0.1in;
   break-inside: avoid; /* approval, signature box, fine print and totals stay together: the signature never prints alone */
+}
+
+/* the bottom block's wording is fixed (billText): words wrap whole, never broken mid-word (the header's values
+   keep overflow-wrap: anywhere, for a long unbroken value) */
+.bill-print .bottom p,
+.bill-print .bottom th,
+.bill-print .bottom td {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: manual;
 }
 
 .bill-print .bottom > * {
@@ -317,11 +358,21 @@
   line-height: 1.3;
 }
 
+/* the approval box's five headings on one row, never wrapped: spread over the box (space-between), at least
+   0.03in apart. Its side padding is a little narrower than a .box's, so the row has room to spare (~18pt in
+   Chromium) for a font that sets a little wider (iOS) without reaching the box's edge. */
+.bill-print .approval.box {
+  padding-inline: 0.08in;
+}
+
 .bill-print .approval-cols {
   display: flex;
   justify-content: space-between;
+  gap: 0.03in;
   font-weight: bold;
-  font-size: 8pt;
+  font-size: 7pt;
+  letter-spacing: 0;
+  white-space: nowrap;
   border-bottom: 1px solid var(--ink);
   padding-bottom: 0.13in;
   margin-bottom: 0.03in;
@@ -436,6 +487,7 @@
   .bill-print .sheet {
     max-width: none; /* on paper always 7.2in, never narrowed */
     padding-top: 0.4in; /* INSET_IN (paginate.ts): the page's top margin, on every sheet (padding survives a page break) */
+    min-height: 8.9in; /* inset included: 0.4in of slack under iOS Safari's ~9.3in (the budget, PAGE_IN, is 9.2in) */
   }
 
   .bill-print .sheet + .sheet,

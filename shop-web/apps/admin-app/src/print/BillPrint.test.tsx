@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BillSnapshot, OwnBill } from '@shop/api-client';
 import { mockFetch, renderWithClient } from '../test-utils';
-import { BillPrint, LOGO_WAIT_MS, FILL_GAP_ROWS, blanksFor } from './BillPrint';
+import { BillPrint, LOGO_WAIT_MS } from './BillPrint';
 import * as text from './billText';
 import { ROWS_PER_PAGE } from './paginate';
 
@@ -82,7 +82,8 @@ describe('BillPrint', () => {
       expect(value('Phone')).toBe('(555) 010-0000');
       expect(value('Year / Make / Model')).toBe('2015 Make Model');
       expect(value('License')).toBe('XKS-4827');
-      expect(value('Mechanic')).toBe('Al Fixit');
+      expect(value('Technician')).toBe('Al Fixit'); // the `mechanic` field, labelled Technician
+      expect(c.queryByText(/mechanic/i)).not.toBeInTheDocument();
       expect(value('Odometer')).toBe('123456');
       expect(value('VIN')).toBe('TESTVIN0000000001');
       expect(c.getByText('Date 11/23/26')).toBeInTheDocument();
@@ -96,18 +97,39 @@ describe('BillPrint', () => {
     }
   });
 
-  it('a short bill prints its own rows, then blank rows so the totals sit near the foot of the page', async () => {
+  it('a short bill prints only its own rows; the lines box is ruled on down by an empty filler (print.css stretches it)', async () => {
     api(SNAPSHOT);
     show();
     await screen.findAllByText('INVOICE : 9000010');
     const own = Math.max(SNAPSHOT.labor.length, SNAPSHOT.parts.length);
+    expect(own).toBeLessThan(ROWS_PER_PAGE);
     for (const copy of copies()) {
-      expect(copy.querySelectorAll('table.lines tbody tr:not(.blank)')).toHaveLength(own);
-      const blanks = copy.querySelectorAll('table.lines tbody tr.blank');
-      expect(blanks.length).toBeGreaterThan(0);
-      expect(own + blanks.length).toBeLessThan(ROWS_PER_PAGE); // FILL_GAP_ROWS kept free, never past the budget
-      blanks.forEach((r) => expect(r.textContent).toBe(''));
+      expect(copy.querySelectorAll('table.lines tbody tr')).toHaveLength(own); // no blank rows: nothing to outgrow the page
+      const fill = copy.querySelectorAll('.lines-box > .fill');
+      expect(fill).toHaveLength(1);
+      expect(fill[0].textContent).toBe('');
+      expect(fill[0].getAttribute('aria-hidden')).toBe('true');
+      expect(fill[0].classList.contains('shade-first')).toBe(false); // 2 rows: the next one is unshaded, as row 3 would be
+      expect(copy.querySelector('.lines-box + .bottom')).not.toBeNull(); // the bottom block follows the stretched box
     }
+  });
+
+  it('after an odd number of rows the filler starts with a shaded row, carrying on the alternation', async () => {
+    api({ ...SNAPSHOT, labor: [SNAPSHOT.labor[0]] });
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const copy of copies()) {
+      expect(copy.querySelectorAll('table.lines tbody tr')).toHaveLength(1);
+      expect(copy.querySelector('.lines-box > .fill')?.classList.contains('shade-first')).toBe(true);
+    }
+  });
+
+  it('the approval box heading is one word per column, each a whole word', async () => {
+    api(SNAPSHOT);
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    const heads = Array.from(copies()[0].querySelectorAll('.approval-cols > span'), (e) => e.textContent);
+    expect(heads).toEqual([...text.APPROVAL_COLUMNS]);
   });
 
   it('a description wrapped on one side keeps the next lines level on both sides', async () => {
@@ -349,16 +371,5 @@ describe('BillPrint', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/sign in/i);
     await wait();
     expect(print).not.toHaveBeenCalled();
-  });
-});
-
-describe('blanksFor: blank rows fill a page to its budget, less FILL_GAP_ROWS', () => {
-  it('fills a short page, counts wrapped lines, and never goes below 0', () => {
-    expect(FILL_GAP_ROWS).toBe(5);
-    expect(blanksFor([1], 14)).toBe(8);
-    expect(blanksFor([1, 3, 1], 14)).toBe(4);
-    expect(blanksFor(Array(14).fill(1), 14)).toBe(0);
-    expect(blanksFor([], 14)).toBe(9);
-    expect(blanksFor([40], 14)).toBe(0);
   });
 });
