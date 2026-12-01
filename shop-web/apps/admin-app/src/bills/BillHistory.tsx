@@ -144,14 +144,14 @@ function Results({
           {rows.map((r) => (
             // a mouse can click anywhere on the row; the keyboard uses the row's Open button
             <tr key={r.key} className={r.key === openKey ? 'selected' : undefined} onClick={() => onOpen(r.key)}>
-              <td>{r.date}</td>
-              <td>
+              <td data-label="Date">{r.date}</td>
+              <td data-label="Invoice">
                 <OpenButton row={r} onOpen={() => onOpen(r.key)} />
               </td>
-              <td>{r.name}</td>
-              <td>{r.vehicle}</td>
-              <td>{r.plate}</td>
-              <td className="num">
+              <td data-label="Name">{r.name}</td>
+              <td data-label="Vehicle">{r.vehicle}</td>
+              <td data-label="Plate">{r.plate}</td>
+              <td className="num" data-label="Total">
                 {r.total === null ? (
                   <>
                     <span aria-hidden="true">—</span>
@@ -194,11 +194,13 @@ function DeletedBills() {
           <tbody>
             {notes.map((d) => (
               <tr key={d.invoice_no}>
-                <td>{d.invoice_no}</td>
-                <td>{when(d.deleted_at)}</td>
-                <td>{d.deleted_by}</td>
-                <td className="num">{money(d.total)}</td>
-                <td>{d.reason}</td>
+                <td data-label="Bill">{d.invoice_no}</td>
+                <td data-label="Deleted">{when(d.deleted_at)}</td>
+                <td data-label="By">{d.deleted_by}</td>
+                <td className="num" data-label="Total">
+                  {money(d.total)}
+                </td>
+                <td data-label="Reason">{d.reason}</td>
               </tr>
             ))}
           </tbody>

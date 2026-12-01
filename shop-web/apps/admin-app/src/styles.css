@@ -1,14 +1,56 @@
-/* The admin app: the same look as web/admin.html (system font, no web fonts), wide enough for the desk PC and
-   down to a 375 px phone. Under ~700 px the bill detail goes below the table. */
+/* The admin app: the same dark look as web/admin.html and web/tech.html (system font, no web fonts, the same
+   colours), wide enough for the desk PC and down to a 375 px phone. Under ~700 px the bill detail goes below the
+   table; under 600 px the bill tables become one card per bill. Text >= 4.5:1, borders and focus >= 3:1. The
+   printed bill (.bill-print, src/print/) stays black on white: its page gets the light values back below. */
 :root {
-  --bg: #f4f4f4;
+  color-scheme: dark;
+  --bg: #0f1419;
+  --surface: #1a2129;
+  --raised: #222b35;
+  --sunken: #0f1419;
+  --text: #e6edf3;
+  --muted: #9aa7b4;
+  --line: #2a3440;
+  --border-strong: #3d4a59;
+  --field: #6b7b8c;
+  --accent: #4c8dff;
+  --accent-text: #0b1220;
+  --link: #6ea8ff;
+  --hover: #263241;
+  --selected: #1d3357;
+  --error-bg: #3a1d1f;
+  --error: #ffb4ae;
+  --ok-bg: #13301d;
+  --ok: #7ee2a0;
+  --warn-bg: #3a2e0f;
+  --warn: #f2cc60;
+  --danger: #d1342f;
+  --focus: #4c8dff;
+}
+
+/* The bill print page: light, as on paper (print.css draws the bill itself; nothing here may tint it). */
+:root:has(.bill-print) {
+  color-scheme: light;
+}
+html:has(.bill-print),
+body:has(.bill-print) {
+  background: #fff;
+  color: #000;
+}
+.bill-print {
+  --bg: #fff;
   --surface: #fff;
-  --text: #222;
-  --muted: #555;
-  --line: #ccc;
+  --raised: #fff;
+  --sunken: #fff;
+  --text: #000;
+  --muted: #444;
+  --line: #000;
+  --border-strong: #888;
+  --field: #888;
   --accent: #1f5fbf;
   --accent-text: #fff;
-  --soft: #e4e4e4;
+  --link: #1f5fbf;
+  --hover: #f0f4fb;
   --selected: #dde8fa;
   --error-bg: #fde2e2;
   --error: #800;
@@ -16,6 +58,7 @@
   --ok: #145a26;
   --warn-bg: #fff3b0;
   --warn: #4a3a00;
+  --danger: #a11;
   --focus: #0b3d91;
 }
 
@@ -23,9 +66,17 @@
   box-sizing: border-box;
 }
 
+html {
+  background: var(--bg);
+}
 body {
   margin: 0;
-  font: 16px system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font:
+    16px/1.45 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   background: var(--bg);
   color: var(--text);
   -webkit-text-size-adjust: 100%;
@@ -49,16 +100,16 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--link);
 }
 
 button {
   font: inherit;
   min-height: 44px;
   padding: 8px 16px;
-  border: 1px solid #aaa;
-  border-radius: 8px;
-  background: var(--soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
   color: var(--text);
   cursor: pointer;
 }
@@ -66,13 +117,23 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  button:not(.primary):not(.danger):not(.link):hover {
+    background: var(--hover);
+  }
+  button.primary:hover,
+  button.danger:hover {
+    filter: brightness(1.1);
+  }
 }
 button.link {
   min-height: 0;
   padding: 4px 2px;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--link);
   text-decoration: underline;
 }
 button:disabled {
@@ -85,10 +146,13 @@ input {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
-  border: 1px solid #888;
-  border-radius: 8px;
-  background: #fff;
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  background: var(--sunken);
   color: var(--text);
+}
+input::placeholder {
+  color: var(--muted);
 }
 input[aria-invalid='true'] {
   border-color: var(--error);
@@ -111,15 +175,17 @@ label {
   align-items: center;
   padding: 10px 16px;
   background: var(--surface);
-  box-shadow: 0 1px 4px #0002;
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 2px 12px #0005;
 }
 .top .back {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   padding: 8px 16px;
-  border-radius: 8px;
-  background: var(--soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
   color: var(--text);
   text-decoration: none;
 }
@@ -132,7 +198,9 @@ label {
   list-style: none;
 }
 .top nav a {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 8px 2px;
 }
 .top nav a[aria-current='page'] {
@@ -193,7 +261,8 @@ h3 {
 .needs {
   margin-bottom: 20px;
   padding: 14px 16px;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--surface);
 }
 .cards {
@@ -207,8 +276,9 @@ h3 {
 .card {
   height: 100%;
   padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
 }
 .card .meta {
   margin: 0 0 8px;
@@ -250,7 +320,8 @@ h3 {
   gap: 10px 12px;
   align-items: start;
   padding: 12px 16px;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--surface);
 }
 .filters .note {
@@ -281,7 +352,8 @@ h3 {
 .detail {
   min-width: 0;
   padding: 12px 16px;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--surface);
 }
 .table-wrap {
@@ -299,8 +371,10 @@ td {
   vertical-align: top;
 }
 th {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 /* dates, bill numbers, plates and totals never break; names and vehicles wrap at spaces; on a phone the
    table scrolls sideways inside its box (its Open buttons take the keyboard there), never the page */
@@ -314,7 +388,7 @@ th {
   cursor: pointer;
 }
 .results tbody tr:hover {
-  background: #f0f4fb;
+  background: var(--hover);
 }
 .results tbody tr.selected {
   background: var(--selected);
@@ -406,15 +480,15 @@ th {
   margin: 0;
 }
 button.danger {
-  background: #a11;
-  border-color: #a11;
+  background: var(--danger);
+  border-color: var(--danger);
   color: #fff;
 }
 /* Delete bill's confirm box, under the bill's buttons */
 .confirm {
   flex-basis: 100%;
   padding: 12px 14px;
-  border: 2px solid #a11;
+  border: 2px solid var(--danger);
   border-radius: 10px;
   background: var(--surface);
 }
@@ -485,7 +559,8 @@ button.danger {
 }
 .coverage {
   padding: 12px 16px;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--surface);
 }
 .coverage p {
@@ -540,8 +615,68 @@ select {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
-  border: 1px solid #888;
-  border-radius: 8px;
-  background: #fff;
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  background: var(--sunken);
   color: var(--text);
+}
+
+/* phones: Search fills the width, and each bill (or deleted bill) is a card with its fields named */
+@media (max-width: 600px) {
+  main {
+    padding: 12px 12px 40px;
+  }
+  .filters .actions,
+  .filters .actions button {
+    width: 100%;
+  }
+  .table-wrap {
+    overflow-x: visible;
+  }
+  .results,
+  .results tbody,
+  .results tr,
+  .results td,
+  .notes,
+  .notes tbody,
+  .notes tr,
+  .notes td {
+    display: block;
+    width: 100%;
+  }
+  .results thead,
+  .notes thead {
+    display: none;
+  }
+  .results tr,
+  .notes tr {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--raised);
+  }
+  .results tbody tr.selected {
+    border-color: var(--accent);
+    background: var(--selected);
+  }
+  .results td,
+  .notes td {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 4px 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .results td[data-label]::before,
+  .notes td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--muted);
+    font-size: 14px;
+    text-align: left;
+  }
 }

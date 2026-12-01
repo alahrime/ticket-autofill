@@ -19,10 +19,12 @@ export function page(title: string, body: string): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${t}</title>
-<style>body{font:16px system-ui,sans-serif;margin:0;padding:40px 16px;background:#f4f4f4;color:#222;text-align:center}
-input,button,a.big{font:inherit;font-size:22px;padding:12px;border-radius:8px;width:100%;max-width:280px;box-sizing:border-box}
-input{border:1px solid #ccc;text-align:center;letter-spacing:4px;margin:12px 0} button,a.big{border:0;background:#1f5fbf;color:#fff}
-a.big{display:inline-block;margin:10px 0;text-decoration:none} p.err{color:#b00}</style></head><body>
+<style>:root{color-scheme:dark}body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:40px 16px;background:#0f1419;color:#e6edf3;text-align:center}
+input,button,a.big{font:inherit;font-size:22px;padding:12px;border-radius:10px;width:100%;max-width:280px;box-sizing:border-box}
+input{border:1px solid #6b7b8c;background:#0f1419;color:#e6edf3;text-align:center;letter-spacing:4px;margin:12px 0} input::placeholder{color:#9aa7b4}
+button,a.big{border:0;background:#4c8dff;color:#0b1220;font-weight:600}
+:focus-visible{outline:3px solid #4c8dff;outline-offset:2px}
+a.big{display:inline-block;margin:10px 0;text-decoration:none} p.err{color:#ffb4ae}</style></head><body>
 <h1>${t}</h1>
 ${body}
 </body></html>`;
