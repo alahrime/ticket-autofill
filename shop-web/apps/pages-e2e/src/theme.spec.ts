@@ -52,18 +52,16 @@ test('desk board at 375px: dark, no serious axe findings', async ({ browser }) =
   await page.goto('/admin');
   await expect(page.locator('#board .card').first()).toBeVisible();
   await dark(page);
-  // the top bar's buttons: one row that slides, with a fade at the right edge saying there is more
+  // the top bar: New ticket, Bill history and the menu in one row, nothing hidden off the side
   const bar = await page.locator('header .tools').evaluate((t) => {
-    const s = getComputedStyle(t);
     const shown = [...t.children].filter((c) => (c as HTMLElement).offsetParent !== null);
     return {
-      rows: new Set(shown.map((c) => Math.round(c.getBoundingClientRect().top))).size,
-      slides: t.scrollWidth > t.clientWidth,
-      snap: s.scrollSnapType.split(' ')[0], // "x" (proximity is the default, left out)
-      fade: (s.maskImage || s.getPropertyValue('-webkit-mask-image')).includes('linear-gradient'),
+      rows: new Set(shown.map((c) => Math.round(c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2))).size,
+      overflows: t.scrollWidth > t.clientWidth,
+      shown: shown.map((c) => (c.classList.contains('menu') ? c.querySelector('button')?.getAttribute('aria-label') : c.textContent?.trim())),
     };
   });
-  expect(bar).toEqual({ rows: 1, slides: true, snap: 'x', fade: true });
+  expect(bar).toEqual({ rows: 1, overflows: false, shown: ['New ticket', 'Bill history', 'Menu'] });
   await noSerious(page);
   await shot(page, 'desk-board', false); // the board holds every test's tickets: the first screenful
   await context.close();
@@ -107,11 +105,13 @@ test('Bill history at 375px: dark, each bill a card, no serious axe findings', a
   const results = page.getByRole('table', { name: /bills/i });
   await expect(results.getByRole('row', { name: /9000001/ })).toBeVisible();
   await dark(page);
-  const [display, label] = await results
-    .locator('tbody td')
+  // a card: the bill's number on top, its total in big type
+  const card = await results
+    .locator('tbody tr')
     .first()
-    .evaluate((td) => [getComputedStyle(td).display, getComputedStyle(td, '::before').content]);
-  expect([display, label]).toEqual(['flex', '"Date"']); // a card, its fields named
+    .evaluate((tr) => [getComputedStyle(tr).display, parseFloat(getComputedStyle((tr as HTMLTableRowElement).cells[5] as Element).fontSize)]);
+  expect(card[0]).toBe('grid');
+  expect(card[1]).toBeGreaterThanOrEqual(20);
   await noSerious(page);
   await shot(page, 'bill-history');
   await context.close();

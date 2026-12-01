@@ -22,7 +22,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{background:var(--bg)}
-body{font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
+body{font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:radial-gradient(1200px 500px at 10% -10%,#1b2a44 0,transparent 60%),var(--bg);background-attachment:fixed;color:var(--text);-webkit-text-size-adjust:100%}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 a{color:var(--link)}
 button{font:inherit;min-height:48px;padding:10px 18px;border:1px solid transparent;border-radius:10px;background:var(--accent);color:var(--on-accent);font-weight:600;cursor:pointer}
@@ -37,9 +37,27 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 input[readonly],textarea[readonly]{background:var(--raised);border-color:var(--border-strong)}
 textarea{min-height:80px;resize:vertical}
 label{display:block;font-size:14px;font-weight:500;color:var(--muted);margin-bottom:6px}
-header{position:sticky;top:0;z-index:5;display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:0 2px 12px #0005}
-header h1{font-size:21px;font-weight:700;letter-spacing:.01em;margin:0;flex:1}
-header .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{position:sticky;top:0;z-index:5;display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#1a2129e6;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);box-shadow:0 2px 16px #0006}
+header h1{font-size:22px;font-weight:750;letter-spacing:.01em;margin:0;flex:1}
+header .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+/* the two buttons the desk uses most: big and first; everything else is in the menu */
+svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+button,a.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.hero{min-height:52px;padding:12px 22px;font-size:18px;font-weight:700;background:linear-gradient(180deg,#6aa2ff,var(--accent));box-shadow:0 4px 14px #4c8dff40}
+a.btn.hero2{min-height:52px;padding:12px 22px;font-size:18px;font-weight:700;background:var(--selected);border-color:var(--accent);color:#cfe0ff}
+@media (hover:hover){a.btn.hero2:hover{background:#244170}}
+.back{min-height:44px;padding:8px 14px 8px 10px}
+.icon{min-width:52px;min-height:52px;padding:0}
+.icon svg{width:24px;height:24px}
+.menu{position:relative}
+.menu-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:7;display:flex;flex-direction:column;gap:8px;min-width:260px;padding:12px;background:var(--raised);border:1px solid var(--border-strong);border-radius:14px;box-shadow:0 12px 32px #000b}
+.menu-panel button,.menu-panel a.btn,.menu-panel form button{width:100%;justify-content:flex-start}
+.menu-panel #me{margin:0 4px 4px;font-size:14px;color:var(--muted)}
+.menu-panel #me:empty{display:none}
+@media (max-width:600px){
+  header .tools{width:100%}
+  header .tools>.hero,header .tools>a.btn.hero2{flex:1 1 0;padding:12px 10px}
+}
 #net{font-size:14px;color:var(--muted)}
 #net.bad{color:var(--danger-text);font-weight:600}
 a.btn{display:inline-flex;align-items:center;box-sizing:border-box;min-height:48px;padding:10px 18px;border-radius:10px;background:var(--raised);border:1px solid var(--border-strong);color:var(--text);text-decoration:none}
@@ -61,13 +79,17 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 #board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start}
 @media (max-width:700px){#board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:480px){#board{grid-template-columns:minmax(0,1fr)}}
-.col{background:var(--surface);border:1px solid var(--border);border-top:4px solid var(--muted);border-radius:var(--radius);padding:10px;min-height:120px}
-.col.working{border-top-color:var(--accent)}
-.col.review{border-top-color:var(--warn-text)}
-.col.approved{border-top-color:var(--ok)}
-.col h2{font-size:16px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin:2px 4px 10px;display:flex;justify-content:space-between}
-.card{display:block;width:100%;text-align:left;background:var(--raised);color:var(--text);font-weight:400;border-radius:10px;padding:12px;margin:0 0 8px;min-height:64px;border:1px solid var(--border-strong);box-shadow:none}
-@media (hover:hover){.card:hover{background:var(--hover);filter:none}}
+.col{--c:var(--muted);background:linear-gradient(180deg,#1f2832,var(--surface) 80px);border:1px solid var(--border);border-top:3px solid var(--c);border-radius:16px;padding:12px;min-height:120px;box-shadow:var(--shadow)}
+.col.working{--c:var(--accent)}
+.col.review{--c:var(--warn-text)}
+.col.approved{--c:var(--ok)}
+.col h2{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;margin:2px 4px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.col h2::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 22%,transparent);flex:none}
+.col h2>:first-child{flex:1}
+.col h2 .n,.col h2>:last-child{min-width:28px;padding:1px 9px;border-radius:999px;background:var(--raised);border:1px solid var(--border-strong);color:var(--text);font-size:14px;text-align:center;letter-spacing:0}
+.card{display:block;width:100%;text-align:left;background:var(--raised);color:var(--text);font-weight:400;border-radius:12px;padding:12px 14px;margin:0 0 10px;min-height:64px;border:1px solid var(--border-strong);box-shadow:0 1px 2px #0005;transition:transform .12s ease,box-shadow .12s ease,background .12s ease}
+@media (hover:hover){.card:hover{background:var(--hover);filter:none;transform:translateY(-1px);box-shadow:0 6px 18px #0007}}
+@media (prefers-reduced-motion:reduce){.card{transition:none}.card:hover{transform:none}}
 .card .name{font-weight:600;display:block;overflow-wrap:anywhere}
 .card .car{display:block;font-size:15px;color:var(--muted);overflow-wrap:anywhere}
 .card .meta{display:block;margin-top:4px;overflow-wrap:anywhere}
@@ -81,8 +103,9 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 .grid .wide{grid-column:1/-1}
 .ferr{color:var(--danger-text);font-size:14px;margin-top:4px}
 .fwarn{color:var(--warn-text);font-size:14px;margin-top:4px}
-.box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:0 0 16px;box-shadow:var(--shadow)}
-.box h2{font-size:18px;font-weight:700;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.box{background:linear-gradient(180deg,#1f2832,var(--surface) 64px);border:1px solid var(--border);border-radius:16px;padding:18px;margin:0 0 18px;box-shadow:var(--shadow)}
+.box h2.title{font-size:21px;text-transform:none;letter-spacing:0;color:var(--text)}
+.box h2{font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--border)}
 .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
 .actions .spacer{flex:1}
 #saved{color:var(--ok-text);font-weight:600}
@@ -158,18 +181,15 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 .drow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border)}
 .drow .dinfo{flex:1;min-width:200px;overflow-wrap:anywhere}
 .drow .dinfo span{display:block}
-/* phones: the top bar keeps to one title row with its buttons in a row that slides sideways (the page never does);
-   a line's boxes each take their own row with the name above; buttons fill the width */
+/* phones: the top bar keeps to one title row, then New ticket and Bill history side by side with the menu (the
+   page never scrolls sideways); a line's boxes each take their own row with the name above; buttons fill the width */
 @media (max-width:600px){
   body{font-size:16px}
   header{padding:8px 12px;gap:6px 10px}
   header h1{font-size:19px}
-  /* one row that slides; the right edge fades out to show there is more, and the row ends with room past the fade */
-  header .tools{flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;padding:0 40px 2px 0;scrollbar-width:none;
-    scroll-snap-type:x proximity;scroll-padding-left:0;
-    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
-  header .tools::-webkit-scrollbar{display:none}
-  header .tools>*{flex:none;scroll-snap-align:start}
+  header .tools{flex-basis:100%;flex-wrap:nowrap}
+  header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap}
+  header .tools>.menu{flex:none}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
   .actions>button{flex:1 1 140px}
@@ -198,17 +218,22 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 @media (max-width:640px){.users .c-created,.users .c-role{display:none}.users .role-inline{display:block}}
 </style></head><body>
 <header>
+ <button type="button" id="btnBoard" class="light back" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Back to board</button>
  <h1 id="title">Desk</h1>
  <span id="net" role="status" aria-live="polite"></span>
- <span id="me"></span>
  <div class="tools">
- <button type="button" id="btnNew">New ticket</button>
- <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
- <button type="button" id="btnDeleted" class="light">Deleted</button>
- <a href="/bills" id="linkBills" class="btn" hidden>Bill history</a>
- <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
- <button type="button" id="btnBoard" class="light" hidden>Back to board</button>
- <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
+  <button type="button" id="btnNew" class="hero"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New ticket</button>
+  <a href="/bills" id="linkBills" class="btn hero2" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v18l-2.5-2-2.5 2-2.5-2L7 21z"/><path d="M10 8h4M10 12h4"/></svg>Bill history</a>
+  <div class="menu">
+   <button type="button" id="btnMenu" class="light icon" aria-expanded="false" aria-controls="menuPanel" aria-label="Menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+   <div id="menuPanel" class="menu-panel" hidden>
+    <p id="me"></p>
+    <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
+    <button type="button" id="btnDeleted" class="light">Deleted</button>
+    <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
+    <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
+   </div>
+  </div>
  </div>
 </header>
 <main>
@@ -824,8 +849,8 @@ function loadTicket(t) {
   parts.push(el("div", {id: "unsaved", class: "msg note", hidden: true}));
 
   parts.push(el("div", {class: "box"},
-    t.id ? el("h2", {}, el("span", {text: (fullName(t) || "Ticket") + " — " + vehicle(t)}),
-      el("span", {class: "status " + t.status, text: t.status})) : el("h2", {text: "New ticket"}),
+    t.id ? el("h2", {class: "title"}, el("span", {text: (fullName(t) || "Ticket") + " — " + vehicle(t)}),
+      el("span", {class: "status " + t.status, text: t.status})) : el("h2", {class: "title", text: "New ticket"}),
     el("div", {class: "meta", text: t.id ? "#" + t.id + (t.created ? " · opened " + age(t.created) + " ago" : "")
       : "Type the customer, the car, the technician and every part and labor charge. " +
         (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")})));
@@ -1913,7 +1938,15 @@ async function newFromHash() {
   S.dirty = true;  // typed in for the desk: leaving asks first
   (v.querySelector("#t-odometer") || v.querySelector("#t-first")).focus();
 }
-function fromHash() { fixFromHash(); newFromHash(); }
+// /admin#new, #users, #deleted (the admin app's header and menu link here): that screen, taken once
+function pageFromHash() {
+  const go = {"#new": newTicket, "#users": showUsers, "#deleted": showDeleted}[location.hash];
+  if (!go) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
+  go();
+}
+function fromHash() { fixFromHash(); newFromHash(); pageFromHash(); }
 
 /* ---------- delete, and the Deleted list ---------- */
 
@@ -2339,6 +2372,18 @@ async function loadUpkeep() {
 }
 
 /* ---------- start ---------- */
+
+// The ☰ menu: opens under its button; Escape, a click outside it, or picking something closes it
+function menu(open) {
+  $("menuPanel").hidden = !open;
+  $("btnMenu").setAttribute("aria-expanded", String(open));
+}
+$("btnMenu").addEventListener("click", () => menu($("menuPanel").hidden));
+$("menuPanel").addEventListener("click", ev => { if (ev.target.closest("button:not([type=submit]),a")) menu(false); });
+document.addEventListener("click", ev => { if (!$("menuPanel").hidden && !ev.target.closest(".menu")) menu(false); });
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && !$("menuPanel").hidden) { menu(false); $("btnMenu").focus(); }
+});
 
 $("btnNew").addEventListener("click", newTicket);
 $("btnUsers").addEventListener("click", showUsers);

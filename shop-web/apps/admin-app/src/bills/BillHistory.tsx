@@ -275,6 +275,15 @@ export function BillHistory() {
     setFocusDetail(focus);
     setQuery({ open: key });
   };
+  // the other filters fold away under the invoice bar: open on a wide screen, and whenever one is set
+  const filterKey = NAMES.map((n) => query.get(n) ?? '').join('|');
+  const anyFilter = filterKey.replace(/\|/g, '') !== '';
+  const [more, setMore] = useState(() => anyFilter || (window.matchMedia?.('(min-width: 701px)')?.matches ?? true));
+  const [seenFilters, setSeenFilters] = useState(filterKey);
+  if (seenFilters !== filterKey) {
+    setSeenFilters(filterKey);
+    if (anyFilter) setMore(true);
+  }
   const goTo = (n: number): void => setQuery({ page: n > 1 ? String(n) : null }, { push: true });
 
   return (
@@ -285,7 +294,10 @@ export function BillHistory() {
       <NeedsBill onOpen={(key) => open(key)} />
       <section className="search" aria-label="Search">
         <InvoiceSearch query={query} onFind={find} />
-        <Filters query={query} onSearch={search} />
+        <details className="more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
+          <summary>Search by tag, name, phone, VIN or dates</summary>
+          <Filters query={query} onSearch={search} />
+        </details>
       </section>
       <div className={openKey ? 'split open' : 'split'}>
         <section className="list" aria-labelledby={resultsId}>

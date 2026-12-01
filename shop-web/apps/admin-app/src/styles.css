@@ -77,7 +77,10 @@ body {
     'Segoe UI',
     Roboto,
     sans-serif;
-  background: var(--bg);
+  background:
+    radial-gradient(1200px 500px at 10% -10%, #1b2a44 0, transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--text);
   -webkit-text-size-adjust: 100%;
 }
@@ -164,14 +167,24 @@ label {
   margin-bottom: 4px;
 }
 
-/* header */
+/* header: as on the desk (web/admin.html) */
+svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .top {
   position: sticky;
   top: 0;
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 10px 12px;
   align-items: center;
   padding: 10px 16px;
   background: var(--surface);
@@ -179,12 +192,19 @@ label {
 }
 /* the app's header only (the printed bill has a .top of its own) */
 .top:not(.bill-print *) {
+  justify-content: space-between;
+  background: #1a2129e6;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
-  box-shadow: 0 2px 12px #0005;
+  box-shadow: 0 2px 16px #0006;
 }
+a.btn,
 .top .back {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 44px;
   padding: 8px 16px;
   border: 1px solid var(--border-strong);
@@ -192,26 +212,105 @@ label {
   background: var(--raised);
   color: var(--text);
   text-decoration: none;
+  font-weight: 500;
 }
-.top ul {
+.top .back {
+  padding-left: 10px;
+}
+.top .tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: 10px;
+  align-items: center;
 }
-.top nav a {
+a.btn.hero,
+a.btn.hero2 {
+  min-height: 52px;
+  padding: 12px 22px;
+  font-size: 18px;
+  font-weight: 700;
+}
+a.btn.hero {
+  border-color: transparent;
+  background: linear-gradient(180deg, #6aa2ff, var(--accent));
+  color: var(--accent-text);
+  box-shadow: 0 4px 14px #4c8dff40;
+}
+a.btn.hero2 {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: #cfe0ff;
+}
+a.btn.hero2[aria-current='page'] {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+@media (hover: hover) {
+  a.btn:hover,
+  .top .back:hover {
+    background: var(--hover);
+  }
+  a.btn.hero:hover {
+    filter: brightness(1.1);
+    background: linear-gradient(180deg, #6aa2ff, var(--accent));
+  }
+  a.btn.hero2:hover {
+    background: #244170;
+  }
+}
+button.icon {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 8px 2px;
+  justify-content: center;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
 }
-.top nav a[aria-current='page'] {
-  color: var(--text);
-  font-weight: 600;
-  text-decoration: none;
-  border-bottom: 3px solid var(--accent);
+button.icon svg {
+  width: 24px;
+  height: 24px;
+}
+.menu {
+  position: relative;
+}
+.menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 260px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: 0 12px 32px #000b;
+}
+.menu-panel[hidden] {
+  display: none;
+}
+.menu-panel a.btn,
+.menu-panel button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+.menu-panel a.btn[aria-current='page'] {
+  border-color: var(--accent);
+}
+.menu-panel form {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .top .tools {
+    width: 100%;
+  }
+  .top .tools > a.btn.hero,
+  .top .tools > a.btn.hero2 {
+    flex: 1 1 0;
+    padding: 12px 10px;
+  }
 }
 
 main {
@@ -264,10 +363,12 @@ h3 {
 /* needs a bill */
 .needs {
   margin-bottom: 20px;
-  padding: 14px 16px;
+  padding: 16px 18px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-left: 4px solid var(--warn);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1f2832, var(--surface) 64px);
+  box-shadow: 0 1px 2px #0006, 0 4px 16px #0003;
 }
 .cards {
   display: grid;
@@ -323,21 +424,68 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1d2c45, var(--surface));
+  box-shadow: 0 4px 16px #0004;
+}
+.invoice-search label {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
 }
 .invoice-search input {
   flex: 1 1 12em;
-  max-width: 20em;
+  max-width: 24em;
+  min-height: 48px;
+  font-size: 18px;
+  letter-spacing: 0.03em;
+}
+.invoice-search button {
+  min-height: 48px;
+  padding: 8px 22px;
 }
 .filters {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
   gap: 10px 12px;
   align-items: start;
-  padding: 12px 16px;
+  padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface);
+}
+/* the other filters fold away under the invoice bar (open on a wide screen, or when one is set) */
+details.more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 2px;
+  color: var(--link);
+  cursor: pointer;
+  list-style: none;
+}
+details.more > summary::-webkit-details-marker {
+  display: none;
+}
+details.more > summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+details.more[open] > summary::before {
+  transform: rotate(45deg);
+}
+details.more[open] > summary {
+  margin-bottom: 8px;
 }
 .filters .note {
   display: block;
@@ -366,10 +514,11 @@ h3 {
 .list,
 .detail {
   min-width: 0;
-  padding: 12px 16px;
+  padding: 16px 18px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1f2832, var(--surface) 64px);
+  box-shadow: 0 1px 2px #0006, 0 4px 16px #0003;
 }
 .table-wrap {
   overflow-x: auto;
@@ -405,6 +554,13 @@ th:not(.bill-print *) {
 }
 .results tbody tr {
   cursor: pointer;
+}
+.results td {
+  padding: 10px 8px;
+}
+.results td.num {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .results tbody tr:hover {
   background: var(--hover);
@@ -697,5 +853,67 @@ select {
     color: var(--muted);
     font-size: 14px;
     text-align: left;
+  }
+  .invoice-search label {
+    flex-basis: 100%;
+  }
+  .invoice-search input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  /* a bill: its number and date on top, the name, then the car and plate, the total in big type */
+  .results tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    box-shadow: 0 1px 2px #0005;
+  }
+  .results td {
+    display: block;
+    padding: 0;
+    text-align: left;
+  }
+  .results td[data-label]::before {
+    display: none;
+  }
+  .results td:nth-child(2) {
+    grid-area: 1 / 1;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .results td:nth-child(2) button.link {
+    font-size: 18px;
+    font-weight: 700;
+    text-align: left;
+  }
+  .results td:nth-child(1) {
+    grid-area: 1 / 2;
+    color: var(--muted);
+    font-size: 14px;
+    text-align: right;
+    align-self: center;
+  }
+  .results td:nth-child(3) {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .results td:nth-child(4) {
+    grid-area: 3 / 1;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .results td:nth-child(5) {
+    grid-area: 3 / 2;
+    color: var(--muted);
+    font-size: 15px;
+    text-align: right;
+  }
+  .results td:nth-child(6) {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+    font-size: 20px;
+    text-align: right;
   }
 }

@@ -15,7 +15,7 @@ test('Bill history: search, both sides, link a ticket that needs its bill, no ax
   await page.getByRole('link', { name: 'Bill history' }).click();
   await expect(page).toHaveURL(/\/bills$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Bill history' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Back to tickets' })).toHaveAttribute('href', '/admin');
+  await expect(page.getByRole('link', { name: 'Back to board' })).toHaveAttribute('href', '/admin');
 
   // search by tag: the filter lands in the URL
   await page.getByLabel('Tag').fill('XKS-4827');

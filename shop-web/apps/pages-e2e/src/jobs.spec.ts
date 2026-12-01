@@ -19,10 +19,11 @@ test('Job mapping: accept 2 proposed groups, coverage goes up, no axe violations
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/admin');
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('link', { name: 'Job mapping' }).click();
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Job mapping' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Back to tickets' })).toHaveAttribute('href', '/admin');
+  await expect(page.getByRole('link', { name: 'Back to board' })).toHaveAttribute('href', '/admin');
 
   const before = await linesPercent(page);
   const accepts = page.getByRole('button', { name: 'Accept', exact: true });

@@ -15,7 +15,7 @@ test('print page: a bill that does not load says so, prints nothing, no axe viol
   });
   await page.goto('/bills/9000010/print');
   await expect(page.getByRole('alert')).toContainText('Bill 9000010 could not be loaded');
-  await expect(page.getByRole('link', { name: 'Back to tickets' })).toHaveCount(0); // a bare page: no app header
+  await expect(page.getByRole('link', { name: 'Back to board' })).toHaveCount(0); // a bare page: no app header
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { printed: number }).printed)).toBe(0);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);

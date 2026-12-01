@@ -44,6 +44,8 @@ test('admin delete with deposit warning', async ({ page }) => {
   await expect(page.locator('#board')).toBeVisible();
   await expect(page.locator('#board .card', { hasText: t.last })).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Menu' }).click();
+
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   const row = page.locator('#delList .drow', { hasText: t.last });
   await expect(row).toContainText('from Waiting');
@@ -63,6 +65,7 @@ test('admin delete without a deposit: 14 days, and the purge date', async ({ pag
   await expect(dlg).not.toContainText('deposits');
   await dlg.getByRole('button', { name: 'Delete' }).click();
   await expect(page.locator('#flash')).toContainText(`Deleted ticket #${t.id}`);
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   const row = page.locator('#delList .drow', { hasText: t.last });
   const on = new Date();
@@ -91,6 +94,7 @@ test('admin page at 375 px: no sideways scroll, modal open', async ({ page }) =>
   expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Back to board' }).click();
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   expect(await scrollsSideways(page)).toBe(false);
 });
@@ -101,6 +105,7 @@ test('no kiosk', async ({ page }) => {
   await expect(page.locator('a[href="/checkin"]')).toHaveCount(0);
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.goto('/admin');
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Technicians & admins' }).click();
   await expect(page.locator('#viewUsers')).toBeVisible();
   await expect(page.locator('body')).not.toContainText('Check-in iPad');
@@ -149,6 +154,7 @@ test('restore 404 for a purged ticket: This ticket is gone.', async ({ page }) =
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.locator('#flash')).toContainText(`Deleted ticket #${t.id}`);
   await page.route(`**/api/tickets/${t.id}/restore`, (route) => route.fulfill(reply('no such ticket')));
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   await page.getByRole('button', { name: `Restore ticket #${t.id}` }).click();
   await expect(page.locator('#delErr')).toHaveText('This ticket is gone.');
@@ -158,6 +164,7 @@ test('Deleted list on a server without deleting: Not available on this server.',
   await signIn(page.context().request, 'admin', 'Owner Test');
   // the real TS server first: its probe (a restore of ticket 0) gets "no such ticket", so the list shows
   await page.goto('/admin');
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   await expect(page.locator('#delList .drow, #delList .empty').first()).toBeVisible();
   await expect(page.locator('#delErr')).toBeHidden();
@@ -167,6 +174,7 @@ test('Deleted list on a server without deleting: Not available on this server.',
   );
   await page.route('**/api/tickets/0/restore', (r) => r.fulfill(reply('not found')));
   await page.reload();
+  await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Deleted', exact: true }).click();
   await expect(page.locator('#delErr')).toHaveText('Not available on this server.');
   await expect(page.locator('#delList')).not.toContainText('No deleted tickets.');

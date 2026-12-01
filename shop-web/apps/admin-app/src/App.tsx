@@ -1,6 +1,7 @@
-// The admin app's shell: the header (back to the tickets board, the app's pages) and the page for
+// The admin app's shell: the header (AppHeader: back to the board, New ticket, Bill history, the menu) and the page for
 // location.pathname. /bills, /jobs and /bills/<no>/print are served by the shop server to a signed-in admin only.
 // The print page is bare (no header): it is what goes to the printer.
+import { AppHeader } from './AppHeader';
 import { BillHistory } from './bills/BillHistory';
 import { JobMapping } from './jobs/JobMapping';
 import { useDocumentTitle } from './lib/useDocumentTitle';
@@ -28,22 +29,7 @@ function Shell({ path }: { path: string }) {
 
   return (
     <>
-      <header className="top">
-        <a className="back" href="/admin">
-          Back to tickets
-        </a>
-        <nav aria-label="Admin app">
-          <ul>
-            {PAGES.map((p) => (
-              <li key={p.path}>
-                <a href={p.path} aria-current={p.path === path ? 'page' : undefined}>
-                  {p.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </header>
+      <AppHeader path={path} />
       <main>
         <h1>{title}</h1>
         <Page />

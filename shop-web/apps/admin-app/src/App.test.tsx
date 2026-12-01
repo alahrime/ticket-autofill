@@ -1,4 +1,5 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { mockFetch, renderWithClient } from './test-utils';
@@ -6,14 +7,41 @@ import { mockFetch, renderWithClient } from './test-utils';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('App', () => {
-  it('routes /bills to Bill history, with Back to tickets in the header', async () => {
+  it('routes /bills to Bill history, with Back to board, New ticket and Bill history in the header', async () => {
     mockFetch((_m, url) => (url === '/api/needs-bill' ? [200, { tickets: [] }] : [200, { rows: [], total: 0, page: 1, per_page: 50 }]));
     window.history.replaceState(null, '', '/bills');
     renderWithClient(<App />);
     expect(screen.getByRole('heading', { level: 1, name: 'Bill history' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to tickets' })).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('link', { name: 'Back to board' })).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('link', { name: 'New ticket' })).toHaveAttribute('href', '/admin#new');
     expect(screen.getByRole('link', { name: 'Bill history' })).toHaveAttribute('aria-current', 'page');
     expect(document.title).toBe('Bill history - Shop admin');
+  });
+
+  it('the menu holds the rest: opens and closes with its button, Escape or a click outside', async () => {
+    const user = userEvent.setup();
+    mockFetch((_m, url) => (url === '/api/needs-bill' ? [200, { tickets: [] }] : [200, { rows: [], total: 0, page: 1, per_page: 50 }]));
+    window.history.replaceState(null, '', '/bills');
+    renderWithClient(<App />);
+    const button = screen.getByRole('button', { name: 'Menu' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Job mapping' })).not.toBeInTheDocument();
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    const panel = document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
+    const links = within(panel).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
+    expect(links).toEqual([
+      ['Job mapping', '/jobs'],
+      ['Technicians & admins', '/admin#users'],
+      ['Deleted', '/admin#deleted'],
+    ]);
+    expect(within(panel).getByRole('button', { name: 'Sign out' }).closest('form')).toHaveAttribute('action', '/logout');
+    await user.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await user.click(screen.getByRole('heading', { level: 1 }));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('routes /jobs to the job mapping placeholder', () => {
@@ -29,7 +57,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/bills/9000010/print?noprint=1');
     renderWithClient(<App />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded/i);
-    expect(screen.queryByRole('link', { name: 'Back to tickets' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Back to board' })).not.toBeInTheDocument();
     expect(screen.queryByRole('banner')).not.toBeInTheDocument();
   });
 
