@@ -1,6 +1,15 @@
 # Handoff — ticket-autofill
 
-**Updated:** 2026-11-29. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+**Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+
+## UI fixes: entry box, Technician, dark theme, print bottom — LIVE (2026-12-01)
+- **Desk lines:** "Add part"/"Add labor" open one entry box; "Add to bill" or Enter appends the line and closes it (no new empty line). A typed but unadded entry blocks save, send, bill, approve & print, fix-save, mark filled and deposits (`entryInTheWay()` in web/admin.html).
+- **Wording:** "mechanic" is "Technician" everywhere the owner sees.
+- **Names-only technicians:** `technicianNames` in the git-ignored `shop-settings.json` (now Edgar, Abdella), merged after accounts in GET /api/mechanics. Read at startup: restart with `start-shop.bat` after a change.
+- **Dark theme:** admin, tech, sign-in pages and admin-app; the printed bill stays light (`:not(.bill-print *)`).
+- **Print:** approval box heading on one line; the bottom block is pinned to the foot of each 8.9in sheet; 14 lines per sheet.
+- **Live:** main 6ab5e0b + this note, built, `start-shop.bat`; 401 locally and through the tunnel, 1 cloudflared.
+- **Not proven:** no real iPhone/WebKit check. Owner to print a short bill from the phone (Double-sided off, Letter).
 
 ## iPhone-safe bill print — LIVE (2026-11-29)
 - **Why:** the owner's iPhone print preview showed iOS Safari ignores `@page` margins (about 0.6in sides/top plus its own URL/date footer, ~7.25 x 9.3in usable), so text wrapped more and the signature box spilled onto page 2 of each copy. Desktop Chrome also printed the page title and URL.
