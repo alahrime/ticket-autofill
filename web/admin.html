@@ -16,7 +16,7 @@
   --ok:#3fb950;--ok-text:#7ee2a0;--ok-bg:#13301d;
   --warn:#d29922;--warn-text:#f2cc60;--warn-bg:#3a2e0f;
   --danger:#d1342f;--danger-text:#ffb4ae;--danger-bg:#3a1d1f;
-  --part-bg:#1d3357;--part-text:#a8c8ff;--labor-bg:#43290d;--labor-text:#ffc98a;
+  --part:#2bb3a3;--part-bg:#0f3330;--part-text:#7fe0d4;--part-tint:#2bb3a314;--labor:#e3a33b;--labor-bg:#3d2a0e;--labor-text:#ffd08a;--labor-tint:#e3a33b14;
   --radius:12px;--shadow:0 1px 2px #0006,0 4px 16px #0003;
 }
 *{box-sizing:border-box}
@@ -87,7 +87,7 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 .actions .spacer{flex:1}
 #saved{color:var(--ok-text);font-weight:600}
 .status{display:inline-block;padding:3px 10px;border-radius:12px;background:var(--border-strong);color:var(--text);font-size:14px;font-weight:600;margin-left:8px;vertical-align:middle}
-.status.working{background:var(--selected);color:var(--part-text)}
+.status.working{background:var(--selected);color:#a8c8ff}
 .status.review{background:var(--warn-bg);color:var(--warn-text)}
 .status.approved{background:var(--ok-bg);color:var(--ok-text)}
 /* lines */
@@ -103,6 +103,15 @@ col.c-del{width:56px}
 .kind{display:inline-block;margin:0 0 4px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
 .kind.part{background:var(--part-bg);color:var(--part-text)}
 .kind.labor{background:var(--labor-bg);color:var(--labor-text)}
+/* Part is teal, Labor amber: the Add buttons, the entry box and every row (a stripe and a faint tint) */
+#btnAdd-part{background:var(--part-bg);color:var(--part-text);border-color:var(--part);font-weight:600}
+#btnAdd-labor{background:var(--labor-bg);color:var(--labor-text);border-color:var(--labor);font-weight:600}
+.line-entry.k-part{border-color:var(--part)}
+.line-entry.k-labor{border-color:var(--labor)}
+table.lines tr.k-part td{background:var(--part-tint)}
+table.lines tr.k-labor td{background:var(--labor-tint)}
+table.lines tr.k-part td:first-child{box-shadow:inset 4px 0 var(--part)}
+table.lines tr.k-labor td:first-child{box-shadow:inset 4px 0 var(--labor)}
 td .x{min-width:48px;padding:10px;background:var(--raised);border-color:var(--border-strong);color:var(--danger-text)}
 .code{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 input.n{margin-top:6px;font-style:italic}
@@ -137,7 +146,7 @@ input.pin{-webkit-text-security:disc}
 .users .btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .users .btns button{min-height:44px;padding:8px 12px;font-size:15px}
 .users tr.off td:not(:last-child){color:var(--muted)}
-.you{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:var(--part-bg);color:var(--part-text);font-size:13px}
+.you{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:var(--selected);color:#a8c8ff;font-size:13px}
 .onoff{display:inline-block;padding:2px 10px;border-radius:10px;font-size:14px;background:var(--ok-bg);color:var(--ok-text)}
 .onoff.no{background:var(--raised);color:var(--muted)}
 .hint{font-size:14px;color:var(--muted);margin-top:4px}
@@ -170,8 +179,9 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   table.lines,table.lines tbody,table.lines tr,table.lines td{display:block;width:100%}
   table.lines colgroup,table.lines thead{display:none}
   table.lines tr{padding:12px;margin:0 0 10px;border:1px solid var(--border);border-radius:10px;background:var(--raised)}
-  table.lines tr.k-part{border-left:4px solid var(--part-text)}
-  table.lines tr.k-labor{border-left:4px solid var(--labor-text)}
+  table.lines tr.k-part{border-left:4px solid var(--part);background:var(--part-tint)}
+  table.lines tr.k-labor{border-left:4px solid var(--labor);background:var(--labor-tint)}
+  table.lines tr.k-part td,table.lines tr.k-labor td{background:none;box-shadow:none}
   table.lines td{padding:4px 0}
   table.lines td:empty{display:none}
   table.lines td.num{text-align:left}

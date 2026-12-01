@@ -16,7 +16,7 @@
   --ok:#3fb950;--ok-text:#7ee2a0;--ok-bg:#13301d;
   --warn:#d29922;--warn-text:#f2cc60;--warn-bg:#3a2e0f;
   --danger:#d1342f;--danger-text:#ffb4ae;--danger-bg:#3a1d1f;
-  --part-bg:#1d3357;--part-text:#a8c8ff;--labor-bg:#43290d;--labor-text:#ffc98a;
+  --part:#2bb3a3;--part-bg:#0f3330;--part-text:#7fe0d4;--part-tint:#2bb3a314;--labor:#e3a33b;--labor-bg:#3d2a0e;--labor-text:#ffd08a;--labor-tint:#e3a33b14;
   --radius:12px;
 }
 *{box-sizing:border-box}
@@ -85,8 +85,13 @@ label input,label textarea,label+.cb input{margin-top:6px}
 .line .kind{display:inline-block;margin:0 0 4px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
 .line .kind.part{background:var(--part-bg);color:var(--part-text)}
 .line .kind.labor{background:var(--labor-bg);color:var(--labor-text)}
-.line.part{border-left:4px solid var(--part-text)}
-.line.labor{border-left:4px solid var(--labor-text)}
+.line.part{border-left:4px solid var(--part);background:linear-gradient(var(--part-tint),var(--part-tint)),var(--surface)}
+.line.labor{border-left:4px solid var(--labor);background:linear-gradient(var(--labor-tint),var(--labor-tint)),var(--surface)}
+/* Part is teal, Labor amber: the Add buttons and the line form match the cards */
+#addpart{background:var(--part-bg);color:var(--part-text);border-color:var(--part)}
+#addlabor{background:var(--labor-bg);color:var(--labor-text);border-color:var(--labor)}
+#lineform.k-part{border-color:var(--part)}
+#lineform.k-labor{border-color:var(--labor)}
 .line .det{color:var(--muted)}
 .line .acts{display:flex;gap:8px;margin-top:10px}
 .line .acts button{flex:1}
@@ -917,6 +922,8 @@ function openForm(mode, ln, parent) {
   formStart = formValues();
   code = ln ? ln.code || "" : "";
   hintDesc = ln ? ln.desc : "";
+  $("lineform").classList.toggle("k-part", mode === "part");
+  $("lineform").classList.toggle("k-labor", mode !== "part");
   for (const e of document.querySelectorAll(".partonly")) e.hidden = mode !== "part";
   for (const e of document.querySelectorAll(".laboronly")) e.hidden = mode !== "labor";
   $("hints").replaceChildren();
