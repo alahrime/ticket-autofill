@@ -260,7 +260,7 @@ async function brokenWords(page: Page): Promise<string[]> {
   });
 }
 
-for (const n of [1, 5, PAGE_ROWS]) {
+for (const n of [1, 5, 10, PAGE_ROWS]) {
   test(`a ${n}-line bill: the sheet is filled out (8.9in, at most the 9.2in budget), the bottom block at its foot (desktop and iPhone widths)`, async ({ page }) => {
     await openBill(page, real(n));
     const copy = page.locator('.copy').first();
@@ -274,7 +274,7 @@ for (const n of [1, 5, PAGE_ROWS]) {
         expect(s.height).toBeLessThanOrEqual(SHEET_MAX_IN);
         expect(s.height).toBeGreaterThan(FILLED_IN - 0.02); // filled out, inset included
         // a short bill is exactly the filled height, leaving the iPhone its slack; a full page may be taller
-        if (n <= 5) expect(s.height).toBeLessThanOrEqual(FILLED_IN + 0.01);
+        if (n <= 10) expect(s.height).toBeLessThanOrEqual(FILLED_IN + 0.01);
         expect(Math.abs(s.gap)).toBeLessThanOrEqual(0.1); // the totals and signature at the foot of the sheet
       }
     }
@@ -312,6 +312,8 @@ test('the approval box heading fits its box, each word whole, on desktop and iPh
       .first()
       .evaluate((p) => ({
         fits: p.scrollWidth <= p.clientWidth,
+        // what the row leaves beside its words and their least gaps, in points: room for a wider font
+        spare: ((p.clientWidth - Array.from(p.children, (w) => w.getBoundingClientRect().width).reduce((a, b) => a + b, 0) - (p.children.length - 1) * parseFloat(getComputedStyle(p).columnGap)) * 72) / 96,
         words: Array.from(p.children, (w) => {
           const range = document.createRange();
           range.selectNodeContents(w);
@@ -321,6 +323,7 @@ test('the approval box heading fits its box, each word whole, on desktop and iPh
         }),
       }));
     expect(heading.fits).toBe(true);
+    expect(heading.spare).toBeGreaterThanOrEqual(10);
     expect(heading.words).toEqual(['DATE', 'TIME', 'PHONE', 'APPROVED', 'AMOUNT'].map((text) => ({ text, boxes: 1, inside: true })));
     expect(await brokenWords(page)).toEqual([]);
   }

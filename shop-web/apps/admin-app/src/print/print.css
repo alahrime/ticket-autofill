@@ -358,10 +358,17 @@
   line-height: 1.3;
 }
 
+/* the approval box's five headings on one row, never wrapped: spread over the box (space-between), at least
+   0.03in apart. Its side padding is a little narrower than a .box's, so the row has room to spare (~18pt in
+   Chromium) for a font that sets a little wider (iOS) without reaching the box's edge. */
+.bill-print .approval.box {
+  padding-inline: 0.08in;
+}
+
 .bill-print .approval-cols {
   display: flex;
   justify-content: space-between;
-  gap: 0.06in;
+  gap: 0.03in;
   font-weight: bold;
   font-size: 7pt;
   letter-spacing: 0;
