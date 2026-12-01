@@ -23,7 +23,8 @@ export const PARTS_DESC_IN = 1.77;
  * The tallest a sheet may be, its top inset included: iOS Safari ignores @page's margins and keeps about 0.6in at
  * the top and 1.1in at the foot for its own footer (measured on the owner's iPhone print preview), leaving about
  * 9.3in; 9.2in fits inside that. In Chrome (@page margin 0, print.css) it leaves 1.8in free at the foot of the
- * 11in page, so a printer that can't print near the bottom edge fits it too.
+ * 11in page, so a printer that can't print near the bottom edge fits it too. Every sheet is this tall on paper
+ * (print.css .sheet min-height): its lines box stretches over what the lines leave, the bottom block at its foot.
  */
 export const PAGE_IN = 9.2;
 /**
@@ -36,7 +37,7 @@ export const PAGE_IN = 9.2;
  */
 export const INSET_IN = 0.4;
 export const ROW_IN = 0.2;
-export const BOTTOM_IN = 3.05; // measured 3.03in in Chromium on the 7.2in sheet, with any amounts (the totals' track is fixed: print.css)
+export const BOTTOM_IN = 3.05; // measured 3.03in in Chromium on the 7.2in sheet, with any amounts (the totals' track is fixed: print.css); 2.76in since the approval column was widened, kept as cautious as it was
 export const MIN_ROWS = 3;
 
 /**
@@ -46,7 +47,7 @@ export const MIN_ROWS = 3;
 const TEXT_COL_IN = 4.5; // the shop name, address and contact lines, left of the 2.4in logo box (4.6in measured)
 const CUST_VAL_IN = 1.1; // a customer value, right of its label (1.59in measured; kept as cautious as it was)
 const VEH_WIDE_VAL_IN = 3.0; // Year / Make / Model's value (3.39in measured)
-const VEH_LEFT_VAL_IN = 0.85; // License, Mechanic (0.86in measured, beside "Mechanic")
+const VEH_LEFT_VAL_IN = 0.8; // License, Technician (0.8in measured, beside "Technician"; it was 0.86in beside "Mechanic")
 const VEH_RIGHT_VAL_IN = 1.65; // Odometer, VIN (2.18in measured)
 const TITLE_LINE_IN = 0.34;
 const SMALL_LINE_IN = 0.18; // 10pt at line-height 1.3
@@ -131,7 +132,7 @@ export type HeaderText = {
   contactLine: string;
   /** Name, phone. */
   customer: string[];
-  /** Year / Make / Model, then License, Mechanic (left column), then Odometer, VIN (right column). */
+  /** Year / Make / Model, then License, Technician (the `mechanic` field; left column), then Odometer, VIN (right column). */
   vehicle: string[];
 };
 

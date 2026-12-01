@@ -218,17 +218,110 @@ test('iPhone margins: a 20-line bill takes 2 sheets a copy, each a page, the bot
   }
 });
 
-for (const n of [1, 5, 10, PAGE_ROWS]) {
-  test(`a ${n}-line bill is filled with blank rows: the totals sit near the foot, the sheet keeps its spare`, async ({ page }) => {
-    await openBill(page, real(n));
-    const copy = page.locator('.copy').first();
-    await expect(copy.locator('.lines tbody tr:not(.blank)')).toHaveCount(n);
-    if (n <= 5) expect(await copy.locator('.lines tbody tr.blank').count()).toBeGreaterThan(0);
-    const h = (await tallestSheet(page)) - INSET_IN; // the bill itself, below its top inset
-    if (n <= 5) expect(h).toBeGreaterThan(7.0); // the totals sit in the lower part of the page
-    if (n <= 10) expect(h).toBeLessThanOrEqual(7.5); // FILL_GAP_ROWS (1in) kept free in the 9.2in budget: room for an iPhone's heavier wrapping
+/**
+ * Laid out for paper at a page width (inches), every sheet: its height, and how far its bottom block (or, on a
+ * sheet that continues, its "Continued on the next page") ends above the sheet's usable bottom (its top + PAGE_IN).
+ */
+async function feet(page: Page, widthIn: number): Promise<Array<{ height: number; gap: number; last: boolean }>> {
+  await page.emulateMedia({ media: 'print' });
+  await page.setViewportSize({ width: Math.round(widthIn * 96), height: Math.round(11 * 96) });
+  return page.locator('.sheet').evaluateAll((sheets, budget) =>
+    sheets.map((s) => {
+      const r = s.getBoundingClientRect();
+      const foot = (s.querySelector('.bottom') ?? s.querySelector('.more')) as Element;
+      return { height: r.height / 96, gap: budget - (foot.getBoundingClientRect().bottom - r.top) / 96, last: !!s.querySelector('.bottom') };
+    }),
+  SHEET_MAX_IN);
+}
+
+/** Every word in the first sheet that the browser broke over two lines (a range over it has more than one box). */
+async function brokenWords(page: Page): Promise<string[]> {
+  return page.locator('.sheet').first().evaluate((sheet) => {
+    const out: string[] = [];
+    const walk = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const t = n.textContent ?? '';
+      for (const m of t.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        const tops = new Set(Array.from(range.getClientRects(), (b) => Math.round(b.top)));
+        if (tops.size > 1) out.push(m[0]);
+      }
+    }
+    return out;
   });
 }
+
+for (const n of [1, 5, PAGE_ROWS]) {
+  test(`a ${n}-line bill: the sheet fills the page budget, the bottom block at its foot (desktop and iPhone widths)`, async ({ page }) => {
+    await openBill(page, real(n));
+    const copy = page.locator('.copy').first();
+    await expect(copy.locator('.lines tbody tr')).toHaveCount(n); // only its own rows: the lines box stretches instead
+    await expect(copy.locator('.lines-box > .fill')).toHaveCount(1);
+    for (const width of [8.5, 7.25]) {
+      const sheets = await feet(page, width);
+      expect(sheets).toHaveLength(2);
+      for (const s of sheets) {
+        expect(s.last).toBe(true);
+        expect(s.height).toBeLessThanOrEqual(SHEET_MAX_IN);
+        expect(s.height).toBeGreaterThan(SHEET_MAX_IN - 0.02); // as tall as the budget, inset included
+        expect(Math.abs(s.gap)).toBeLessThanOrEqual(0.1); // the totals and signature at the foot of the page
+      }
+    }
+    // the filler under the lines is ruled like them: its split rule lines up with the table's
+    const [split, rule] = await copy
+      .locator('.sheet')
+      .first()
+      .evaluate((s) => {
+        const th = (s.querySelector('th.split') as Element).getBoundingClientRect();
+        const fill = s.querySelector('.fill') as Element;
+        return [th.right, fill.getBoundingClientRect().right - 3.75 * 96];
+      });
+    expect(Math.abs(split - rule)).toBeLessThanOrEqual(1);
+  });
+}
+
+test(`${PAGE_ROWS + 1} lines: both sheets of a copy fill the budget, "Continued" at the foot of the first, the bottom block at the foot of the last`, async ({ page }) => {
+  await openBill(page, real(PAGE_ROWS + 1));
+  const sheets = await feet(page, 8.5);
+  expect(sheets.map((s) => s.last)).toEqual([false, true, false, true]);
+  for (const s of sheets) {
+    expect(s.height).toBeLessThanOrEqual(SHEET_MAX_IN);
+    expect(Math.abs(s.gap)).toBeLessThanOrEqual(0.1);
+  }
+});
+
+test('the approval box heading fits its box, each word whole, on desktop and iPhone widths; no word on the sheet is broken', async ({ page }) => {
+  await openBill(page, real(2));
+  for (const width of [8.5, 7.25]) {
+    await page.emulateMedia({ media: 'print' });
+    await page.setViewportSize({ width: Math.round(width * 96), height: Math.round(11 * 96) });
+    const heading = await page
+      .locator('.approval-cols')
+      .first()
+      .evaluate((p) => ({
+        fits: p.scrollWidth <= p.clientWidth,
+        words: Array.from(p.children, (w) => {
+          const range = document.createRange();
+          range.selectNodeContents(w);
+          const box = w.getBoundingClientRect();
+          const outer = p.getBoundingClientRect();
+          return { text: w.textContent, boxes: range.getClientRects().length, inside: box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 };
+        }),
+      }));
+    expect(heading.fits).toBe(true);
+    expect(heading.words).toEqual(['DATE', 'TIME', 'PHONE', 'APPROVED', 'AMOUNT'].map((text) => ({ text, boxes: 1, inside: true })));
+    expect(await brokenWords(page)).toEqual([]);
+  }
+});
+
+test('the vehicle box says Technician, never Mechanic', async ({ page }) => {
+  await openBill(page, real(1));
+  await expect(page.locator('dt', { hasText: /^Technician$/ })).toHaveCount(2);
+  await expect(page.getByText('AL FIXIT').first()).toBeVisible();
+  expect(await page.locator('.bill-print').innerText()).not.toMatch(/mechanic/i);
+});
 
 /** The PDF's page sizes ([w, h] in points), one per page. */
 const pdfSizes = (pdf: Buffer): string[] => pdf.toString('latin1').match(/\/MediaBox\s*\[[^\]]*\]/g) ?? [];
@@ -479,3 +572,4 @@ test('the bill itself has no axe violations: a short bill, and a 40-line bill', 
   await expect(page.getByText(/^Page 2 of \d+$/).first()).toBeVisible();
   await noViolations(page);
 });
+
