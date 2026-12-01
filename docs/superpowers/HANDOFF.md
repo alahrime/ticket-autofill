@@ -2,6 +2,12 @@
 
 **Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Invoice search, new bill for a past customer, Part/Labor colours — LIVE (2026-12-01)
+- **Invoice # bar** on Bill history (`?invoice=`, part of the number, InvoMax's or ours); it and the other filters clear each other.
+- **"New bill for this customer"** on a bill's detail -> `/admin#new-from=<key>` -> GET `/api/invoices/{key}/new-ticket` (admin) -> a new, unsaved ticket with first, last, phone, plate, year, make, model. From our ticket, else InvoMax (`splitVehicle`: 2-digit years up to next year are 20xx; ~150 old bills with no first/last put the whole name in Last).
+- **Colours:** Part teal (`--part`), Labor amber (`--labor`) on the Add buttons, entry box, row stripe + tint, phone cards. App accent blue is no longer Part's colour.
+- **Live:** main 7f426e0 + this note, built, `start-shop.bat`; 401 locally and through the tunnel. Not tried on real data in the browser.
+
 ## Line notes and new hours — LIVE (2026-12-01)
 - **Line note:** each part or labor line has an optional `note` (max 200, spaces squashed), stored and returned only when set. Desk: "Note (optional)" in the entry box and on saved rows; phone: Note in the line form, shown on the card. Printed in italics as "Note: ..." on its own row(s) under the line (part row if the line has a part, else labor row), counted by paginate. The Python fallback (`tickets.py from_dict`) skips the key.
 - **Hours:** `shop.hours` in the git-ignored `shop-settings.json` is now "MON–FRI 8:00 AM – 7:00 PM, SAT 9:00 AM – 3:00 PM". Bills snapshot it at approval, so older bills reprint with the old hours. Same 2 header lines as before.
