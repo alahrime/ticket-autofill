@@ -384,6 +384,7 @@ describe('config', () => {
       app: join('C:\\shop', 'shop-web', 'apps', 'admin-app', 'dist'),
       ownBilling: false,
       shopInfo: { name: '', address: [], phone: '', hours: '' },
+      technicianNames: [],
     });
     expect(loadConfig({}).port).toBe(8081);
     expect(readFileSync(join(loadConfig({}).root, 'shop.py'), 'utf8')).toContain('HOST, PORT');

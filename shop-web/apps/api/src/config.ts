@@ -24,6 +24,11 @@ export type Config = {
   ownBilling: boolean;
   /** The shop's details for the bill header (`"shop"` in shop-settings.json); all empty until set. */
   shopInfo: ShopInfo;
+  /**
+   * Technicians with no sign-in account (`"technicianNames"` in shop-settings.json): offered on the desk's
+   * Technician list and accepted on a ticket, after the accounts. Default [].
+   */
+  technicianNames: string[];
 };
 
 export type ShopInfo = { name: string; address: string[]; phone: string; hours: string };
@@ -31,7 +36,7 @@ export type ShopInfo = { name: string; address: string[]; phone: string; hours: 
 /** Where InvoMax keeps its files on the shop PC unless shop-settings.json or INVOMAX_DIR says otherwise. */
 export const DEFAULT_INVOMAX_DIR = String.raw`C:\hunni\files`;
 
-type Settings = { invomaxDir: string | null; backupTargets: string[]; ownBilling: boolean; shopInfo: ShopInfo };
+type Settings = { invomaxDir: string | null; backupTargets: string[]; ownBilling: boolean; shopInfo: ShopInfo; technicianNames: string[] };
 
 /** Shop strings print on every bill: short, one line, no control characters. */
 const SHOP_TEXT_MAX = 80;
@@ -39,6 +44,13 @@ const SHOP_ADDRESS_MAX = 5;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1f\x7f]/;
 const isText = (x: unknown): x is string => typeof x === 'string' && x.length <= SHOP_TEXT_MAX && !CONTROL.test(x);
+/** A names-only technician: 1-40 characters once trimmed, no control characters. */
+const TECH_NAME_MAX = 40;
+const techName = (x: unknown): string | null => {
+  if (typeof x !== 'string' || CONTROL.test(x)) return null;
+  const t = x.trim();
+  return t.length >= 1 && [...t].length <= TECH_NAME_MAX ? t : null;
+};
 
 /**
  * shop-settings.json: missing -> defaults; unreadable JSON or not an object -> defaults and one warning (the server
@@ -51,12 +63,14 @@ function settings(file: string): Settings {
     backupTargets: [],
     ownBilling: false,
     shopInfo: { name: '', address: [], phone: '', hours: '' },
+    technicianNames: [],
   };
   const warn = (bad: string): void =>
     console.warn(
       `shop-settings.json is not valid (${bad}); using the defaults for it. Expected: invomaxDir: text or null, ` +
         'backupTargets: list of text, ownBilling: true or false, ' +
-        `shop: {name, address (up to ${SHOP_ADDRESS_MAX} lines), phone, hours} (each up to ${SHOP_TEXT_MAX} characters, one line).`,
+        `shop: {name, address (up to ${SHOP_ADDRESS_MAX} lines), phone, hours} (each up to ${SHOP_TEXT_MAX} characters, one line), ` +
+        `technicianNames: list of names (each 1-${TECH_NAME_MAX} characters, one line).`,
     );
   if (!existsSync(file)) return defaults;
   let o: Record<string, unknown>;
@@ -97,6 +111,24 @@ function settings(file: string): Settings {
       out.shopInfo = { name, address: [...address], phone, hours };
     } else bad.push('shop');
   }
+
+  const techs = o['technicianNames'];
+  if (techs === undefined) {
+    // default
+  } else if (Array.isArray(techs)) {
+    // each name on its own: a bad one is dropped (and warned about), the good ones are kept, the first spelling wins
+    const seen = new Set<string>();
+    for (const x of techs) {
+      const n = techName(x);
+      if (n === null) continue;
+      const key = n.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.technicianNames.push(n);
+      }
+    }
+    if (techs.some((x) => techName(x) === null)) bad.push('technicianNames');
+  } else bad.push('technicianNames');
 
   if (bad.length > 0) warn(bad.join(', '));
   return out;
@@ -147,5 +179,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     app: join(root, 'shop-web', 'apps', 'admin-app', 'dist'),
     ownBilling: set.ownBilling,
     shopInfo: set.shopInfo,
+    technicianNames: set.technicianNames,
   };
 }

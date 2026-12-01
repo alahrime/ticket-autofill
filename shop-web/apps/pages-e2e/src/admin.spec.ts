@@ -171,3 +171,18 @@ test('Deleted list on a server without deleting: Not available on this server.',
   await expect(page.locator('#delErr')).toHaveText('Not available on this server.');
   await expect(page.locator('#delList')).not.toContainText('No deleted tickets.');
 });
+
+test('a names-only technician from shop-settings.json is on the Technician list and saves on a ticket', async ({ page }) => {
+  const t = await deskWithTicket(page, false);
+  const sel = page.getByLabel('Technician', { exact: true });
+  const options = await sel.locator('option').allTextContents();
+  expect(options.filter((o) => o === 'TEST TECH ONE')).toHaveLength(1);
+  expect(options.filter((o) => o.toLowerCase() === 'al fixit')).toEqual(['Al Fixit']); // the account, once
+  expect(options.indexOf('TEST TECH ONE')).toBeGreaterThan(options.indexOf('Bo Wrench')); // after the accounts
+  await sel.selectOption('TEST TECH ONE');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  const r = await page.context().request.get(`/api/tickets/${t.id}`);
+  expect(((await r.json()) as Ticket).mechanic).toBe('TEST TECH ONE');
+  await expect(page.getByLabel('Technician', { exact: true })).toHaveValue('TEST TECH ONE');
+});

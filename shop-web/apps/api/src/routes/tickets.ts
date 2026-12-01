@@ -54,13 +54,24 @@ const pyLen = (s: string): number => [...s].length;
 const same = (a: unknown, b: unknown): boolean =>
   casefold(squash(a)) === casefold(squash(b));
 
-/** The active mechanic account `name` names, in the account's spelling; undefined if none. */
+/**
+ * The technicians the desk can pick: the active mechanic accounts' names, then the names-only technicians of
+ * shop-settings.json (`technicianNames`) that no account already has (case and spaces ignored).
+ */
+export function technicianChoices(accounts: Accounts, namesOnly: readonly string[] = []): string[] {
+  const names = accounts.list('mechanic', true).map((u) => u.name);
+  for (const n of namesOnly) if (!names.some((m) => same(m, n))) names.push(n);
+  return names;
+}
+
+/** The active mechanic account (or names-only technician) `name` names, in its own spelling; undefined if none. */
 const activeMechanic = (
   accounts: Accounts,
   name: unknown,
+  namesOnly: readonly string[] = [],
 ): string | undefined =>
   typeof name === 'string'
-    ? accounts.list('mechanic', true).find((u) => same(u.name, name))?.name
+    ? technicianChoices(accounts, namesOnly).find((n) => same(n, name))
     : undefined;
 
 /**
@@ -71,16 +82,17 @@ export function mechanicNamed(
   accounts: Accounts,
   name: unknown,
   keep = '',
+  namesOnly: readonly string[] = [],
 ): string {
   if (typeof name === 'string' && keep && same(name, keep)) return keep;
-  const found = activeMechanic(accounts, name);
+  const found = activeMechanic(accounts, name, namesOnly);
   if (found === undefined)
     throw new Invalid({ mechanic: 'pick a technician from the list' });
   return found;
 }
 
 /** A status move's checks (shop.py move()): the mechanic only accepts and finishes, as themselves. */
-function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body): void {
+function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body, namesOnly: readonly string[]): void {
   const to = d['to'];
   const note = d['note'] as unknown;
   let mechanic: unknown = d['mechanic'];
@@ -98,7 +110,7 @@ function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body): void {
     mechanic = s.name; // accepting: always as themselves
   } else if (t.status === 'waiting' && to === 'working') {
     // the desk accepting for a mechanic: an active account
-    mechanic = activeMechanic(accounts, mechanic);
+    mechanic = activeMechanic(accounts, mechanic, namesOnly);
     if (mechanic === undefined)
       throw new BadInput('pick a technician from the list');
   }
@@ -133,7 +145,8 @@ function changeTicket(
   id: number,
   change: Change,
 ): void {
-  const { store, accounts, ownBills } = depsOf(req);
+  const { store, accounts, ownBills, config } = depsOf(req);
+  const namesOnly = config.technicianNames;
   const s = sessionIn(res);
   const role = s.role as keyof typeof WHO;
   const d: Body = { ...(req.body as Body) };
@@ -152,12 +165,12 @@ function changeTicket(
   )
     return void res.status(403).json({ error: 'not allowed' }); // someone else's job (or waiting: only accepting it)
   if (s.role === 'admin' && change === 'edit' && !deleted && Object.hasOwn(d, 'mechanic'))
-    d['mechanic'] = mechanicNamed(accounts, d['mechanic'], t.mechanic); // an active account, or left as it is
+    d['mechanic'] = mechanicNamed(accounts, d['mechanic'], t.mechanic, namesOnly); // an active account, or left as it is
   try {
     if (deleted && (change === 'edit' || change === 'move'))
       throw new Refused("can't change a deleted ticket"); // restore it first
     if (t.version !== version) throw new Stale(t); // edit the copy the device saw, or not at all
-    if (change === 'move') moveTicket(accounts, s, t, d);
+    if (change === 'move') moveTicket(accounts, s, t, d, namesOnly);
     else if (change === 'edit') edit(t, d, WHO[role]);
     else if (change === 'delete') {
       // our own bill is an issued invoice: deleting its ticket would drop it from Bill history (own billing on or off)
@@ -236,7 +249,8 @@ export function ticketRoutes(): Router {
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
   r.post('/api/tickets', signedIn('admin', 'mechanic'), jsonBody, validRequest, (req, res) => {
-    const { store, accounts } = depsOf(req);
+    const { store, accounts, config } = depsOf(req);
+    const namesOnly = config.technicianNames;
     const s = sessionIn(res);
     const body = req.body as Body;
     let d: Body;
@@ -254,7 +268,7 @@ export function ticketRoutes(): Router {
         d['mechanic'] === ''
       )
         delete d['mechanic']; // not assigned yet
-      else d['mechanic'] = mechanicNamed(accounts, d['mechanic']);
+      else d['mechanic'] = mechanicNamed(accounts, d['mechanic'], '', namesOnly);
     }
     // the page sends one per new ticket; the same one again (its reply got lost) is that ticket
     const tok = body['token'];

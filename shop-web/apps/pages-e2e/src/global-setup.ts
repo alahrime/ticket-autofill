@@ -129,8 +129,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       ],
     }),
   );
-  // The USB target: a folder in the temp root, never a real drive; the backups stay in <root>/backups.
-  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ backupTargets: [join(root, 'usb-stick')] }));
+  // The USB target: a folder in the temp root, never a real drive; the backups stay in <root>/backups. Two
+  // names-only technicians: one new, one an account already has (listed once).
+  writeFileSync(
+    join(root, 'shop-settings.json'),
+    JSON.stringify({ backupTargets: [join(root, 'usb-stick')], technicianNames: ['TEST TECH ONE', ' al fixit '] }),
+  );
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), INVOMAX_DIR: invomax };
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {

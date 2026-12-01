@@ -105,3 +105,38 @@ describe('ownBilling and shop in shop-settings.json', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('technicianNames in shop-settings.json', () => {
+  it('defaults to none, with no warning', () => {
+    expect(load().technicianNames).toEqual([]);
+    settings({ ownBilling: true });
+    expect(load().technicianNames).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the names trimmed, in order, once each (case ignored)', () => {
+    settings({ technicianNames: ['  TEST TECH ONE ', 'TEST TECH TWO', 'test tech one', 'X'.repeat(40)] });
+    expect(load().technicianNames).toEqual(['TEST TECH ONE', 'TEST TECH TWO', 'X'.repeat(40)]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('drops a bad name, keeps the rest, and warns once naming the key', () => {
+    settings({ ownBilling: true, technicianNames: ['TEST TECH ONE', '', '   ', 'X'.repeat(41), 'TEST\nTECH', 'TEST\u0007TECH', 7, null, 'TEST TECH TWO'] });
+    const c = load();
+    expect(c.technicianNames).toEqual(['TEST TECH ONE', 'TEST TECH TWO']);
+    expect(c.ownBilling).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('technicianNames');
+  });
+
+  it.each([
+    ['text', 'TEST TECH ONE'],
+    ['an object', { name: 'TEST TECH ONE' }],
+    ['null', null],
+  ])('as %s: none, and one warning', (_why, v) => {
+    settings({ technicianNames: v });
+    expect(load().technicianNames).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('technicianNames');
+  });
+});

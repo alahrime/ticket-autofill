@@ -3,6 +3,7 @@
 import { Router } from 'express';
 import { checkNewSecret, Locked, LoginFailed } from '../accounts';
 import { BadInput } from '../errors';
+import { technicianChoices } from './tickets';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
@@ -16,7 +17,8 @@ export function userRoutes(): Router {
   const admin = signedIn('admin');
 
   r.get('/api/mechanics', admin, (req, res) => {
-    res.json({ mechanics: depsOf(req).accounts.list('mechanic', true).map((u) => u.name) });
+    const { accounts, config } = depsOf(req);
+    res.json({ mechanics: technicianChoices(accounts, config.technicianNames) }); // accounts, then names-only technicians
   });
   r.get('/api/users', admin, (req, res) => {
     res.json({ users: depsOf(req).accounts.list() });

@@ -124,7 +124,7 @@ export function ownBillRoutes(): Router {
   });
 
   r.post('/api/own-bills/:no/fix', ownBilling, admin, validNo, jsonBody, validRequest, (req, res) => {
-    const { ownBills, store, accounts } = depsOf(req);
+    const { ownBills, store, accounts, config } = depsOf(req);
     const no = String(req.params['no']);
     const d = req.body as Body;
     const v = version(d['version']);
@@ -134,7 +134,7 @@ export function ownBillRoutes(): Router {
     const got = ownBills.latest(no);
     if (!got) throw new NotFound('no such bill');
     if (Object.hasOwn(f, 'mechanic'))
-      f['mechanic'] = mechanicNamed(accounts, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? ''); // as the edit route
+      f['mechanic'] = mechanicNamed(accounts, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? '', config.technicianNames); // as the edit route
     try {
       res.json(inDollars(ownBills.fix(no, f, v, byOf(res), new Date())));
     } catch (e) {
