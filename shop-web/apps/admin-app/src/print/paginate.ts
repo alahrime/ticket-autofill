@@ -23,8 +23,9 @@ export const PARTS_DESC_IN = 1.77;
  * The tallest a sheet may be, its top inset included: iOS Safari ignores @page's margins and keeps about 0.6in at
  * the top and 1.1in at the foot for its own footer (measured on the owner's iPhone print preview), leaving about
  * 9.3in; 9.2in fits inside that. In Chrome (@page margin 0, print.css) it leaves 1.8in free at the foot of the
- * 11in page, so a printer that can't print near the bottom edge fits it too. Every sheet is this tall on paper
- * (print.css .sheet min-height): its lines box stretches over what the lines leave, the bottom block at its foot.
+ * 11in page, so a printer that can't print near the bottom edge fits it too. On paper every sheet is at least 8.9in
+ * tall (print.css .sheet min-height, 0.3in under this, slack for the iPhone): its lines box stretches over what the
+ * lines leave, the bottom block at its foot; a full page's lines can make it up to this tall.
  */
 export const PAGE_IN = 9.2;
 /**

@@ -240,11 +240,11 @@ const weightOf = (p: Pair): number =>
 type SheetProps = { bill: BillSnapshot; page: number; pages: number; pairs: Pair[]; scale: number };
 
 /**
- * One paper page, as tall as the page budget (PAGE_IN, print.css .sheet): its header, its lines, and the lines box
- * stretched to fill the rest, ruled and shaded like the rows above it (.fill), so the bottom block (on the last
- * page) or "Continued on the next page" sits at the foot of the page (the owner's call). The rows themselves never
- * take more than the budget (pageBudget), so the stretch only ever takes up spare paper; on an iPhone that wraps a
- * little more it is simply shorter.
+ * One paper page, at least 8.9in tall on paper (print.css .sheet; at most the PAGE_IN budget): its header, its
+ * lines, and the lines box stretched to fill the rest, ruled and shaded like the rows above it (.fill), so the
+ * bottom block (on the last page) or "Continued on the next page" sits at the foot of the page (the owner's call).
+ * The rows themselves never take more than the budget (pageBudget), so the stretch only ever takes up spare paper;
+ * on an iPhone that wraps a little more it is simply shorter.
  */
 function Sheet({ bill, page, pages, pairs, scale }: SheetProps) {
   const last = page === pages;
