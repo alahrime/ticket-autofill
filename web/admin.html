@@ -151,9 +151,12 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   body{font-size:16px}
   header{padding:8px 12px;gap:6px 10px}
   header h1{font-size:19px}
-  header .tools{flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+  /* one row that slides; the right edge fades out to show there is more, and the row ends with room past the fade */
+  header .tools{flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;padding:0 40px 2px 0;scrollbar-width:none;
+    scroll-snap-type:x proximity;scroll-padding-left:0;
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
   header .tools::-webkit-scrollbar{display:none}
-  header .tools>*{flex:none}
+  header .tools>*{flex:none;scroll-snap-align:start}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
   .actions>button{flex:1 1 140px}
@@ -904,8 +907,7 @@ function loadTicket(t) {
 
   v.replaceChildren(...parts);
   if (dep) setDepForm(dep);
-  v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox, #tEntry")) markDirty(); }) : null;  // deposits save on their own;
-                                                                                    // the entry box's line, once added
+  v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox")) markDirty(); }) : null;  // deposits save on their own
   $("title").textContent = fix ? "Fix bill #" + S.fix.no : t.id ? "Ticket #" + t.id : "New ticket";
   if (ed) recalc();
   if (S.ownBilling && t.status === "filled" && t.id && !own && !S.billAsked.has(t.id)) askBillOf(t);
@@ -1073,6 +1075,15 @@ function entryTyped() {
 }
 function asideTyped() { return depTyped() || entryTyped(); }
 
+// Every action that saves, sends, moves, bills or fix-saves the ticket asks this first: a line still in the entry box
+// isn't on the bill yet, so nothing goes until it's added or cancelled. true (and the box marked) when it's in the way.
+function entryInTheWay() {
+  if (!entryTyped()) return false;
+  $("tEntryErr").textContent = "Add this line to the bill, or Cancel it, first.";
+  $("tEntry").querySelector(".d").focus();
+  return true;
+}
+
 /* ---------- suggested prices: the shop's own history, for a picked code (the desk can always change them) ---------- */
 
 // Basis -> "2017–2021 HONDA HR-V", "HONDA HR-V, any year", "any HONDA", "all vehicles"
@@ -1220,6 +1231,8 @@ function depTyped() {
 // change(deposits) -> the list to store. The desk's unsaved typing on an editable ticket goes in the same save;
 // deposits alone that meet a newer copy (a mechanic's line, say) go again once on it. Returns {t, withEdits} or null.
 async function saveDeposits(change) {
+  clearTicketErrors();
+  if (entryInTheWay()) return null;  // the deposit saves the ticket's typing too: the box's line first
   const t = S.cur, withEdits = S.dirty && editable(t);
   const body = withEdits ? {...readForm(), deposits: change(t.deposits || [])} : {version: t.version, deposits: change(t.deposits || [])};
   clearTicketErrors();
@@ -1267,8 +1280,9 @@ function readForm() {
   return body;
 }
 
-// A row left completely empty (no description, no price or labor): not a line, so Save leaves it out
-function blankRow(tr) { return ![".d", ".p", ".l"].some(c => boxVal(tr, c).trim()); }
+// A new row (never saved) left completely empty (no description, no price or labor): not a line, so Save leaves it
+// out. A saved line cleared stays a line, and gets the usual error: Remove line is the way to delete one.
+function blankRow(tr) { return !Number(tr.dataset.id) && ![".d", ".p", ".l"].some(c => boxVal(tr, c).trim()); }
 
 // Every line needs its charge: a Part line its price (0 is fine), a Labor line its labor. A blank one is marked and
 // focused, and nothing is sent: a line with neither a price nor a labor charge is never saved.
@@ -1424,11 +1438,7 @@ let savedTimer = 0;
 async function save(quiet) {
   if (!S.cur || !editable(S.cur)) return S.cur;
   clearTicketErrors();
-  if (entryTyped()) {  // a line still in the entry box isn't on the bill yet: never dropped silently
-    $("tEntryErr").textContent = "Add this line to the bill, or Cancel it, first.";
-    $("tEntry").querySelector(".d").focus();
-    return null;
-  }
+  if (entryInTheWay()) return null;  // a line still in the entry box isn't on the bill yet: never dropped silently
   if (!linesCharged()) return null;
   const body = readForm();
   if (!S.cur.id) { delete body.version; body.token = S.cur.token; }  // new: created as typed, lines and all
@@ -1447,6 +1457,7 @@ async function save(quiet) {
 }
 
 async function move(to, note) {
+  if (entryInTheWay()) return null;
   let t = S.cur;
   if (S.dirty || !t.id) {  // keep the desk's fixes (or make the new ticket): save first, then move with the new version
     t = await save(true);
@@ -1460,6 +1471,8 @@ async function move(to, note) {
 }
 
 async function sendBack() {
+  clearTicketErrors();
+  if (entryInTheWay()) return;
   const mech = $("t-mechanic");
   if (!(mech ? mech.value : S.cur.mechanic).trim()) {
     tError("Pick the technician first — the ticket goes back to them.");
@@ -1479,6 +1492,7 @@ async function sendBack() {
 function readyToBill() {
   const v = $("viewTicket"), mech = v.querySelector("#t-mechanic");
   clearTicketErrors();
+  if (entryInTheWay()) return false;
   if (!(mech && mech.value.trim())) {
     v.querySelector('.ferr[data-for="mechanic"]').textContent = "Pick the technician who did the work.";
     mech.focus();
@@ -1498,6 +1512,8 @@ async function approve() {  // Send to InvoMax: onto the shop PC's Ready for Inv
 }
 
 async function markFilled() {
+  clearTicketErrors();
+  if (entryInTheWay()) return;
   if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure the bill on the shop PC has the same prices."
                         : "Mark this ticket as billed on the shop PC?") + " It leaves the board.")) return;
   const t = await move("filled");

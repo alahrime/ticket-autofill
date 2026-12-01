@@ -172,12 +172,10 @@ test('Cancel closes the entry box and adds nothing', async ({ page }) => {
   await expect(addBtn(page, 'part')).toBeFocused();
   await expect(addBtn(page, 'labor')).toBeVisible();
   await expect(page.locator('#tTotal')).toHaveText('$0.00');
-  page.on('dialog', () => {
-    throw new Error('nothing was changed: no question on leaving');
-  });
-  await page.getByRole('button', { name: 'Back to board' }).click();
-  await expect(page.locator('#board')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click(); // saving after Cancel: still no line
+  await expect(page.locator('#saved')).toHaveText('Saved.');
   expect((await stored(page, t.id)).lines).toEqual([]);
+  await expect(rows(page)).toHaveCount(0);
 });
 
 test('the entry box checks its line as the phone does, and adds nothing until it is right', async ({ page }) => {
@@ -223,16 +221,12 @@ test('Save with a line still in the entry box says so and sends nothing', async 
   expect((await stored(page, t.id)).version).toBe(before.version);
 });
 
-test('a row left completely empty is ignored on Save', async ({ page }) => {
-  const t = await openTicket(page, {
-    lines: [
-      { desc: 'TEST PADS', qty: 1, price: '12.50', labor: null },
-      { desc: 'TEST LABOR', qty: 1, price: null, labor: '40.00' },
-    ],
-  });
+test('a new row left completely empty is ignored on Save', async ({ page }) => {
+  const t = await openTicket(page, { lines: [{ desc: 'TEST LABOR', qty: 1, price: null, labor: '40.00' }] });
+  await addLine(page, 'part', 'TEST PADS', '12.50');
   await expect(rows(page)).toHaveCount(2);
-  await rows(page).nth(0).locator('.d').fill('');
-  await rows(page).nth(0).locator('.p').fill('');
+  await last(page).locator('.d').fill(''); // the new (never saved) row, emptied
+  await last(page).locator('.p').fill('');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#saved')).toHaveText('Saved.');
   await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('');
@@ -240,6 +234,40 @@ test('a row left completely empty is ignored on Save', async ({ page }) => {
   expect(after.lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([['TEST LABOR', 1, null, 40]]);
   await expect(rows(page)).toHaveCount(1);
   await expect(page.locator('#tTotal')).toHaveText('$40.00');
+});
+
+test('a saved line cleared completely is not deleted silently: Save shows the line error, Remove line deletes it', async ({ page }) => {
+  const t = await openTicket(page, {
+    lines: [
+      { desc: 'TEST PADS', qty: 1, price: '12.50', labor: null },
+      { desc: 'TEST LABOR', qty: 1, price: null, labor: '40.00' },
+    ],
+  });
+  const before = await stored(page, t.id);
+  await rows(page).nth(0).locator('.d').fill('');
+  await rows(page).nth(0).locator('.p').fill('');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('Line 1: type the part price (0 if none).');
+  await expect(rows(page).nth(0).locator('.p')).toBeFocused();
+  expect((await stored(page, t.id)).version).toBe(before.version);
+  await rows(page).nth(0).getByRole('button', { name: 'Remove line' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  expect((await stored(page, t.id)).lines.map((l) => l['desc'])).toEqual(['TEST LABOR']);
+});
+
+test('typing in the entry box marks the ticket changed', async ({ page }) => {
+  await openTicket(page);
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PADS');
+  await entry(page).getByRole('button', { name: 'Cancel' }).click();
+  let asked = '';
+  page.once('dialog', (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await page.getByRole('button', { name: 'Back to board' }).click();
+  expect(asked).toContain('Leave without saving');
 });
 
 test('a parts-list pick on Add labor fills only the labor charge, on Add part only the price', async ({ page }) => {
@@ -507,4 +535,63 @@ test('a stale save, put back, keeps a new Labor line the other device added besi
     ['TEST PADS', 1, null, 50],
     ['TEST PADS', 1, null, 50],
   ]);
+});
+
+test('a line still in the entry box stops Send to billing, Send back, Mark filled and Add deposit until it is added', async ({ page }) => {
+  const t = await openTicket(page, { mechanic: 'Al Fixit', lines: [{ desc: 'TEST PADS', qty: 1, price: '12.50', labor: null }] });
+  const before = await stored(page, t.id);
+  let posts = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/tickets')) posts += 1;
+  });
+  page.on('dialog', (d) => void d.accept('TEST NOTE')); // Send back's note, Mark filled's question: never reached
+  await addBtn(page, 'labor').click();
+  await entry(page).getByLabel('Description').fill('TEST LABOR ENTRY');
+  await entry(page).getByLabel('Labor charge').fill('30.00');
+  for (const name of ['Send to billing', 'Add deposit']) {
+    if (name === 'Add deposit') await page.locator('#d-amount').fill('10');
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
+    await expect(entry(page).getByLabel('Description')).toBeFocused();
+  }
+  await page.waitForTimeout(300);
+  expect(posts).toBe(0);
+  expect((await stored(page, t.id)).version).toBe(before.version);
+
+  await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  await page.getByRole('button', { name: 'Send to billing', exact: true }).click();
+  await expect(page.locator('#viewTicket .status')).toHaveText('approved');
+  const after = await stored(page, t.id);
+  expect(after.status).toBe('approved');
+  expect(after.lines.map((l) => [l['desc'], l['labor']])).toEqual([['TEST PADS', null], ['TEST LABOR ENTRY', 30]]);
+
+  // on an approved ticket: Mark filled is held the same way
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PART ENTRY');
+  await page.getByRole('button', { name: 'Mark filled' }).click();
+  await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
+  expect((await stored(page, t.id)).status).toBe('approved');
+});
+
+test('a line still in the entry box stops Send back', async ({ page }) => {
+  const r = await page.context().request;
+  await signIn(r, 'admin', 'Owner Test');
+  const made = await createTicket(r, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PADS', qty: 1, price: '12.50', labor: null }] });
+  const working = await (await r.post(`/api/tickets/${made.id}/move`, { data: { version: made.version, to: 'working', mechanic: 'Al Fixit' } })).json();
+  const review = await (await r.post(`/api/tickets/${made.id}/move`, { data: { version: (working as Ticket & { version: number }).version, to: 'review' } })).json();
+  expect((review as Ticket & { status: string }).status).toBe('review');
+  await page.goto('/admin');
+  await page.locator('#board .card', { hasText: made.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${made.id}`);
+  let asked = 0;
+  page.on('dialog', (d) => {
+    asked += 1;
+    void d.dismiss();
+  });
+  await addBtn(page, 'part').click();
+  await entry(page).getByLabel('Description').fill('TEST PART ENTRY');
+  await page.getByRole('button', { name: 'Send back' }).click();
+  await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
+  expect(asked).toBe(0); // not even the note's question
+  expect((await stored(page, made.id)).status).toBe('review');
 });

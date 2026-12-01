@@ -280,6 +280,53 @@ test.describe('own billing on', () => {
     await context.close();
   });
 
+  test('a line still in the entry box stops Approve & print and Save & reprint until it is added', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const t = await billable(context);
+    const page = await context.newPage();
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/')) sent.push(new URL(r.url()).pathname);
+    });
+    await page.goto('/admin');
+    await page.locator('#board .card', { hasText: t.last }).click();
+    await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+    const entry = page.locator('#tEntry');
+    const refused = async (button: string): Promise<void> => {
+      const pages = context.pages().length;
+      await page.getByRole('button', { name: button }).click();
+      await expect(entry.locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
+      await expect(entry.getByLabel('Description')).toBeFocused();
+      await page.waitForTimeout(300);
+      expect(sent).toEqual([]);
+      expect(context.pages()).toHaveLength(pages); // no print tab
+    };
+
+    // Approve & print, the ticket otherwise unchanged: refused, then billed with the line once it's added
+    await page.getByRole('button', { name: 'Add labor' }).click();
+    await entry.getByLabel('Description').fill('TEST LABOR ENTRY');
+    await entry.getByLabel('Labor charge').fill('25.00');
+    await refused('Approve & print');
+    await entry.getByRole('button', { name: 'Add to bill' }).click();
+    const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await expect(tab.locator('.copy').first()).toContainText('TEST LABOR ENTRY');
+    const no = await billedAs(page);
+    await tab.close();
+
+    // Fix bill -> Save & reprint: the same
+    sent.length = 0;
+    await page.getByRole('button', { name: 'Fix bill' }).click();
+    await expect(page.getByRole('button', { name: 'Save & reprint' })).toBeVisible();
+    await page.getByRole('button', { name: 'Add part' }).click();
+    await entry.getByLabel('Description').fill('TEST PART ENTRY');
+    await entry.getByLabel('Price').fill('7.00');
+    await refused('Save & reprint');
+    await entry.getByRole('button', { name: 'Add to bill' }).click();
+    const fixed = await printTab(context, () => page.getByRole('button', { name: 'Save & reprint' }).click(), no);
+    await expect(fixed.locator('.copy').first()).toContainText('TEST PART ENTRY');
+    await context.close();
+  });
+
   test('a ticket billed on another device shows Reprint and Fix bill here, from the server', async ({ browser }) => {
     const other = await ownContext(browser);
     const t = await billable(other);
