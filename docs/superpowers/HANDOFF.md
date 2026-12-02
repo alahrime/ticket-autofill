@@ -2,6 +2,14 @@
 
 **Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
+## Capitals, Add as labor, InvoMax-style ticket fields, Bill history date sort — LIVE (2026-12-01)
+- **Capitals:** `cleanLine` (libs/domain clean.ts) uppercases a line's desc and note; desk (`input.d, input.n`) and phone (`#ldesc`, `#lnote`) uppercase as you type. Old lowercase lines turn to capitals on their next save; printed bills are unchanged.
+- **Add as labor:** desk right-click (or the menu key) on a Part row -> `.ctx` menu "Add as labor" -> Labor entry with "INSTALL: <part>" (max 200), charge box focused; Escape/Tab closes it. Phone: an "Add as labor" button on each part card.
+- **Desk ticket fields:** customer left (First, Last / Phone / Technician), vehicle right (Year, Make, Model / Plate, VIN / Odometer), stacking under 860 px. The request and Notes boxes are gone from the desk (`TEXTS` stays only for change labels; tickets keep stored values). Phone job view hides the request line when empty; the phone check-in form still has its request box.
+- **Bill history:** "Sort by date" Newest/Oldest first -> `?order=oldest` (`/api/invoices?order=newest|oldest`); undated bills last either way.
+- **InvoMax import:** 53,470 bills, 1999 to 2026-11-30 (18 undated), all searchable.
+- **Live:** main f7dcc6b + this note, built, `start-shop.bat`; 401 locally and through the tunnel. Not tried on real data in the browser.
+
 ## Header menu and modern look — LIVE (2026-12-01)
 - **One header** on the desk (web/admin.html) and the admin app (`AppHeader.tsx`): Back to board, New ticket and Bill history big (hidden while a ticket is open, as before), and a menu button (`#btnMenu`/`#menuPanel`) with Technicians & admins, Deleted, Job mapping, Sign out. Escape / outside click closes it. `/admin#new`, `#users`, `#deleted` open those screens (the admin app's menu links there).
 - **Look:** board columns with a dot + count pill, lifting cards, section headings, a soft background glow; Bill history panels, a highlighted Invoice # bar, the other filters in a `<details>` (open on wide screens or when set), phone bill cards led by number and total. The old sliding phone toolbar is gone.
