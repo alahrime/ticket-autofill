@@ -82,6 +82,7 @@ label input,label textarea,label+.cb input{margin-top:6px}
 #hints small{display:block;color:var(--muted)}
 .line .desc{font-weight:600}
 .line .lnote{font-style:italic;color:var(--muted);overflow-wrap:anywhere}
+.line .acts button.aslabor{flex-basis:100%;background:var(--labor-bg);color:var(--labor-text);border-color:var(--labor)}
 .line .kind{display:inline-block;margin:0 0 4px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:700;letter-spacing:.04em}
 .line .kind.part{background:var(--part-bg);color:var(--part-text)}
 .line .kind.labor{background:var(--labor-bg);color:var(--labor-text)}
@@ -93,7 +94,7 @@ label input,label textarea,label+.cb input{margin-top:6px}
 #lineform.k-part{border-color:var(--part)}
 #lineform.k-labor{border-color:var(--labor)}
 .line .det{color:var(--muted)}
-.line .acts{display:flex;gap:8px;margin-top:10px}
+.line .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .line .acts button{flex:1}
 .tot{display:flex;justify-content:space-between;color:var(--muted);font-variant-numeric:tabular-nums}
 .tot.sum{font-weight:700;font-size:19px;color:var(--text);border-top:1px solid var(--border);padding-top:8px;margin-top:6px}
@@ -705,7 +706,8 @@ function setCur(t) {
   $("banner").hidden = true;
   $("jcust").textContent = shortName(t);
   $("jcar").textContent = vehicle(t) + (t.plate ? " · " + t.plate : "");
-  $("jreq").textContent = t.request || "(no request written)";
+  $("jreq").textContent = t.request || "";
+  $("jreq").hidden = !t.request;  // the desk no longer asks for it: nothing shown when there is none
   $("jbacktext").textContent = t.back_note || "";
   $("jback").hidden = !t.back_note;
   $("jsent").hidden = t.status !== "approved";
@@ -746,6 +748,7 @@ function renderLines() {
     const acts = el("div", "acts");
     acts.append(btn("Edit", "light", () => openForm(kind, ln, parent)),
                 btn("Remove", "danger", () => removeLine(ln, parent)));
+    if (kind === "part") acts.append(btn("Add as labor", "aslabor", () => addAsLabor(ln.desc)));
     c.append(acts);
     return c;
   }));
@@ -933,6 +936,23 @@ function openForm(mode, ln, parent) {
   $("lineform").scrollIntoView({block: "start", behavior: "smooth"});
   if (!ln) $("ldesc").focus();
 }
+// A part's "Add as labor": the Labor form with "INSTALL: <the part>" typed in, ready for the charge
+function addAsLabor(desc) {
+  if (!cur || !discardLine()) return;
+  openForm("labor");
+  if (!editing) return;
+  $("ldesc").value = ("INSTALL: " + squash(desc)).slice(0, 200);
+  formStart = formValues();  // only what the technician types next makes it a half-typed line
+  $("llabor").focus();
+}
+// Line descriptions and notes are typed in capitals, as the bill prints them (the server stores them so too)
+for (const id of ["ldesc", "lnote"]) $(id).addEventListener("input", () => {
+  const i = $(id), up = i.value.toUpperCase();
+  if (up === i.value) return;
+  const a = i.selectionStart, b = i.selectionEnd, same = up.length === i.value.length;
+  i.value = up;
+  if (a !== null && same) i.setSelectionRange(a, b);
+});
 function closeForm() {
   editing = null;
   clearTimeout(hintTimer);

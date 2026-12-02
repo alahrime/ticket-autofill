@@ -134,7 +134,7 @@ describe('normalize', () => {
     );
     expect(errors).toEqual({});
     const [a, b, c] = out.lines ?? [];
-    expect(a?.note).toBe('customer supplied');
+    expect(a?.note).toBe('CUSTOMER SUPPLIED'); // in capitals
     expect(b && 'note' in b).toBe(false); // blank: no note at all, the stored shape unchanged
     expect(c && 'note' in c).toBe(false);
     expect(errs(lines({ desc: 'x', note: 'n'.repeat(200) }))).toEqual({});
@@ -152,7 +152,7 @@ describe('normalize', () => {
     );
     expect(errors).toEqual({});
     const [a, b, c] = out.lines ?? [];
-    expect([a?.desc, a?.qty, a?.price, a?.labor, a?.id]).toEqual(['brake pads', 2, 45.56, 80, 8]);
+    expect([a?.desc, a?.qty, a?.price, a?.labor, a?.id]).toEqual(['BRAKE PADS', 2, 45.56, 80, 8]); // in capitals, as the bill prints them
     expect([b?.price, b?.labor, b?.id]).toEqual([null, 60, 7]);
     expect(c?.id).toBe(9);
     expect(c?.qty).toBe(1);

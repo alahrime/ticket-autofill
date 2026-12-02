@@ -120,10 +120,10 @@ test('admin delete: changed on another device while the modal is open', async ({
   await expect(dlg).toBeVisible();
   // another device saves it meanwhile; the page's poll brings the new copy in under the modal
   const r = await page.context().request.post(`/api/tickets/${t.id}`, {
-    data: { version: t.version, notes: 'changed elsewhere' },
+    data: { version: t.version, plate: 'ABC-1234' },
   });
   expect(r.status()).toBe(200);
-  await expect(page.locator('#t-notes')).toHaveValue('changed elsewhere');
+  await expect(page.locator('#t-plate')).toHaveValue('ABC-1234');
   await dlg.getByRole('button', { name: 'Delete' }).click();
   await expect(page.locator('#tErr')).toHaveText('Changed on another device — check it and press Delete again.');
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeFocused();

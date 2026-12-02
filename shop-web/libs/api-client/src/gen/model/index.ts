@@ -74,6 +74,7 @@ export * from './linkVersion.js';
 export * from './linkVersioned.js';
 export * from './listedTicket.js';
 export * from './listInvoices200.js';
+export * from './listInvoicesOrder.js';
 export * from './listInvoicesParams.js';
 export * from './listJobMap200.js';
 export * from './listJobMapParams.js';

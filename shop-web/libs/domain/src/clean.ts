@@ -163,12 +163,13 @@ export const NOTE_MAX = 200;
 
 function cleanLine(d: unknown): Line {
   if (!isRecord(d)) throw new Error('bad line');
-  const desc = pySplit(text(d['desc'], 'description', 200)).join(' ');
+  // in capitals, as the bill prints them (the pages type them so too)
+  const desc = pySplit(text(d['desc'], 'description', 200)).join(' ').toUpperCase();
   if (!desc) throw new Error('description is required');
   const q = d['qty'];
   const qty = money(q === undefined || q === null || q === '' ? 1 : q, 'qty', MAX_QTY);
   if (!qty) throw new Error('qty must be more than 0');
-  const note = pySplit(text(d['note'], 'note', NOTE_MAX)).join(' ');
+  const note = pySplit(text(d['note'], 'note', NOTE_MAX)).join(' ').toUpperCase();
   return {
     desc,
     qty,

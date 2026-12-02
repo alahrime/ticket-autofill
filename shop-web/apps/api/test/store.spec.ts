@@ -94,8 +94,8 @@ describe('TicketStore', () => {
     );
     s.save(t, 1);
     expect(s.get(t.id)?.lines).toEqual<Line[]>([
-      { desc: 'diag', qty: 1, price: null, labor: 60, code: '', id: 1 },
-      { desc: 'brake pads', qty: 2, price: 45, labor: 80, code: 'PADS', id: 2 },
+      { desc: 'DIAG', qty: 1, price: null, labor: 60, code: '', id: 1 },
+      { desc: 'BRAKE PADS', qty: 2, price: 45, labor: 80, code: 'PADS', id: 2 },
     ]);
   });
 
@@ -108,7 +108,7 @@ describe('TicketStore', () => {
     const got = s.get(t.id) as Ticket;
     expect(got.version).toBe(2);
     expect(got.created).toBe(t.created);
-    expect(got.lines).toEqual([{ desc: 'oil', qty: 1, price: 30, labor: 20, code: '', id: 1 }]);
+    expect(got.lines).toEqual([{ desc: 'OIL', qty: 1, price: 30, labor: 20, code: '', id: 1 }]);
     const other = s.get(t.id) as Ticket;
     other.notes = 'from the phone';
     s.save(other, 2);

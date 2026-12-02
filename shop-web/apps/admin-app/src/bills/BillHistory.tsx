@@ -17,7 +17,7 @@ import { useQueryState } from '../lib/useQueryState';
 import { BillDetail } from './BillDetail';
 import { NeedsBill } from './NeedsBill';
 
-type Filter = Exclude<keyof ListInvoicesParams, 'page' | 'invoice'>;
+type Filter = Exclude<keyof ListInvoicesParams, 'page' | 'invoice' | 'order'>;
 
 const FILTERS: ReadonlyArray<{ name: Filter; label: string; type: 'text' | 'tel' | 'date'; max?: number; note?: string }> = [
   { name: 'tag', label: 'Tag', type: 'text', max: 20 },
@@ -43,6 +43,7 @@ function paramsOf(q: URLSearchParams): ListInvoicesParams {
     const v = q.get(n)?.trim();
     if (v) p[n] = v;
   }
+  if (q.get('order') === 'oldest') p.order = 'oldest';
   const page = q.get('page');
   if (page && /^[1-9]\d{0,5}$/.test(page) && page !== '1') p.page = page;
   return p;
@@ -284,6 +285,8 @@ export function BillHistory() {
     setSeenFilters(filterKey);
     if (anyFilter) setMore(true);
   }
+  const oldest = query.get('order') === 'oldest';
+  const sortBy = (o: string): void => setQuery({ order: o === 'oldest' ? 'oldest' : null, page: null }, { push: true });
   const goTo = (n: number): void => setQuery({ page: n > 1 ? String(n) : null }, { push: true });
 
   return (
@@ -301,7 +304,16 @@ export function BillHistory() {
       </section>
       <div className={openKey ? 'split open' : 'split'}>
         <section className="list" aria-labelledby={resultsId}>
-          <h2 id={resultsId}>Bills</h2>
+          <div className="list-head">
+            <h2 id={resultsId}>Bills</h2>
+            <label className="sort">
+              Sort by date{' '}
+              <select value={oldest ? 'oldest' : 'newest'} onChange={(e) => sortBy(e.currentTarget.value)}>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+              </select>
+            </label>
+          </div>
           {q.isPending && <p>Loading…</p>}
           {q.isError && (
             <p className="error" role="alert">

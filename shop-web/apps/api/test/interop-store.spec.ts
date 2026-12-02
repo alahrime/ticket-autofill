@@ -75,7 +75,7 @@ describe('tickets.db shared with python', () => {
     );
     const got = JSON.parse(out) as { ticket: Ticket; same_bytes: boolean };
     expect(got.ticket).toEqual(s.get(t.id));
-    expect(got.ticket.lines[1]).toEqual({ desc: 'brake pads', qty: 2, price: 12.5, labor: 80, code: 'PADS', id: 2 });
+    expect(got.ticket.lines[1]).toEqual({ desc: 'BRAKE PADS', qty: 2, price: 12.5, labor: 80, code: 'PADS', id: 2 });
     expect(got.ticket.deposits).toHaveLength(1);
     expect(got.same_bytes).toBe(true); // TS's JSON is byte for byte what Python's json.dumps writes
   });

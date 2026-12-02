@@ -5,6 +5,7 @@
  * The JSON API behind web/admin.html (the desk) and web/tech.html (the mechanics' phones).
  * OpenAPI spec version: 1.0.0
  */
+import type { ListInvoicesOrder } from './listInvoicesOrder.js';
 
 export type ListInvoicesParams = {
   /**
@@ -48,4 +49,6 @@ export type ListInvoicesParams = {
    * @pattern ^[1-9][0-9]{0,5}$
    */
   page?: string;
+  /** By date, newest first (the default) or oldest first; bills with no date go last either way. */
+  order?: ListInvoicesOrder;
 };

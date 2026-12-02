@@ -77,6 +77,8 @@ export function billRoutes(): Router {
     if (page !== undefined && !/^[1-9]\d{0,5}$/.test(page)) throw new BadInput('page must be 1 or more');
     const from = first(url, 'from');
     const to = first(url, 'to');
+    const order = first(url, 'order');
+    if (order !== undefined && order !== 'newest' && order !== 'oldest') throw new BadInput('order must be newest or oldest');
     res.json(
       depsOf(req).history.search({
         invoice: first(url, 'invoice'),
@@ -87,6 +89,7 @@ export function billRoutes(): Router {
         from: from === undefined ? undefined : day(from, 'from'),
         to: to === undefined ? undefined : day(to, 'to'),
         page: page === undefined ? 1 : Number(page),
+        order: first(url, 'order') === 'oldest' ? 'oldest' : 'newest',
       }),
     );
   });

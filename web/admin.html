@@ -101,6 +101,15 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 /* forms */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px 16px}
 .grid .wide{grid-column:1/-1}
+.sides{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:0 40px}
+.side{display:flex;flex-direction:column;gap:14px}
+.frow{display:grid;gap:14px 16px}
+.frow.r2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.frow.r-ymm{grid-template-columns:minmax(90px,.6fr) minmax(0,1fr) minmax(0,1fr)}
+.frow.r-pv{grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr)}
+.frow.half{grid-template-columns:minmax(0,.5fr)}
+@media (max-width:860px){.sides{grid-template-columns:minmax(0,1fr);gap:14px}}
+@media (max-width:480px){.frow.r2,.frow.r-ymm,.frow.r-pv,.frow.half{grid-template-columns:minmax(0,1fr)}}
 .ferr{color:var(--danger-text);font-size:14px;margin-top:4px}
 .fwarn{color:var(--warn-text);font-size:14px;margin-top:4px}
 .box{background:linear-gradient(180deg,#1f2832,var(--surface) 64px);border:1px solid var(--border);border-radius:16px;padding:18px;margin:0 0 18px;box-shadow:var(--shadow)}
@@ -138,6 +147,10 @@ table.lines tr.k-labor td:first-child{box-shadow:inset 4px 0 var(--labor)}
 td .x{min-width:48px;padding:10px;background:var(--raised);border-color:var(--border-strong);color:var(--danger-text)}
 .code{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 input.n{margin-top:6px;font-style:italic}
+/* the right-click menu on a Part line: Add as labor */
+.ctx{position:fixed;z-index:8;min-width:220px;padding:6px;background:var(--raised);border:1px solid var(--border-strong);border-radius:12px;box-shadow:0 12px 32px #000b}
+.ctx button{width:100%;justify-content:flex-start;background:var(--labor-bg);color:var(--labor-text);border-color:var(--labor)}
+.lines-tip{font-size:14px;color:var(--muted);margin:-6px 0 10px}
 input.n[readonly]{border-color:transparent;background:none;padding-left:0}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .sugg{font-size:13px;color:var(--muted);margin-top:2px}
@@ -869,23 +882,23 @@ function loadTicket(t) {
   else if (t.status === "filled") parts.push(el("div", {class: "msg ok", text: "Billed on the shop PC."}));
   if (t.status === "deleted") parts.push(el("div", {class: "msg note", text: "Deleted. Restore it from the Deleted list to change it."}));
 
-  // customer + vehicle
-  const grid = el("div", {class: "grid"});
+  // customer on the left, vehicle on the right, as on InvoMax's invoice screen. What the customer wants and the
+  // notes aren't asked here: they don't print on the bill (a ticket that has them keeps them).
+  const box = {};
   for (const [k, label, extra] of FIELDS) {
-    const box = el("input", {id: "t-" + k, name: k, value: t[k] || "", readOnly: !ed, autocomplete: "off", ...extra});
-    grid.append(el("div", {},
+    const input = el("input", {id: "t-" + k, name: k, value: t[k] || "", readOnly: !ed, autocomplete: "off", ...extra});
+    box[k] = el("div", {},
       el("label", {for: "t-" + k, text: label}),
-      !ed ? box : k === "make" ? combo(box, () => Object.keys(CARS), label) : k === "model" ? combo(box, () => modelsFor(v), label) : box,
+      !ed ? input : k === "make" ? combo(input, () => Object.keys(CARS), label) : k === "model" ? combo(input, () => modelsFor(v), label) : input,
       el("div", {class: "ferr", "data-for": k}),
-      k === "vin" && t.vin_warning ? el("div", {class: "fwarn", text: t.vin_warning}) : null));  // saved anyway: just a warning
+      k === "vin" && t.vin_warning ? el("div", {class: "fwarn", text: t.vin_warning}) : null);  // saved anyway: just a warning
   }
-  grid.append(mechanicField(t));
-  for (const [k, label] of TEXTS) {
-    grid.append(el("div", {class: "wide"},
-      el("label", {for: "t-" + k, text: label}),
-      el("textarea", {id: "t-" + k, name: k, value: t[k] || "", readOnly: !ed}),
-      el("div", {class: "ferr", "data-for": k})));
-  }
+  const row = (cls, ...cells) => el("div", {class: "frow " + cls}, ...cells);
+  const grid = el("div", {class: "sides"},
+    el("div", {class: "side", role: "group", "aria-label": "Customer"},
+      row("r2", box.first, box.last), row("r1", box.phone), row("r1", mechanicField(t))),
+    el("div", {class: "side", role: "group", "aria-label": "Vehicle"},
+      row("r-ymm", box.year, box.make, box.model), row("r-pv", box.plate, box.vin), row("r1 half", box.odometer)));
   parts.push(el("div", {class: "box", id: "tFields"}, grid));
 
   // lines
@@ -894,6 +907,7 @@ function loadTicket(t) {
   const tot = t.totals || {};
   parts.push(el("div", {class: "box"},
     el("h2", {text: "Lines"}),
+    ed ? el("p", {class: "lines-tip", text: "Tip: right-click a part to add its install labor."}) : null,
     el("table", {class: "lines"},
       el("colgroup", {}, el("col", {}), el("col", {class: "c-qty"}), el("col", {class: "c-money"}),
          el("col", {class: "c-money"}), el("col", {class: "c-total"}), ed ? el("col", {class: "c-del"}) : null),
@@ -1088,6 +1102,59 @@ function openEntry(kind) {
   $("tLineAdd").hidden = true;
   desc.focus();
 }
+
+// Line descriptions and notes are typed in capitals, as the bill prints them (the server stores them so too)
+document.addEventListener("input", ev => {
+  const i = ev.target;
+  if (!(i instanceof HTMLInputElement) || !i.matches("input.d, input.n")) return;
+  const up = i.value.toUpperCase();
+  if (up === i.value) return;
+  const a = i.selectionStart, b = i.selectionEnd, same = up.length === i.value.length;
+  i.value = up;
+  if (a !== null && same) i.setSelectionRange(a, b);
+}, true);  // first, before the boxes' own listeners see the value
+
+// Right-click (or the keyboard's menu key, or a long press) on a Part line: a small menu with "Add as labor",
+// which opens the Labor entry box with "INSTALL: <the part>" typed in, ready for the charge.
+let ctxMenu = null;
+function closeCtx(focus) {
+  if (!ctxMenu) return;
+  ctxMenu.remove();
+  ctxMenu = null;
+  if (focus) focus.focus();
+}
+function addAsLabor(desc) {
+  if ($("tEntry") && entryTyped() && !confirm("Discard the line you're typing?")) return;
+  openEntry("labor");
+  const box = $("tEntry");
+  box.querySelector(".d").value = ("INSTALL: " + desc).slice(0, 200);  // the description's limit
+  box.querySelector(".l").focus();
+}
+document.addEventListener("contextmenu", ev => {
+  closeCtx();
+  const tr = ev.target.closest && ev.target.closest("#tLines tr.k-part");
+  const d = tr && tr.querySelector(".d");
+  if (!d || d.readOnly || S.busy) return;  // not a part, or the ticket can't be changed now: the browser's own menu
+  const desc = squash(d.value);
+  if (!desc) return;
+  ev.preventDefault();
+  const back = document.activeElement;
+  const item = el("button", {type: "button", role: "menuitem", text: "Add as labor",
+    onclick: () => { closeCtx(); addAsLabor(desc); }});
+  ctxMenu = el("div", {class: "ctx", role: "menu", "aria-label": "Part line"}, item);
+  ctxMenu.addEventListener("keydown", e => {
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeCtx(back); }
+  });
+  document.querySelector("main").append(ctxMenu);  // inside the page landmark, for screen readers
+  const r = tr.getBoundingClientRect();
+  const x = ev.clientX || ev.clientY ? ev.clientX : r.left + 24, y = ev.clientX || ev.clientY ? ev.clientY : r.top + 24;
+  ctxMenu.style.left = Math.max(8, Math.min(x, innerWidth - ctxMenu.offsetWidth - 8)) + "px";
+  ctxMenu.style.top = Math.max(8, Math.min(y, innerHeight - ctxMenu.offsetHeight - 8)) + "px";
+  item.focus();
+});
+for (const e of ["click", "scroll", "resize"]) window.addEventListener(e, ev => {
+  if (ctxMenu && !(e === "click" && ctxMenu.contains(ev.target))) closeCtx();
+}, true);
 
 // The entry box's line, checked as the phone checks one: into the list as a normal row, and the box closes
 function addEntry() {
@@ -1323,7 +1390,6 @@ function readForm() {
   for (const [k] of FIELDS) body[k] = v.querySelector("#t-" + k).value;
   const mech = v.querySelector("select#t-mechanic");
   if (mech && mech.value) body.mechanic = mech.value;
-  for (const [k] of TEXTS) body[k] = v.querySelector("#t-" + k).value;
   body.lines = [...v.querySelectorAll("#tLines tr")].filter(tr => !blankRow(tr)).map(tr => {
     const g = c => tr.querySelector(c).value, base = {id: Number(tr.dataset.id) || 0, code: tr.dataset.code || "", desc: g(".d"), note: g(".n")};
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor

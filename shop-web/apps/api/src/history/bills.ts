@@ -64,7 +64,7 @@ export type Bill = {
   } | null;
 };
 
-export type Search = { invoice?: string; tag?: string; name?: string; phone?: string; vin?: string; from?: string; to?: string; page?: number };
+export type Search = { invoice?: string; tag?: string; name?: string; phone?: string; vin?: string; from?: string; to?: string; page?: number; order?: 'newest' | 'oldest' };
 
 export type Customer = { phone: string; vehicles: { plate: string; vin: string; vehicle: string; bills: BillRow[] }[] };
 
@@ -217,6 +217,8 @@ function rowsSql(w: Where): string {
 }
 
 const ORDER = 'ORDER BY date DESC, key DESC';
+// oldest first: bills with no date still go last
+const ORDER_OLDEST = "ORDER BY coalesce(date, '') = '', date, key";
 
 /** What a new ticket for a past bill's customer starts with. */
 export type NewTicketFields = { first: string; last: string; phone: string; plate: string; year: string; make: string; model: string };
@@ -279,7 +281,7 @@ export class History {
   private rows(q: Search & { phoneIs?: string }, page: number): Row[] {
     const w = conditions(q);
     const limit = page > 0 ? ` LIMIT ${PER_PAGE} OFFSET ${(page - 1) * PER_PAGE}` : '';
-    const rows = this.db.prepare(`${rowsSql(w)} SELECT * FROM r ${ORDER}${limit}`).all(w.args) as unknown as Row[];
+    const rows = this.db.prepare(`${rowsSql(w)} SELECT * FROM r ${q.order === 'oldest' ? ORDER_OLDEST : ORDER}${limit}`).all(w.args) as unknown as Row[];
     for (const r of rows) if (!r.vehicle && r.im_no) r.vehicle = this.firstVehicle(r.im_no);
     return rows;
   }

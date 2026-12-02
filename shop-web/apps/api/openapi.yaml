@@ -550,6 +550,10 @@ paths:
           description: 1 or more.
           schema: { type: string, pattern: '^[1-9][0-9]{0,5}$', x-error: page must be 1 or more }
           example: '1'
+        - name: order
+          in: query
+          description: By date, newest first (the default) or oldest first; bills with no date go last either way.
+          schema: { type: string, enum: [newest, oldest], x-error: order must be newest or oldest }
       responses:
         '200':
           description: One page of rows and how many match in all.

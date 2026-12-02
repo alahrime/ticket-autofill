@@ -79,3 +79,27 @@ test('signed out, /bills goes to the admin sign-in', async ({ page }) => {
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
+
+test('Bill history sorts by date both ways, and the choice stays in the URL', async ({ page }) => {
+  await signIn(page.context().request, 'admin', 'Owner Test');
+  await page.goto('/bills');
+  const results = page.getByRole('table', { name: /bills/i });
+  const dates = async () => (await results.locator('td[data-label="Date"]').allTextContents()).filter(Boolean);
+  const sort = page.getByLabel('Sort by date');
+  await expect(sort).toHaveValue('newest');
+  await expect(results.locator('td[data-label="Date"]').first()).toBeVisible();
+  const newest = await dates();
+  expect(newest).toEqual([...newest].sort().reverse());
+
+  await sort.selectOption('oldest');
+  await expect(page).toHaveURL(/[?&]order=oldest/);
+  await expect.poll(async () => (await dates())[0] <= newest[newest.length - 1]).toBe(true);
+  const oldest = await dates();
+  expect(oldest).toEqual([...oldest].sort());
+  expect((await new AxeBuilder({ page }).include('.list-head').analyze()).violations).toEqual([]);
+
+  await page.reload();
+  await expect(sort).toHaveValue('oldest');
+  await page.goBack();
+  await expect(sort).toHaveValue('newest');
+});

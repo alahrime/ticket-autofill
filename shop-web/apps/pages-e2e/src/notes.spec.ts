@@ -32,23 +32,23 @@ test('desk: a note typed in the entry box is saved with the line, can be changed
   await entry(page).getByLabel('Note').press('Enter'); // Enter in the note adds the line too
   await expect(entry(page)).toHaveCount(0);
   await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first().getByLabel('Note')).toHaveValue('customer   supplied'); // trimmed; the server squashes the spaces
+  await expect(rows(page).first().getByLabel('Note')).toHaveValue('CUSTOMER   SUPPLIED'); // trimmed; the server squashes the spaces
 
   await page.getByRole('button', { name: 'Add labor', exact: true }).click();
   await entry(page).getByLabel('Description').fill('TEST LABOR');
   await entry(page).getByLabel('Labor charge').fill('40');
   await entry(page).getByRole('button', { name: 'Add to bill' }).click();
   await save(page);
-  await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => l['note'] ?? null)).toEqual(['customer supplied', null]);
+  await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => l['note'] ?? null)).toEqual(['CUSTOMER SUPPLIED', null]);
   expect('note' in (await stored(page, t.id)).lines[1]).toBe(false); // no note: none stored
 
   await page.reload();
   await page.locator('#board .card', { hasText: t.last }).click();
-  await expect(rows(page).first().getByLabel('Note')).toHaveValue('customer supplied');
+  await expect(rows(page).first().getByLabel('Note')).toHaveValue('CUSTOMER SUPPLIED');
   await rows(page).nth(1).getByLabel('Note').fill('rattle at idle');
   await rows(page).first().getByLabel('Note').fill('');
   await save(page);
-  await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => l['note'] ?? null)).toEqual([null, 'rattle at idle']);
+  await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => l['note'] ?? null)).toEqual([null, 'RATTLE AT IDLE']);
 });
 
 test('phone: the line form takes a note, the card shows it, and editing keeps or clears it', async ({ browser }) => {
@@ -69,11 +69,11 @@ test('phone: the line form takes a note, the card shows it, and editing keeps or
   await page.getByRole('button', { name: 'Save line' }).click();
   await expect(page.locator('#lineform')).toBeHidden();
   const card = page.locator('#lines .card.line').first();
-  await expect(card.locator('.lnote')).toHaveText('Note: check again in 500 miles');
-  await expect.poll(async () => (await stored(page, t.id)).lines[0]['note']).toBe('check again in 500 miles');
+  await expect(card.locator('.lnote')).toHaveText('Note: CHECK AGAIN IN 500 MILES');
+  await expect.poll(async () => (await stored(page, t.id)).lines[0]['note']).toBe('CHECK AGAIN IN 500 MILES');
 
   await card.getByRole('button', { name: 'Edit' }).click();
-  await expect(page.locator('#lnote')).toHaveValue('check again in 500 miles');
+  await expect(page.locator('#lnote')).toHaveValue('CHECK AGAIN IN 500 MILES');
   await page.locator('#lnote').fill('');
   await page.getByRole('button', { name: 'Save line' }).click();
   await expect(page.locator('#lineform')).toBeHidden();

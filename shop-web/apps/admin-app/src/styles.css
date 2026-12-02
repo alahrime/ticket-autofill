@@ -917,3 +917,27 @@ select {
     text-align: right;
   }
 }
+
+/* Bill history: the Bills heading with its date sort beside it */
+.list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.list-head h2 {
+  margin-right: auto;
+}
+.list-head .sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.list-head .sort select {
+  width: auto;
+  min-height: 44px;
+  font-size: 16px;
+}

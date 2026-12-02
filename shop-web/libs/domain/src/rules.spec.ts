@@ -154,7 +154,7 @@ describe('edit', () => {
     expect(a.lines[0]?.price).toBe(90);
     refuses(tk({ status: 'filled', lines: [line('pads', { price: 100, id: 1 })] }), { lines: [] }, 'desk');
     edit(t, { lines: [{ desc: 'oil', price: 30 }], odometer: '98,431', status: 'filled' }, 'mechanic');
-    expect(t.lines).toEqual([{ desc: 'oil', qty: 1, price: 30, labor: null, code: '', id: 1 }]);
+    expect(t.lines).toEqual([{ desc: 'OIL', qty: 1, price: 30, labor: null, code: '', id: 1 }]);
     expect([t.odometer, t.status]).toEqual(['98431', 'working']);
     expect(refuses(t, { first: 'x', notes: 'y' }, 'mechanic').message).toContain('first');
     expect([t.first, t.notes]).toEqual(['JANET', 'call first']);

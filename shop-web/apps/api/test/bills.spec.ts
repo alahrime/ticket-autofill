@@ -191,8 +191,16 @@ describe('Bill history', () => {
     expect((await get('/api/invoices?name=page&page=4'))[1].rows).toEqual([]);
   });
 
+  it('order=oldest lists oldest first, a bill with no date last; newest is the default', async () => {
+    bill('9000050', '', { first: 'NODATE', last: 'TEST' });
+    const keys = async (q: string) => (await get(`/api/invoices${q}`))[1].rows.map((r: J) => r.key);
+    expect(await keys('?order=oldest')).toEqual(['im9000002', `t${t2}`, 'im9000001', 'im9000050']);
+    expect(await keys('?order=newest')).toEqual(await keys(''));
+    expect((await keys(''))[3]).toBe('im9000050');
+  });
+
   it('refuses bad query values with 400', async () => {
-    for (const q of ['page=0', 'page=x', 'page=-1', 'from=2026-1-1', 'to=yesterday', 'from=2026-02-30', 'phone=abc'])
+    for (const q of ['page=0', 'page=x', 'page=-1', 'from=2026-1-1', 'to=yesterday', 'from=2026-02-30', 'phone=abc', 'order=up'])
       expect([q, (await get(`/api/invoices?${q}`))[0]]).toEqual([q, 400]);
   });
 
