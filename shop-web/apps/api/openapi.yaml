@@ -1,4 +1,4 @@
-# The shop's JSON API (shop.py's, ported to apps/api). The server checks requests against this file, and
+# The shop's JSON API (served by apps/api). The server checks requests against this file, and
 # libs/api-client is generated from it (npx nx run api-client:generate; commit the result).
 #
 # Every /api/ route needs a session (the `sid` cookie from POST /login/admin or /login/tech): without one the
@@ -1066,7 +1066,7 @@ components:
       description: |
         A ticket as the caller's role sees it. Admin: every field, deposits and totals.deposits. Mechanic: no
         `deposits` and no totals.deposits. `vin_warning` is worked out per reply, not stored. Stored rows keep
-        keys this version doesn't know (written by Python), so a client must allow extra keys.
+        keys this version doesn't know (written by another version), so a client must allow extra keys.
       type: object
       additionalProperties: true
       required:

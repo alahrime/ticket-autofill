@@ -113,12 +113,12 @@ describe('the first number', () => {
     expect(own.firstNumber()).toMatchObject({ proposed: '9010005', from: { source: 'invomax', invoice_no: '9010004' } });
   });
 
-  it('is 1 with nothing used at all, and says so', () => {
+  it('is 1000000 (the first 7-digit number) with nothing used at all, and says so', () => {
     const none = emptyImDb(); // a shop with no invomax.db
     try {
       expect(new OwnBills(db, none, SHOP, () => NOW).firstNumber()).toEqual({
         confirmed: false,
-        proposed: '1',
+        proposed: '1000000',
         from: { source: 'none', invoice_no: null, date: null, ticket_id: null },
       });
     } finally {
@@ -666,6 +666,15 @@ describe('the /api/own-bills routes', () => {
     expect(ok.status).toBe(204);
     expect((await s.call('/api/own-bills/first-number', undefined, a)).body).toMatchObject({ confirmed: true, proposed: '9000020' });
     expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000030' }, a)).status).toBe(409);
+  });
+
+  it('a new shop (no old bills): the proposed first number is accepted by the confirm route', async () => {
+    const a = await s.admin();
+    const g = await s.call('/api/own-bills/first-number', undefined, a);
+    expect(g.body).toMatchObject({ confirmed: false, proposed: '1000000', from: { source: 'none' } });
+    const ok = await s.call('/api/own-bills/first-number', { invoice_no: (g.body as J).proposed }, a);
+    expect(ok.status).toBe(204);
+    expect((await s.call('/api/own-bills/first-number', undefined, a)).body).toMatchObject({ confirmed: true, proposed: '1000000' });
   });
 
   it('bill: 428 before the confirm, 400 without a mechanic, 201 in dollars, then 409 with its number', async () => {

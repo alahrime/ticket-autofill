@@ -716,7 +716,7 @@ describe('no invomax.db', () => {
     expect([jc, jobs.groups, jobs.coverage]).toEqual([200, [], { lines: 0, mapped_lines: 0, dollars: 0, mapped_dollars: 0 }]);
     expect(await get('/api/own-bills/first-number')).toEqual([
       200,
-      { confirmed: false, proposed: '1', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
+      { confirmed: false, proposed: '1000000', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
     ]);
     expect(existsSync(s.config.invomaxDb)).toBe(false); // nothing made it
   });

@@ -1,6 +1,6 @@
 // The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name>` -> make or reset an admin.
-// Exit codes while serving (shop-web/tools/run-shop.cmd reads them): 1 = stopped by an error, restart it;
-// 3 = the port is already taken (another copy is serving), don't.
+// Exit codes while serving, for whatever supervises the process: 1 = stopped by an error, restart it;
+// 3 = the port is already taken (another copy is serving), don't restart.
 import { runAdminCommand, terminalIo } from './cli';
 import { loadConfig } from './config';
 import { crashExit, logLine, processGuard } from './http/log';

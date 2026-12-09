@@ -936,7 +936,6 @@ function loadTicket(t) {
     if (t.status === "approved") {
       act.append(el("span", {class: "spacer"}),
         el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint}));
-      act.append(el("button", {type: "button", class: "go", text: "Mark filled", onclick: markFilled}));
     }
     if (own) act.append(el("button", {type: "button", class: "light", text: "Reprint", onclick: () => reprint(own)}),
                         el("button", {type: "button", class: "warn", text: "Fix bill", onclick: () => openFix(own)}),
@@ -1610,15 +1609,6 @@ function readyToBill() {
     return false;
   }
   return true;
-}
-
-async function markFilled() {
-  clearTicketErrors();
-  if (entryInTheWay()) return;
-  if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure the bill on the shop PC has the same prices."
-                        : "Mark this ticket as billed on the shop PC?") + " It leaves the board.")) return;
-  const t = await move("filled");
-  if (t) { S.dirty = false; leaveTicket(); flash("Marked filled: " + fullName(t) + ".", "ok"); }
 }
 
 /* ---------- our own bills: Approve & print, the first number, Reprint, Fix bill ---------- */

@@ -537,14 +537,13 @@ test('a stale save, put back, keeps a new Labor line the other device added besi
   ]);
 });
 
-test('a line still in the entry box stops Approve & print, Mark filled and Add deposit until it is added', async ({ page }) => {
+test('a line still in the entry box stops Approve & print and Add deposit until it is added', async ({ page }) => {
   const t = await openTicket(page, { mechanic: 'Al Fixit', lines: [{ desc: 'TEST PADS', qty: 1, price: '12.50', labor: null }] });
   const before = await stored(page, t.id);
   let posts = 0;
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/tickets')) posts += 1;
   });
-  page.on('dialog', (d) => void d.accept('TEST NOTE')); // Mark filled's question: never reached
   await addBtn(page, 'labor').click();
   await entry(page).getByLabel('Description').fill('TEST LABOR ENTRY');
   await entry(page).getByLabel('Labor charge').fill('30.00');
@@ -565,14 +564,14 @@ test('a line still in the entry box stops Approve & print, Mark filled and Add d
     ['TEST LABOR ENTRY', 30],
   ]);
 
-  // on an approved ticket (a v1 one, sent to billing): Mark filled is held the same way
+  // on an approved ticket (a v1 one, sent to billing): Approve & print is held the same way
   const approved = await moveTicket(page.context().request, await stored(page, t.id), 'approved');
   await page.goto('/admin');
   await page.locator('#board .col.approved .card', { hasText: approved.last }).click();
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await addBtn(page, 'part').click();
   await entry(page).getByLabel('Description').fill('TEST PART ENTRY');
-  await page.getByRole('button', { name: 'Mark filled' }).click();
+  await page.getByRole('button', { name: 'Approve & print' }).click();
   await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
   expect((await stored(page, t.id)).status).toBe('approved');
 });

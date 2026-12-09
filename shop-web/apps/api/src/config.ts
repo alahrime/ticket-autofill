@@ -103,7 +103,7 @@ function settings(file: string): Settings {
   return out;
 }
 
-export const HOST = '127.0.0.1'; // this PC only: phones and the iPad come in through the Cloudflare tunnel
+export const HOST = '127.0.0.1'; // loopback only: a reverse proxy in front takes outside requests
 export const PORT = 8081;
 
 /** SHOP_ROOT, else the nearest folder at or above `start` holding web/admin.html (the repo root). */

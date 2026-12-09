@@ -253,14 +253,15 @@ test.describe('own billing on', () => {
     return /Billed as #(\d{7})/.exec((await page.locator('#viewTicket').textContent()) ?? '')?.[1] ?? '';
   }
 
-  test('an approved ticket (Sent to billing) gets Approve & print beside Mark filled, and bills', async ({ browser }) => {
+  test('an approved ticket (Sent to billing) gets Approve & print (and no Mark filled), and bills', async ({ browser }) => {
     const context = await ownContext(browser);
     const t = await moveTicket(context.request, await billable(context), 'approved');
     const page = await context.newPage();
     await page.goto('/admin');
     await page.locator('#board .col.approved .card', { hasText: t.last }).click();
     await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
-    await expect(page.getByRole('button', { name: 'Mark filled' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve & print' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Mark filled' })).toHaveCount(0); // v2 has no way to bill by hand
     const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
     const no = await billedAs(page);
     await expect(tab.locator('.copy').first().getByText(`INVOICE : ${no}`)).toBeVisible();

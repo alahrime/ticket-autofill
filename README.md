@@ -17,7 +17,7 @@ npx nx run-many -t lint typecheck test build
 NX_DAEMON=false npx nx e2e pages-e2e
 ```
 
-More in `shop-web/README.md`. The server needs a data folder (`SHOP_ROOT`) that holds `web/admin.html`; `node shop-web/apps/api/dist/main.js admin <name>` makes the first admin.
+More in `shop-web/README.md`. `SHOP_ROOT` is optional: the server walks up from its own folder to the one holding `web/admin.html`, and that folder is the data folder (it also holds `parts.csv` and `vehicles.json`). `/bills` and `/jobs` need the admin app built (`npx nx build admin-app`). Run `npx nx build api` before `node shop-web/apps/api/dist/main.js`; `node shop-web/apps/api/dist/main.js admin <name>` makes the first admin.
 
 ## Design and plans
 
