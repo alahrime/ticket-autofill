@@ -1,6 +1,6 @@
-# Hosted multi-shop service (v2) — design
+# Myopic: hosted multi-shop service (v2) — design
 
-**Date:** 2026-12-09. **Status:** draft, for the owner's review (updated with the owner's answers on shops and Google sign-in).
+**Date:** 2026-12-09. **Status:** approved by the owner 2026-12-09. **Product name:** Myopic.
 **Release:** v2, a separate release. v1 (today's `main`, running on the shop PC) keeps serving the shop, untouched, until the owner decides to switch.
 
 ## Why
@@ -16,7 +16,7 @@
 - **No InvoMax.** Nothing in v2 reads, writes or imports InvoMax. The Ollama photo reading and the InvoMax data entry are no longer used.
 - **The original shop's InvoMax records stay searchable** in that shop's Bill history, as read-only history. The owner has no other way to see them now.
 - **Shops are separate businesses,** possibly with their own business rules. Every rule is a per-shop setting the owner changes in the console, not custom code per shop. A new kind of rule is added as a setting every shop can use.
-- **Everyone signs in with Google,** technicians included, at one app address with the product's own logo.
+- **Sign-in is with Google,** at one app address with Myopic's own logo. The first release is for admins only; technicians are names on tickets until they need to sign in.
 - **Today's version is saved as-is.** v2 is finished completely before shop 1 moves over.
 - **The owner sets up each new shop by hand.** No self-signup and no in-app payments in this release; shops are billed outside the app.
 - **A separate release.** v2 must not interrupt the shop's daily work while it's built.
@@ -78,7 +78,7 @@
 ### 1. Two release lines
 
 - **v1 = `main`.** It stays what the shop PC runs. Only urgent fixes go there, and each is merged forward into v2.
-- **Today's state is saved as-is:** before any v2 work, `main` as of 2026-12-09 is tagged `v1.0`. Phase 1 starts by pushing that tag, so the exact version the shop runs can always be rebuilt.
+- **Today's state is saved as-is:** `main` as of 2026-12-09 (`9c24b0d`) is tagged `v1.0`, so the exact version the shop runs can always be rebuilt. The tag is made by the owner (from GitHub's Releases page), since the build sessions can only push their own branch.
 - **v2 = a long-lived branch `v2`**, cut from `main` today. All v2 work goes there through reviewed pull requests. v2 never deploys to the shop PC.
 - **v2 deploys to its own cloud environments** (staging, then production). It uses its own domain and never `shop.japaneseautoservice1.com`, until the cutover (section 9).
 - **v1's CI stays as it is.** v2 gets its own CI (section 7).
@@ -146,7 +146,14 @@
 
 ### 5. Sign-in and accounts
 
-**Decided by the owner (2026-12-09):** everyone signs in with Google, technicians included. There are no shop addresses, passwords, PINs or setup codes.
+**Decided by the owner (2026-12-09):** sign-in is "Sign in with Google". There are no shop addresses, passwords, PINs or setup codes.
+
+**First release: admins only (owner, 2026-12-09).** Technicians don't need to sign in for the business today: the admin types the whole ticket. So in v2.0:
+- Only Admins can be invited and sign in.
+- Technicians are names on tickets, kept in the shop's settings (v1's names-only technicians). The `/tech` page and the technician-only API routes aren't served.
+- The data model keeps the Technician role, so turning on Google sign-in for technicians later is a small change, built as described below.
+
+Everything below that mentions technicians describes that later step.
 
 - **One address for every shop:** `app.<domain>`.
   - It's an installable web app (a PWA) with the product's own name and logo as the home-screen and desktop icon. It opens to a sign-in screen with that logo and a "Continue with Google" button.
@@ -156,6 +163,7 @@
   - One Google OAuth app for the product, with a verified brand (name, logo, domain, homepage, privacy policy), so Google's own screen shows the product's logo and name.
   - It uses the authorization code flow with PKCE, `state` and `nonce`, and the server checks the ID token (issuer, audience, expiry, signature).
   - It asks only for `openid email profile`. No Gmail, Drive or other Google data is requested.
+  - **The Google Cloud project** is the owner's (id `project-3f85b98c-f4ef-42f2-9a6`): the production and staging OAuth apps live there. The platform-owner list (section 8) holds the owner's Google account, set in the host's secrets, never in the repo.
   - **The person's identity is Google's `sub`** (stable even if the email changes), stored at first sign-in. The email must be verified by Google.
   - Any Google account works: Gmail or a business's Google Workspace.
 - **Joining a shop is by invite only:**
@@ -257,7 +265,7 @@
    - **Timing:** an evening the owner picks, after closing.
    - **Freeze:** stop v1's shop server with the inspection report left running, and take a final v1 backup.
    - **Import and check:** run the tool, check the report, then the owner signs in with Google and enrols a passkey.
-   - **Technicians:** each one opens `app.<domain>` on their phone, continues with Google and adds it to the home screen (a minute each). This can be done the day before, against the rehearsal, so the morning after cutover starts normally.
+   - **Technicians:** nothing to do in v2.0. Their names carry over as the shop's technician names, and their old tickets keep them.
    - **Switch:** `shop.japaneseautoservice1.com` redirects to `app.<domain>` (a Cloudflare redirect rule), so old bookmarks still work.
 5. **Fallback:**
    - For 30 days the v1 PC and its last `tickets.db` stay as they are.
@@ -297,6 +305,5 @@ Each phase gets its own plan and review, and ships to staging when done.
 
 ## Open for the owner (needed before phase 4, sign-in)
 
-- **The product's name, logo and domain.** Buy the domain early; Google verifies it.
-- **A Google Cloud account** where the OAuth apps live (the builder can walk the owner through it).
-- **Each current person's Google email,** for shop 1's migration (phase 7).
+- **Myopic's logo and domain.** Buy the domain early; Google verifies it. (Name: Myopic. Google Cloud project: given.)
+- **Each admin's Google email,** for shop 1's migration (phase 7). Technicians need none in v2.0.
