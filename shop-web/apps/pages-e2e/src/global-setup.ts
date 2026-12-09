@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
 import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
 
-export const REPO = resolve(__dirname, '../../../..'); // the folder holding shop.py and web/
+export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
 const SHOP_WEB = resolve(__dirname, '../../..');
 const VITE = join(SHOP_WEB, 'node_modules', 'vite', 'bin', 'vite.js');

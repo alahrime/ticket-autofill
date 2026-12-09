@@ -18,7 +18,7 @@ import { runAdminCommand } from '../src/cli';
 import { openDb } from '../src/db';
 import { NotFound } from '../src/errors';
 import { TicketStore } from '../src/store';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 

@@ -4,7 +4,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hints } from '../src/routes/catalog';
 import { makeServer, type TestServer } from './helpers';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 

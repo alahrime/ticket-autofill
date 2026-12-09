@@ -10,7 +10,7 @@ import { propose } from '../src/jobs/propose';
 import { openImDb } from '../src/invomax/imdb';
 import { loadParts } from '../src/routes/catalog';
 import { makeServer, type TestServer } from './helpers';
-import { REPO_ROOT, tempDir } from './py';
+import { REPO_ROOT, tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 

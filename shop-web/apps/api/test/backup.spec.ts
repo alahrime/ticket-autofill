@@ -8,7 +8,7 @@ import { type Config, loadConfig } from '../src/config';
 import { BadInput } from '../src/errors';
 import { openImDb } from '../src/invomax/imdb';
 import { releaseLock, takeLock } from '../src/invomax/import';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 let tmp: { dir: string; done: () => void };
 let cfg: Config;

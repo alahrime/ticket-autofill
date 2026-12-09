@@ -11,7 +11,7 @@ import { LinkStore } from '../src/history/links';
 import { openImDb } from '../src/invomax/imdb';
 import { TicketStore } from '../src/store';
 import { ADMIN, makeServer, send, type TestServer } from './helpers';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
 

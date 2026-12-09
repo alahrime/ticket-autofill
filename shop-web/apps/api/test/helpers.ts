@@ -14,7 +14,7 @@ import type { Deps } from '../src/http/deps';
 import { type Nightly, type NightlyOpts, startNightly } from '../src/nightly';
 import { listen, openHistory } from '../src/server';
 import { TicketStore } from '../src/store';
-import { REPO_ROOT, tempDir } from './py';
+import { REPO_ROOT, tempDir } from './tmp';
 
 export const ADMIN = 'Owner Test';
 export const PASSWORD = 'made-up-pass-1';

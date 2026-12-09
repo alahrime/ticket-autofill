@@ -7,7 +7,7 @@ import { LinkStore } from '../src/history/links';
 import { openImDb } from '../src/invomax/imdb';
 import { normalPlate } from '@shop/invomax';
 import { TicketStore } from '../src/store';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 const DESK = {
   first: 'jane',

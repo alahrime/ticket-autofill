@@ -8,7 +8,7 @@ import { runImportCommand } from '../src/cli';
 import { type Config, loadConfig } from '../src/config';
 import { copyTable, importOnce, lastGoodImport, lastImport, releaseLock, takeLock } from '../src/invomax/import';
 import { openImDb } from '../src/invomax/imdb';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 const invFile = (records: Buffer[], headerCount?: number): Buffer =>
   btrieveFile({ pageSize: 1536, recordLength: 498, records, headerCount });

@@ -16,7 +16,7 @@ import { JobIndex } from '../src/jobs/index';
 import { JobMap } from '../src/jobs/jobmap';
 import { due, latestTwoAm, type Nightly, NIGHTLY_CHECK_MS, startNightly } from '../src/nightly';
 import { TicketStore } from '../src/store';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 const invFile = (records: Buffer[]): Buffer => btrieveFile({ pageSize: 1536, recordLength: 498, records });
 const detFile = (records: Buffer[]): Buffer => btrieveFile({ pageSize: 1024, recordLength: 265, records });

@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { createApp } from '../src/app';
 import { loadContract, specPath, validRequest } from '../src/http/contract';
 import { CAR, makeServer, send, type TestServer } from './helpers';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
 

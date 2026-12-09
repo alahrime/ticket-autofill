@@ -1,8 +1,8 @@
 // shop-settings.json: ownBilling and the shop's details (made-up values only).
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 const EMPTY_SHOP = { name: '', address: [], phone: '', hours: '' };
 const SHOP = { name: 'TEST SHOP', address: ['1 MAIN ST', 'ANYTOWN, VA 00000'], phone: '(555)010-0001', hours: 'M-F 8-5' };
@@ -138,5 +138,21 @@ describe('technicianNames in shop-settings.json', () => {
     expect(load().technicianNames).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain('technicianNames');
+  });
+});
+
+describe('the root walk-up', () => {
+  it('the root is the nearest folder holding web/admin.html', () => {
+    mkdirSync(join(tmp.dir, 'a', 'web'), { recursive: true });
+    writeFileSync(join(tmp.dir, 'a', 'web', 'admin.html'), '');
+    const start = join(tmp.dir, 'a', 'shop-web', 'apps', 'api', 'dist');
+    mkdirSync(start, { recursive: true });
+    expect(loadConfig({}, start).root).toBe(join(tmp.dir, 'a'));
+  });
+
+  it('a shop.py alone no longer marks the root', () => {
+    mkdirSync(join(tmp.dir, 'b', 'sub'), { recursive: true });
+    writeFileSync(join(tmp.dir, 'b', 'shop.py'), '');
+    expect(() => loadConfig({}, join(tmp.dir, 'b', 'sub'))).toThrow(/web\/admin\.html not found/);
   });
 });
