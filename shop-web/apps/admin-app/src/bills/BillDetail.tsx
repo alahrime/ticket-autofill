@@ -1,18 +1,13 @@
 // One bill's two sides: our ticket (what the mechanic wrote) and InvoMax's bill (what the customer paid), each
-// with its lines and totals, how they were tied together, and the admin's changes for a ticket of ours. Our own
-// bill has Reprint, Fix bill (on the desk page) and Delete bill.
+// with its lines and totals, and how they were tied together (old links are shown, not changed). Our own bill
+// has Reprint, Fix bill (on the desk page) and Delete bill.
 import { useEffect, useId, useRef, useState } from 'react';
 import { type Bill, type BillAfter, type BillBefore, type BillLink, type BillOwn, useGetInvoice } from '@shop/api-client';
 import { errorText, money, phone, when } from '../lib/format';
 import { DeleteBill } from './DeleteBill';
-import { LinkByNumber } from './LinkByNumber';
-import { TypeFinalForm } from './TypeFinalForm';
-import { useBillChanges } from './useBillChanges';
 
 type Props = {
   billKey: string;
-  /** A change gave the row a new key (a link makes t<id> into im<no>, an unlink the other way). */
-  onKeyChange?(key: string): void;
   onClose?(): void;
   /** Delete bill deleted our bill #no (its ticket is back in approved). */
   onDeleted?(no: string): void;
@@ -163,56 +158,6 @@ function InvoMaxBill({ after }: { after: BillAfter | null }) {
   );
 }
 
-/** Unlink, Link by bill number and Type the final bill, for the ticket of ours on this bill. */
-function Changes({ bill, onKeyChange }: { bill: Bill & { before: BillBefore }; onKeyChange?(key: string): void }) {
-  const changes = useBillChanges();
-  const [typing, setTyping] = useState(false);
-  const formId = useId();
-  const ticket = bill.before.ticket_id;
-  const version = bill.link?.version ?? null;
-  const linked = bill.link?.source === 'invomax';
-
-  const done = (b: Bill | null): boolean => {
-    if (b && b.key !== bill.key) onKeyChange?.(b.key);
-    return b !== null;
-  };
-
-  return (
-    <div className="changes">
-      {changes.error && (
-        <p className="error" role="alert">
-          {changes.error}
-        </p>
-      )}
-      {bill.link && (
-        <button type="button" disabled={changes.pending} onClick={() => void changes.unlink(ticket, version).then(done)}>
-          Unlink
-        </button>
-      )}
-      {!linked && (
-        <>
-          <LinkByNumber disabled={changes.pending} onLink={async (no) => done(await changes.link(ticket, no, version))} />
-          <button type="button" aria-expanded={typing} aria-controls={formId} onClick={() => setTyping((t) => !t)}>
-            Type the final bill
-          </button>
-          {typing && (
-            <TypeFinalForm
-              id={formId}
-              disabled={changes.pending}
-              onCancel={() => setTyping(false)}
-              onSave={async (money) => {
-                const ok = done(await changes.final(ticket, money, version));
-                if (ok) setTyping(false);
-                return ok;
-              }}
-            />
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 /** Our bill's revisions before the latest, each with when and who, to view or print as it was stored. */
 function EarlierRevisions({ own }: { own: BillOwn }) {
   const id = useId();
@@ -242,7 +187,7 @@ function EarlierRevisions({ own }: { own: BillOwn }) {
   );
 }
 
-export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = false }: Props) {
+export function BillDetail({ billKey, onClose, onDeleted, focus = false }: Props) {
   const headingId = useId();
   const [gone, setGone] = useState(false); // Delete bill found it deleted already (on another device)
   const heading = useRef<HTMLHeadingElement>(null);
@@ -325,7 +270,6 @@ export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = f
             </div>
           )}
           {bill.own && <EarlierRevisions own={bill.own} />}
-          {bill.before && !bill.own && bill.link?.source !== 'ours' && <Changes key={bill.key} bill={{ ...bill, before: bill.before }} onKeyChange={onKeyChange} />}
         </>
       )}
     </section>

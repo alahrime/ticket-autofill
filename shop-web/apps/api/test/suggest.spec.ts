@@ -10,6 +10,14 @@ jest.setTimeout(30_000);
 
 const s = (unit: number, date: string, year: number | null, make = 'HONDA', model = 'HR-V') => ({ unit, date, year, make, model });
 const NOW = new Date('2026-11-21T12:00:00');
+/** A v1 link row, straight into the table (no code makes one now): what the suggestions still skip. */
+const finalRow = (db: DatabaseSync, ticket: number, no: string | null, source: 'invomax' | 'none'): void => {
+  db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, ?, '2026-11-21T09:00:00', 'admin#1')").run(
+    ticket,
+    no,
+    source,
+  );
+};
 const HRV = { year: 2019, make: 'HONDA', model: 'HR-V' };
 
 describe('suggest', () => {
@@ -120,8 +128,8 @@ describe('ourSamples and the route', () => {
          VALUES ('9000001', '2026-10-05', '', 'DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', 'XKS4827')`,
       )
       .run();
-    srv.deps.links.link(b, '9000001', null, 'admin#1');
-    srv.deps.links.markNone(c, null, 'admin#1');
+    finalRow(srv.db, b, '9000001', 'invomax');
+    finalRow(srv.db, c, null, 'none');
     const part = ourSamples(srv.store, srv.deps.links, 'FBP', 'part');
     expect(part.map((x) => x.unit).sort((p, q) => p - q)).toEqual([4000, 6000]);
     const labor = ourSamples(srv.store, srv.deps.links, 'FBP', 'labor');
@@ -188,7 +196,7 @@ describe('ourSamples and the route', () => {
          VALUES ('9000001', '2026-10-05', '', 'DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', 'XKS4827')`,
       )
       .run();
-    srv.deps.links.link(id, '9000001', null, 'admin#1'); // now its bill carries it
+    finalRow(srv.db, id, '9000001', 'invomax'); // now its bill carries it
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(3);
     expect(list).toHaveBeenCalledTimes(3);
     list.mockRestore();

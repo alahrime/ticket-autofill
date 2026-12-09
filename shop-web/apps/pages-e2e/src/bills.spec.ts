@@ -9,7 +9,7 @@ async function noViolations(page: Page): Promise<void> {
   expect(result.violations).toEqual([]);
 }
 
-test('Bill history: search, both sides, link a ticket that needs its bill, no axe violations', async ({ page }) => {
+test('Bill history: search, both sides of an old link, no Needs bill and no link buttons, no axe violations', async ({ page }) => {
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.goto('/admin');
   await page.getByRole('link', { name: 'Bill history' }).click();
@@ -36,19 +36,10 @@ test('Bill history: search, both sides, link a ticket that needs its bill, no ax
   await expect(theirs).toContainText('REPLACE FRONT PADS');
   await expect(theirs).toContainText('$210.00');
   await expect(detail).toContainText('Our subtotal differs by $60.00');
-  await expect(detail.getByRole('button', { name: 'Unlink' })).toBeVisible();
-  await noViolations(page);
-
-  // the ticket with no bill yet: link it to its candidate
-  const needs = page.locator('#needs');
-  const link = needs.getByRole('button', { name: /^Link bill 9000002 to ticket #\d+$/ });
-  await expect(link).toBeVisible();
-  const ticket = /#(\d+)$/.exec((await link.getAttribute('aria-label')) ?? '')?.[1];
-  expect(ticket).toBeTruthy();
-  await link.click();
-  await expect(needs.getByRole('status')).toHaveText(`Linked ticket #${ticket} to bill 9000002`);
-  await expect(needs.getByRole('button', { name: /^Link bill 9000002 to ticket/ })).toHaveCount(0);
-  await expect(results.getByRole('row', { name: /9000002/ })).toContainText('JANE TESTCASE'); // the list refreshed
+  await expect(detail).toContainText('Linked automatically'); // the old link still shows
+  await expect(detail.getByRole('button', { name: /link/i })).toHaveCount(0); // and can't be changed
+  await expect(page.locator('#needs')).toHaveCount(0);
+  await expect(results.getByRole('row', { name: /9000002/ })).toContainText('JANE DOE'); // never linked
   await noViolations(page);
 
   // a phone's width: the detail goes below the table, nothing scrolls sideways

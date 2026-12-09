@@ -537,122 +537,6 @@ paths:
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/needs-bill:
-    get:
-      operationId: listNeedsBill
-      tags: [bills]
-      summary: Filled tickets with no bill yet (admin)
-      description: The newest 200, newest filled first, each with up to 5 InvoMax bills that might be theirs.
-      responses:
-        '200':
-          description: The tickets.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [tickets]
-                properties:
-                  tickets:
-                    type: array
-                    items: { $ref: '#/components/schemas/NeedsBill' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-
-  /api/invoices/{key}/link:
-    post:
-      operationId: linkInvoice
-      tags: [bills]
-      summary: Link a filled ticket to an InvoMax bill (admin)
-      description: |
-        Any bill InvoMax still has, typed by number or picked from the candidates. `version` is the link's as
-        GET /api/invoices/{key} gave it (`link.version`; null when there was none): another is 409, as is a bill
-        another ticket has. A `t<id>` key only; an `im` key is 404.
-      parameters:
-        - $ref: '#/components/parameters/TicketKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LinkIn' }
-            example: { invoice_no: '9000001', version: null }
-      responses:
-        '200': { $ref: '#/components/responses/BillNow' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Changed' }
-
-  /api/invoices/{key}/unlink:
-    post:
-      operationId: unlinkInvoice
-      tags: [bills]
-      summary: Undo a ticket's link, typed bill or none (admin)
-      description: An unlinked pair is never linked again by itself. 404 when there is nothing to undo.
-      parameters:
-        - $ref: '#/components/parameters/TicketKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LinkVersioned' }
-            example: { version: 1 }
-      responses:
-        '200': { $ref: '#/components/responses/BillNow' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Changed' }
-
-  /api/invoices/{key}/none:
-    post:
-      operationId: markNoInvoice
-      tags: [bills]
-      summary: Mark a filled ticket as having no InvoMax bill (admin)
-      parameters:
-        - $ref: '#/components/parameters/TicketKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LinkVersioned' }
-            example: { version: null }
-      responses:
-        '200': { $ref: '#/components/responses/BillNow' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Changed' }
-
-  /api/invoices/{key}/final:
-    post:
-      operationId: typeFinal
-      tags: [bills]
-      summary: Type a ticket's final bill by hand (admin)
-      description: |
-        For a bill InvoMax doesn't have. Dollars, to the cent, 0 to 1,000,000 each; `total` must be parts +
-        labor + supplies + tax (no discount). The invoice number, if given, must be no other ticket's. Once our
-        own first invoice number is confirmed, an all-digit number at or above our next one is 409: InvoMax makes
-        no new bills then, so it is a typo that would drive our numbers. The number of a bill of ours that was
-        deleted is 409 too: it is never used again.
-      parameters:
-        - $ref: '#/components/parameters/TicketKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/FinalIn' }
-            example: { invoice_no: '9000002', parts: 120, labor: 90, supplies: 10.5, tax: 7.83, total: 228.33, version: 1 }
-      responses:
-        '200': { $ref: '#/components/responses/BillNow' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Changed' }
-
   /api/job-map:
     get:
       operationId: listJobMap
@@ -1052,14 +936,6 @@ components:
         characters once decoded) or t<1 to 9 digits> (a ticket), as a row's `key` gives it; anything else is 404.
       schema: { type: string, pattern: '^(im.{1,120}|t[0-9]{1,9})$' }
       example: im9000001
-    TicketKey:
-      name: key
-      in: path
-      required: true
-      description: t<ticket id, 1 to 9 digits>; anything else (an im key too) is 404.
-      schema: { type: string, pattern: '^t[1-9][0-9]{0,8}$' }
-      example: t2
-
     OwnBillNo:
       name: no
       in: path
@@ -1102,13 +978,8 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Conflict' }
-    BillNow:
-      description: The ticket's row as it is now, as GET /api/invoices/{key} gives it.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Bill' }
     Changed:
-      description: Changed on another device (the link's version), or the bill is another ticket's.
+      description: Refused as things stand now (for example the first number is already confirmed).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1522,7 +1393,7 @@ components:
         source: { type: string, enum: [invomax, typed, none, ours] }
         linked_by: { type: string, description: 'auto, or admin#<id>.' }
         linked_at: { type: string }
-        version: { type: integer, description: 'What link, unlink, none and final send back.' }
+        version: { type: integer, description: "The link's version, as stored." }
 
     BillOwn:
       description: Our own bill's number and revisions.
@@ -1582,76 +1453,6 @@ components:
         bills:
           type: array
           items: { $ref: '#/components/schemas/BillRow' }
-
-    Candidate:
-      type: object
-      required: [invoice_no, date, name, plate, total, why]
-      properties:
-        invoice_no: { type: string }
-        date: { type: string }
-        name: { type: string }
-        plate: { type: string }
-        total: { type: number, description: Dollars. }
-        why: { type: string, enum: [plate, phone] }
-
-    NeedsBill:
-      type: object
-      required: [ticket_id, name, vehicle, plate, filled, subtotal, candidates]
-      properties:
-        ticket_id: { type: integer }
-        name: { type: string }
-        vehicle: { type: string }
-        plate: { type: string }
-        filled: { type: string, description: The day it was filled (YYYY-MM-DD). }
-        subtotal: { type: number, description: 'Parts + labor on the ticket, in dollars.' }
-        candidates:
-          type: array
-          items: { $ref: '#/components/schemas/Candidate' }
-
-    LinkVersion:
-      description: The link's version as GET /api/invoices/{key} gave it (link.version); null when there was none.
-      x-error: version must be null or a whole number
-      type: [integer, 'null']
-      minimum: 0
-      maximum: 9007199254740991
-
-    InvoiceNo:
-      x-error: invoice_no must be 1 to 7 digits
-      type: string
-      pattern: '^[0-9]{1,7}$'
-
-    LinkIn:
-      type: object
-      required: [invoice_no, version]
-      properties:
-        invoice_no: { $ref: '#/components/schemas/InvoiceNo' }
-        version: { $ref: '#/components/schemas/LinkVersion' }
-
-    LinkVersioned:
-      type: object
-      required: [version]
-      properties:
-        version: { $ref: '#/components/schemas/LinkVersion' }
-
-    Dollars:
-      description: Dollars to the cent, 0 to 1,000,000.
-      x-error: money must be dollars, 0 to 1000000
-      type: number
-      minimum: 0
-      maximum: 1000000
-
-    FinalIn:
-      description: InvoMax's bill as typed by the admin. total = parts + labor + supplies + tax (no discount).
-      type: object
-      required: [parts, labor, supplies, tax, total, version]
-      properties:
-        invoice_no: { $ref: '#/components/schemas/InvoiceNo' }
-        parts: { $ref: '#/components/schemas/Dollars' }
-        labor: { $ref: '#/components/schemas/Dollars' }
-        supplies: { $ref: '#/components/schemas/Dollars' }
-        tax: { $ref: '#/components/schemas/Dollars' }
-        total: { $ref: '#/components/schemas/Dollars' }
-        version: { $ref: '#/components/schemas/LinkVersion' }
 
     ImCode:
       description: An InvoMax line code (FBP, LABOR, INSTALL-).

@@ -360,16 +360,6 @@ h3 {
   white-space: nowrap;
 }
 
-/* needs a bill */
-.needs {
-  margin-bottom: 20px;
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--warn);
-  border-radius: 16px;
-  background: linear-gradient(180deg, #1f2832, var(--surface) 64px);
-  box-shadow: 0 1px 2px #0006, 0 4px 16px #0003;
-}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
@@ -389,23 +379,6 @@ h3 {
   margin: 0 0 8px;
   color: var(--muted);
   font-size: 14px;
-}
-.candidates {
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-.candidates li {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-  font-size: 15px;
-}
-.candidates li span {
-  overflow-wrap: anywhere;
 }
 .card-actions {
   display: flex;
@@ -698,35 +671,6 @@ button.danger {
 .revisions li {
   margin: 2px 0;
 }
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  align-items: end;
-}
-.inline-form label {
-  flex-basis: 100%;
-  margin: 0;
-}
-.inline-form input {
-  width: 9em;
-}
-.inline-form .error {
-  flex-basis: 100%;
-  margin: 0;
-}
-.final-form {
-  flex-basis: 100%;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr));
-  gap: 10px 12px;
-}
-.final-form .error,
-.final-form .actions {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-
 /* job mapping */
 .coverage,
 .list-head {

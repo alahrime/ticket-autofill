@@ -95,6 +95,12 @@ describe('the OpenAPI contract', () => {
     expect((await s.call('/api/upkeep/copy-backups', {}, a)).status).toBe(404);
   });
 
+  it('linking routes are gone', async () => {
+    const a = await s.admin();
+    expect((await s.call('/api/needs-bill', undefined, a)).status).toBe(404);
+    for (const op of ['link', 'unlink', 'none', 'final']) expect([op, (await s.call(`/api/invoices/T1/${op}`, {}, a)).status]).toEqual([op, 404]);
+  });
+
   it('is OpenAPI 3.1 with the shared schemas', () => {
     expect(SPEC.openapi).toMatch(/^3\.1\./);
     for (const name of ['Ticket', 'Line', 'Deposit', 'Totals', 'Error', 'User', 'Me', 'Hint', 'NewTicket', 'CheckIn', 'Edit', 'Move'])
@@ -119,8 +125,7 @@ describe('the OpenAPI contract', () => {
     const a = await s.admin();
     expect((await s.call('/api/tickets', CAR, a)).body).toMatchObject({ id: 1 }); // the examples' ticket 1
     seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
-    // the first number is then 9000003, above InvoMax's 9000001 and the final example's typed 9000002, and
-    // ticket 1 (working, version 5) is billed
+    // the first number is then 9000003, above InvoMax's 9000001, and ticket 1 (working, version 5) is billed
     const check = responseChecker();
     // in file order, the deletes last: a delete removes what the other examples read (ticket 1's bill)
     const ordered = [...operations()].sort(([m1], [m2]) => Number(m1 === 'delete') - Number(m2 === 'delete'));

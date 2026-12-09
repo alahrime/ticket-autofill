@@ -1,4 +1,4 @@
-// Bill history (/api/invoices, /api/customers, /api/needs-bill and the link routes) over a real server.
+// Bill history (/api/invoices and /api/customers) over a real server.
 // Every name, phone and plate here is made up.
 import { normalPlate } from '@shop/invomax';
 import { splitVehicle } from '../src/history/bills';
@@ -58,10 +58,6 @@ const link = (ticket: number, no: string): void => {
 };
 const get = async (path: string, cookie: string | undefined = a): Promise<[number, J]> => {
   const r = await s.call(path, undefined, cookie);
-  return [r.status, r.body];
-};
-const post = async (path: string, body: unknown, cookie: string | undefined = a): Promise<[number, J]> => {
-  const r = await s.call(path, body, cookie);
   return [r.status, r.body];
 };
 const keys = async (query: string): Promise<string[]> => {
@@ -247,7 +243,6 @@ describe('Bill history', () => {
       expect([no, code, b.key, b.after?.invoice_no, b.after?.lines.length]).toEqual([no, 200, key, no, 1]);
     }
     expect((await get('/api/invoices/im9000001B'))[0]).toBe(404); // only the exact number
-    expect((await post(`/api/invoices/im9000001A/link`, { invoice_no: '9000001', version: null }))[0]).toBe(404);
   });
 
   it('a bad or unknown key is 404', async () => {
@@ -309,74 +304,6 @@ describe('Bill history', () => {
     for (const p of logged.filter((x) => x !== logged[1])) expect(p).not.toMatch(/\d/); // no phone digit at all
     expect(s.log()).not.toMatch(/0100000|555/);
   });
-
-  it('links by typing any bill number, checking the version; unlink, none and a typed final', async () => {
-    const t3 = filled('2026-11-18', { plate: 'zzz-999', phone: '5550100009' });
-    // 9000002 is far from t3's day and plate: never a candidate, but the admin can type it
-    expect((await get('/api/needs-bill'))[1].tickets.find((x: J) => x.ticket_id === t3).candidates).toEqual([]);
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000002', version: 1 })).toEqual([409, { error: 'changed on another device' }]);
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000002', version: null })).toMatchObject([200, { key: 'im9000002' }]);
-    const [, b] = await get('/api/invoices/im9000002');
-    expect(b.before.ticket_id).toBe(t3);
-    expect(b.link).toMatchObject({ source: 'invomax', linked_by: `admin#${s.ids['Owner Test']}`, version: 1 });
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000009', version: 1 })).toEqual([404, { error: 'not found' }]);
-    expect((await post(`/api/invoices/t${t2}/link`, { invoice_no: '9000002', version: null }))[0]).toBe(409); // taken
-    expect(await post(`/api/invoices/t${t3}/unlink`, { version: 1 })).toMatchObject([200, { key: `t${t3}`, link: null }]);
-    expect(await post(`/api/invoices/t${t3}/none`, { version: null })).toMatchObject([200, { link: { source: 'none', version: 1 } }]);
-    const final = { invoice_no: '9000555', parts: 120, labor: 90.5, supplies: 10.25, tax: 7.83, total: 228.58, version: 1 };
-    const [code, f] = await post(`/api/invoices/t${t3}/final`, final);
-    expect(code).toBe(200);
-    expect(f.after).toMatchObject({ invoice_no: '9000555', parts: 120, labor: 90.5, supplies: 10.25, tax: 7.83, total: 228.58, source: 'typed' });
-    expect(f.link).toMatchObject({ source: 'typed', version: 2 });
-    expect(f.difference).toBe(-60.5);
-    const stored = s.db.prepare('SELECT parts, labor, supplies, tax, total FROM invoice_finals WHERE ticket_id = ?').get(t3);
-    expect(stored).toEqual({ parts: 12000, labor: 9050, supplies: 1025, tax: 783, total: 22858 }); // cents
-    expect((await get(`/api/invoices?name=jane&from=2026-11-18&to=2026-11-18`))[1].rows).toMatchObject([
-      { key: `t${t3}`, invoice_no: '9000555', total: 228.58 },
-    ]);
-    expect((await post(`/api/invoices/t${t3}/final`, { parts: 1, labor: 0, supplies: 0, tax: 0, total: 1, version: 2 }))[0]).toBe(200); // no number
-  });
-
-  it('refuses bad link and final input with 400', async () => {
-    const bad: Array<[string, unknown]> = [
-      ['link', { invoice_no: 'abc', version: null }],
-      ['link', { invoice_no: '12345678', version: null }],
-      ['link', { invoice_no: '', version: null }],
-      ['link', { invoice_no: 9000002, version: null }],
-      ['link', { invoice_no: '9000002' }],
-      ['link', { invoice_no: '9000002', version: -1 }],
-      ['link', { invoice_no: '9000002', version: 1.5 }],
-      ['link', { invoice_no: '9000002', version: '1' }],
-      ['unlink', {}],
-      ['none', { version: 2 ** 53 }],
-      ['final', { parts: 1, labor: 1, supplies: 1, tax: 1, total: 5, version: null }],
-      ['final', { parts: 1.005, labor: 0, supplies: 0, tax: 0, total: 1.005, version: null }],
-      ['final', { parts: -1, labor: 0, supplies: 0, tax: 0, total: -1, version: null }],
-      ['final', { parts: 1000001, labor: 0, supplies: 0, tax: 0, total: 1000001, version: null }],
-      ['final', { parts: '1', labor: 0, supplies: 0, tax: 0, total: 1, version: null }],
-      ['final', { labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-      ['final', { invoice_no: 'x1', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-    ];
-    for (const [op, body] of bad) {
-      const [code, r] = await post(`/api/invoices/t${t2}/${op}`, body);
-      expect([op, body, code, Object.keys(r)]).toEqual([op, body, 400, ['error']]);
-    }
-    expect((await post('/api/invoices/im9000002/link', { invoice_no: '9000002', version: null }))[0]).toBe(404);
-    expect((await post('/api/invoices/t0/none', { version: null }))[0]).toBe(404);
-    expect((await post('/api/invoices/t999/none', { version: null }))[0]).toBe(404);
-  });
-
-  it('needs-bill lists filled tickets with no final, money in dollars', async () => {
-    bill('9000004', '2026-11-16', { first: 'ANN', last: 'SAMPLE', phone: '5550100003', plate: 'QQQ-111', total: 15000 });
-    const [code, r] = await get('/api/needs-bill');
-    expect(code).toBe(200);
-    expect(r.tickets).toEqual([
-      expect.objectContaining({
-        ticket_id: t2, plate: 'QQQ-111', filled: '2026-11-15', subtotal: 150,
-        candidates: [expect.objectContaining({ invoice_no: '9000004', total: 150, why: 'plate' })],
-      }),
-    ]);
-  });
 });
 
 describe('who may', () => {
@@ -388,23 +315,12 @@ describe('who may', () => {
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
-  const POSTS: Array<[string, unknown]> = [
-    ['/api/invoices/t1/link', { invoice_no: '9000001', version: null }],
-    ['/api/invoices/t1/unlink', { version: 1 }],
-    ['/api/invoices/t1/none', { version: null }],
-    ['/api/invoices/t1/final', { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-  ];
-
+  const GETS = ['/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000'];
   it('a mechanic gets 403 on every route; no session gets 401', async () => {
     const m = await s.tech('Al Fixit');
     for (const p of GETS) {
       expect([p, (await get(p, m))[0]]).toEqual([p, 403]);
       expect([p, (await get(p, ''))[0]]).toEqual([p, 401]);
-    }
-    for (const [p, body] of POSTS) {
-      expect([p, (await post(p, body, m))[0]]).toEqual([p, 403]);
-      expect([p, (await post(p, body, ''))[0]]).toEqual([p, 401]);
     }
   });
 });
@@ -586,5 +502,211 @@ describe('our own bills in Bill history', () => {
   it('other bills have own: null', async () => {
     const other = filled('2026-11-15', { first: 'Ann', last: 'Sample', plate: 'qqq-111', phone: '(555) 010-0003' });
     expect((await get(`/api/invoices/t${other}`))[1].own).toBeNull();
+  });
+});
+
+describe('v1 links (rows from InvoMax linking stay visible)', () => {
+  beforeEach(async () => {
+    s = await makeServer();
+    a = await s.admin();
+  });
+  afterEach(() => s.close());
+
+  it('v1 links still show', async () => {
+    const t1 = filled('2026-11-20');
+    bill('9000001', '2026-11-20', { plate: 'TST-0001' });
+    imLine('9000001', 1);
+    const t2 = filled('2026-11-19', { first: 'Ann', last: 'Sample', phone: '5550100003', plate: 'qqq-111' });
+    const t3 = filled('2026-11-18', { first: 'Bob', last: 'Sample', phone: '5550100004', plate: 'rrr-222' });
+    const ins = s.db.prepare(
+      'INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    ins.run(t1, '9000001', 'invomax', '2026-11-21T09:00:00', 'auto', null, null, null, null, null, 1);
+    ins.run(t2, '9000555', 'typed', '2026-11-21T10:00:00', 'admin#7', 12000, 9050, 1025, 783, 22858, 2);
+    ins.run(t3, null, 'none', '2026-11-21T11:00:00', 'admin#7', null, null, null, null, null, 1);
+    const out: Record<string, unknown> = { list: (await get('/api/invoices?from=2026-11-18&to=2026-11-20'))[1] };
+    for (const k of ['im9000001', `t${t2}`, `t${t3}`]) out[k] = (await get(`/api/invoices/${k}`))[1];
+    // captured from a run on 047637e, before linking was removed
+    expect(out).toEqual({
+      "list": {
+        "rows": [
+          {
+            "key": "im9000001",
+            "date": "2026-11-20",
+            "invoice_no": "9000001",
+            "ticket_id": 1,
+            "name": "JANE TESTCASE",
+            "phone": "5550100000",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "TST-0001",
+            "total": 228.33
+          },
+          {
+            "key": "t2",
+            "date": "2026-11-19",
+            "invoice_no": "9000555",
+            "ticket_id": 2,
+            "name": "ANN SAMPLE",
+            "phone": "5550100003",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "QQQ-111",
+            "total": 228.58
+          },
+          {
+            "key": "t3",
+            "date": "2026-11-18",
+            "invoice_no": null,
+            "ticket_id": 3,
+            "name": "BOB SAMPLE",
+            "phone": "5550100004",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "RRR-222",
+            "total": null
+          }
+        ],
+        "total": 3,
+        "page": 1,
+        "per_page": 50
+      },
+      "im9000001": {
+        "key": "im9000001",
+        "customer": {
+          "name": "JANE TESTCASE",
+          "phone": "5550100000",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "TST-0001"
+        },
+        "before": {
+          "ticket_id": 1,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": {
+          "invoice_no": "9000001",
+          "date": "2026-11-20",
+          "parts": 120,
+          "labor": 90,
+          "supplies": 10.5,
+          "discount": 0,
+          "deposit": 250,
+          "tax": 7.83,
+          "total": 228.33,
+          "balance": 0,
+          "lines": [
+            {
+              "code": "P1",
+              "description": "ITEM 1",
+              "kind": "part",
+              "qty": 2,
+              "unit": 12.5,
+              "amount": 25
+            }
+          ],
+          "source": "invomax",
+          "gone": false
+        },
+        "link": {
+          "source": "invomax",
+          "linked_by": "auto",
+          "linked_at": "2026-11-21T09:00:00",
+          "version": 1
+        },
+        "difference": -60,
+        "own": null
+      },
+      "t2": {
+        "key": "t2",
+        "customer": {
+          "name": "ANN SAMPLE",
+          "phone": "5550100003",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "QQQ-111"
+        },
+        "before": {
+          "ticket_id": 2,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": {
+          "invoice_no": "9000555",
+          "date": "2026-11-21",
+          "parts": 120,
+          "labor": 90.5,
+          "supplies": 10.25,
+          "discount": 0,
+          "deposit": 0,
+          "tax": 7.83,
+          "total": 228.58,
+          "balance": 228.58,
+          "lines": [],
+          "source": "typed",
+          "gone": false
+        },
+        "link": {
+          "source": "typed",
+          "linked_by": "admin#7",
+          "linked_at": "2026-11-21T10:00:00",
+          "version": 2
+        },
+        "difference": -60.5,
+        "own": null
+      },
+      "t3": {
+        "key": "t3",
+        "customer": {
+          "name": "BOB SAMPLE",
+          "phone": "5550100004",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "RRR-222"
+        },
+        "before": {
+          "ticket_id": 3,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": null,
+        "link": {
+          "source": "none",
+          "linked_by": "admin#7",
+          "linked_at": "2026-11-21T11:00:00",
+          "version": 1
+        },
+        "difference": null,
+        "own": null
+      }
+    });
   });
 });

@@ -12,6 +12,6 @@ export interface BillLink {
   /** auto, or admin#<id>. */
   linked_by: string;
   linked_at: string;
-  /** What link, unlink, none and final send back. */
+  /** The link's version, as stored. */
   version: number;
 }

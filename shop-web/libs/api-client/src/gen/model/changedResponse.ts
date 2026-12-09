@@ -8,6 +8,6 @@
 import type { Error } from './error.js';
 
 /**
- * Changed on another device (the link's version), or the bill is another ticket's.
+ * Refused as things stand now (for example the first number is already confirmed).
  */
 export type ChangedResponse = Error;

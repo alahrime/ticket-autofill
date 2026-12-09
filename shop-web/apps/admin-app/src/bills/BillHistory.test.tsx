@@ -165,15 +165,16 @@ describe('BillHistory', () => {
     await screen.findByRole('region', { name: /Old bill #9000001/ });
   });
 
-  it('shows the needs-bill section at the top', async () => {
+  it('has no needs-bill section and never asks for one', async () => {
     renderWithClient(<BillHistory />);
-    expect(await screen.findByRole('region', { name: /need their bill/i })).toHaveAttribute('id', 'needs');
+    await screen.findByRole('row', { name: /9000001/ });
+    expect(screen.queryByRole('region', { name: /need their bill/i })).not.toBeInTheDocument();
+    expect(callsTo(calls, 'GET', '/api/needs-bill')).toHaveLength(0);
   });
 
   it('shows the server refusing a filter', async () => {
     calls = mockFetch((method, url) => {
       if (url.startsWith('/api/invoices?')) return [400, { error: 'phone must have a digit' }];
-      if (url === '/api/needs-bill') return [200, { tickets: [] }];
       if (url === '/api/invoices') return [200, list()];
       return undefined;
     });
@@ -193,8 +194,7 @@ describe('BillHistory', () => {
     const withNotes = (deletions: unknown[] | null) => {
       calls = mockFetch((method, url) => {
         if (url === '/api/own-bills/deleted') return deletions ? [200, { deletions }] : undefined;
-        if (url === '/api/needs-bill') return [200, { tickets: [] }];
-        if (url.startsWith('/api/invoices')) return [200, list()];
+          if (url.startsWith('/api/invoices')) return [200, list()];
         return undefined;
       });
     };
@@ -240,7 +240,6 @@ describe('BillHistory', () => {
     };
     calls = mockFetch((method, url) => {
       if (method === 'DELETE' && url === '/api/own-bills/9000010') return [200, { ticket: { id: 12, status: 'approved', version: 6 } }];
-      if (url === '/api/needs-bill') return [200, { tickets: [] }];
       if (url === '/api/invoices/t12') return [200, ours];
       if (url === '/api/tickets/12') return [200, { id: 12, status: 'filled', version: 5 }];
       if (url.startsWith('/api/invoices')) return [200, list()];
@@ -256,48 +255,31 @@ describe('BillHistory', () => {
     expect(screen.queryByRole('region', { name: /Ticket #12/ })).not.toBeInTheDocument();
   });
 
-  it('opening another bill resets the detail: no form, values or alert carried over from the last one', async () => {
+  it('opening another bill resets the detail: no Delete box carried over from the last one', async () => {
     const user = userEvent.setup();
     const ticketRow = (id: number): BillRow => ({ ...ROW, key: `t${id}`, invoice_no: null, ticket_id: id, total: null });
-    const ticketBill = (id: number): Bill => ({
+    const oursBill = (id: number): Bill => ({
       ...BILL,
       key: `t${id}`,
       before: { ...(BILL.before as NonNullable<Bill['before']>), ticket_id: id },
-      after: null,
-      link: null,
-      difference: null,
-      own: null,
+      after: { ...(BILL.after as NonNullable<Bill['after']>), invoice_no: `90000${id}`, source: 'ours' },
+      link: { source: 'ours', linked_by: 'admin#1', linked_at: '2026-11-23T14:22:05', version: 2 },
+      own: { invoice_no: `90000${id}`, revisions: 1, revised_at: null, revised_by: null, history: [] },
     });
     calls = mockFetch((method, url) => {
-      if (method === 'POST') return [409, { error: 'changed on another device' }];
-      if (url === '/api/needs-bill') return [200, { tickets: [] }];
-      if (url === '/api/invoices/t21') return [200, ticketBill(21)];
-      if (url === '/api/invoices/t22') return [200, ticketBill(22)];
+      if (url === '/api/invoices/t21') return [200, oursBill(21)];
+      if (url === '/api/invoices/t22') return [200, oursBill(22)];
+      if (/^\/api\/tickets\/2[12]$/.test(url)) return [200, { id: 21, status: 'filled', version: 5 }];
       if (url.startsWith('/api/invoices')) return [200, list([ticketRow(21), ticketRow(22)])];
       return undefined;
     });
     renderWithClient(<BillHistory />);
-    // B once first, so it is cached and shows at once when opened again (nothing loading in between)
-    await user.click(await screen.findByRole('button', { name: 'Open ticket #22' }));
-    await screen.findByLabelText('Link by bill number');
-    await user.click(screen.getByRole('button', { name: 'Open ticket #21' }));
-    await screen.findByRole('region', { name: 'Ticket #21' });
-    await waitFor(() => expect(callsTo(calls, 'GET', '/api/invoices/t21')).toHaveLength(1));
-    await screen.findByLabelText('Link by bill number');
-    // bill A: a refused link (the 409 alert), then the typed form with a value
-    await user.type(screen.getByLabelText('Link by bill number'), '9000009');
-    await user.click(screen.getByRole('button', { name: 'Link bill' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('changed on another device');
-    await user.click(screen.getByRole('button', { name: 'Type the final bill' }));
-    await user.type(screen.getByLabelText('Parts'), '5');
-
+    await user.click(await screen.findByRole('button', { name: 'Open ticket #21' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete bill' }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open ticket #22' }));
     await screen.findByRole('region', { name: 'Ticket #22' });
-    expect(screen.queryByRole('form', { name: 'Type the final bill' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Link by bill number')).toHaveValue('');
-    await user.click(screen.getByRole('button', { name: 'Type the final bill' }));
-    expect(screen.getByLabelText('Parts')).toHaveValue('');
-    expect(callsTo(calls, 'POST', '/api/invoices/t22/final')).toHaveLength(0);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete bill' })).toBeInTheDocument();
   });
 });

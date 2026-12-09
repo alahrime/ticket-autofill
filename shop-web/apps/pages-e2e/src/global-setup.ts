@@ -8,6 +8,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
 import { seedOldBills } from './old-bills';
 import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
@@ -22,6 +23,21 @@ function day(days = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** A v1 InvoMax link, as the old linking made it, straight into tickets.db (the server is up, so it waits for locks). */
+function linkOldBill(root: string, ticketId: number, invoiceNo: string): void {
+  const db = new DatabaseSync(join(root, 'tickets.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', ?, 'auto')").run(
+      ticketId,
+      invoiceNo,
+      `${day()}T09:00:00`,
+    );
+  } finally {
+    db.close();
+  }
 }
 
 /** Where config.app looks for the built admin app under a shop root. */
@@ -95,7 +111,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     recordLength: 498,
     records: [
       invoiceBytes({ invoice_no: '9000001', date: '2026-11-20', last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 21000 }),
-      // two days before the tickets are filled: a needs-bill candidate (14 days), never auto-linked (1 day)
+      // two days before the tickets are filled: an old bill no ticket is linked to
       invoiceBytes({ invoice_no: '9000002', date: day(-2), last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 10000, labor: 5000, total: 15000 }),
     ],
   });
@@ -153,11 +169,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
       return r.json();
     };
-    // Bill history: one XKS-4827 ticket linked to bill 9000001, one waiting for its bill (9000002 its candidate)
+    // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight in: nothing makes
+    // one now), one with no bill
     seedOldBills(root, invoiceBtv, detailBtv);
     const linked = await filledTicket(api, 'brakes squeak (linked)');
-    await api(`/api/invoices/t${linked}/link`, { invoice_no: '9000001', version: null });
-    await filledTicket(api, 'brakes squeak (needs its bill)');
+    linkOldBill(root, linked, '9000001');
+    await filledTicket(api, 'brakes squeak (no bill)');
   } catch (e) {
     server.kill();
     await exited;
