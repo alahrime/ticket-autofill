@@ -10,9 +10,10 @@ import { openDb } from '../src/db';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../src/errors';
 import { History } from '../src/history/bills';
 import { LinkStore } from '../src/history/links';
-import { openImDb } from '../src/invomax/imdb';
+import { emptyImDb, openImDb } from '../src/legacy/imdb';
 import { TicketStore } from '../src/store';
 import { ADMIN, makeServer, send, type TestServer } from './helpers';
+import { seedLegacy } from './legacy-seed';
 import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
@@ -48,12 +49,9 @@ let im: DatabaseSync;
 let tickets: TicketStore;
 let own: OwnBills;
 
+/** An old InvoMax bill of JANE DOE's, $1, into the test's invomax.db (made by the first one). */
 function imBill(no: string, date: string, plate = 'XKS-4827'): void {
-  im.prepare(
-    `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-       supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-     VALUES (?, ?, '', 'JANE DOE', 'JANE', 'DOE', '5550100000', ?, '', 0, 0, 0, 0, 0, 0, 100, 0, 0, '', '', '', '', '', ?)`,
-  ).run(no, date, plate, plate.replace(/[^A-Z0-9]/gi, '').toUpperCase());
+  seedLegacy(join(tmp.dir, 'invomax.db'), [{ no, date, name: 'JANE DOE', phone: '5550100000', plate, vehicle: '', total: 100, lines: [] }]);
 }
 
 const ticket = (extra: Record<string, unknown> = {}): number => tickets.create({ ...JANE, ...extra }).id;
@@ -86,11 +84,11 @@ function rawData(id: number, change: (d: Record<string, unknown>) => void): void
 beforeEach(() => {
   tmp = tempDir();
   db = openDb(join(tmp.dir, 'tickets.db'));
+  for (let n = 9000001; n <= 9000005; n++) imBill(String(n), '2026-11-20');
+  imBill('48888884', '2026-11-21'); // the outlier: 8 digits
   im = openImDb(join(tmp.dir, 'invomax.db'));
   tickets = new TicketStore(db);
   own = new OwnBills(db, im, SHOP, () => NOW);
-  for (let n = 9000001; n <= 9000005; n++) imBill(String(n), '2026-11-20');
-  imBill('48888884', '2026-11-21'); // the outlier: 8 digits
 });
 
 afterEach(() => {
@@ -116,12 +114,16 @@ describe('the first number', () => {
   });
 
   it('is 1 with nothing used at all, and says so', () => {
-    im.exec('DELETE FROM im_invoices');
-    expect(own.firstNumber()).toEqual({
-      confirmed: false,
-      proposed: '1',
-      from: { source: 'none', invoice_no: null, date: null, ticket_id: null },
-    });
+    const none = emptyImDb(); // a shop with no invomax.db
+    try {
+      expect(new OwnBills(db, none, SHOP, () => NOW).firstNumber()).toEqual({
+        confirmed: false,
+        proposed: '1',
+        from: { source: 'none', invoice_no: null, date: null, ticket_id: null },
+      });
+    } finally {
+      none.close();
+    }
   });
 
   it('is confirmed once, never at or below the highest used', () => {
@@ -581,7 +583,7 @@ describe('the invoice_finals CHECK migration', () => {
 describe('the /api/own-bills routes', () => {
   let s: TestServer;
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({ legacy: [] });
   });
   afterEach(() => s.close());
 
@@ -644,11 +646,9 @@ describe('the /api/own-bills routes', () => {
 
   it('proposes above the old bills, refuses a number at or below them; once confirmed, GET only reports', async () => {
     const oldBill = (no: string): void => {
-      s.im.prepare(
-        `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-           supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-         VALUES (?, date('now', 'localtime'), '', 'JANE DOE', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', '')`,
-      ).run(no);
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      seedLegacy(s.config.invomaxDb, [{ no, date: today, name: 'JANE DOE', phone: '', plate: '', vehicle: '', total: 0, lines: [] }]);
     };
     oldBill('9000007');
     const a = await s.admin();

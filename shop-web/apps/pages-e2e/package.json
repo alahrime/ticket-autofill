@@ -6,7 +6,6 @@
     "name": "pages-e2e",
     "implicitDependencies": [
       "api",
-      "invomax",
       "admin-app"
     ],
     "targets": {
@@ -15,8 +14,7 @@
         "dependsOn": [
           {
             "projects": [
-              "api",
-              "invomax"
+              "api"
             ],
             "target": "build"
           }

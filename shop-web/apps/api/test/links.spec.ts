@@ -1,9 +1,11 @@
 // The links between tickets and bills (history/links.ts).
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../src/db';
 import { LinkStore } from '../src/history/links';
-import { openImDb } from '../src/invomax/imdb';
+import { emptyImDb, openImDb } from '../src/legacy/imdb';
+import { seedLegacy } from './legacy-seed';
 import { tempDir } from './tmp';
 
 // What is left of the links: old InvoMax links are kept and read (LinkStore.invomaxLinked / invomaxMarker feed
@@ -54,17 +56,32 @@ describe('LinkStore', () => {
     expect(links.invomaxMarker()).not.toBe(one);
   });
 
-  it('openImDb adds plate_norm and its indexes to an older db', () => {
-    const path = join(tmp.dir, 'old.db');
-    const old = openImDb(path);
-    old.exec('DROP INDEX im_invoices_plate_norm');
-    old.exec('ALTER TABLE im_invoices DROP COLUMN plate_norm');
-    old.close();
-    const upgraded = openImDb(path);
-    const cols = (upgraded.prepare('PRAGMA table_info(im_invoices)').all() as { name: string }[]).map((c) => c.name);
-    expect(cols).toContain('plate_norm');
-    const idx = (upgraded.prepare('PRAGMA index_list(im_invoices)').all() as { name: string }[]).map((i) => i.name);
-    expect(idx).toEqual(expect.arrayContaining(['im_invoices_plate_norm', 'im_invoices_phone_date']));
-    upgraded.close();
+  it('openImDb reads an existing invomax.db and can never write it', () => {
+    const path = join(tmp.dir, 'invomax.db');
+    seedLegacy(path, [{ no: '9000001', date: '2026-11-20', name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS-4827', vehicle: '', total: 100, lines: [] }]);
+    const im = openImDb(path);
+    try {
+      expect(im.prepare('SELECT invoice_no, phone, plate_norm FROM im_invoices').all()).toEqual([
+        { invoice_no: '9000001', phone: '5550100000', plate_norm: 'XKS4827' },
+      ]);
+      expect(() => im.exec('UPDATE im_invoices SET total = 0')).toThrow(/readonly/);
+    } finally {
+      im.close();
+    }
+  });
+
+  it('with no invomax.db: openImDb fails, emptyImDb has the tables with no rows and takes no writes, and no file is made', () => {
+    const path = join(tmp.dir, 'invomax.db');
+    expect(() => openImDb(path)).toThrow();
+    const im = emptyImDb();
+    try {
+      for (const t of ['im_invoices', 'im_lines', 'im_imports'])
+        expect((im.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).toBe(0);
+      expect(() => im.exec("INSERT INTO im_imports (started, finished, ok, tries, invoices, lines, added, changed, gone) VALUES ('', '', 1, 1, 0, 0, 0, 0, 0)")).toThrow(/readonly/);
+    } finally {
+      im.close();
+    }
+    expect(existsSync(path)).toBe(false);
+    expect(readdirSync(tmp.dir).filter((f) => f.startsWith('invomax'))).toEqual([]);
   });
 });

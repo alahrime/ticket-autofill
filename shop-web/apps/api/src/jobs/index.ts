@@ -5,7 +5,7 @@
 // Money out is dollars; Sample.unit is cents.
 import { statSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { GENERIC_CODES } from '@shop/invomax';
+import { GENERIC_CODES } from '@shop/domain';
 import { loadParts, type Part } from '../routes/catalog';
 import { IGNORE, type JobMap, matchPrepared, normalDesc, type Prepared, prepareRules } from './jobmap';
 import { propose, type Proposal } from './propose';

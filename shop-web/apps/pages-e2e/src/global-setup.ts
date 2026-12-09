@@ -1,16 +1,15 @@
 // Starts the built shop server (apps/api/dist/main.js) on a fresh temp SHOP_ROOT: a copy of web/, parts.csv and
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
 // looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
-// through the API, and Bill history's made-up data (two old InvoMax bills written into invomax.db, and two filled
-// XKS-4827 tickets, one linked).
+// through the API, and Bill history's made-up data (two old InvoMax bills seeded into invomax.db before the server
+// starts, and two filled XKS-4827 tickets, one linked).
 // Never the real tickets.db; never start-shop.bat. Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
-import { seedOldBills } from './old-bills';
+import { seedLegacy } from './legacy-seed';
 import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
@@ -105,27 +104,20 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO, f), join(root, f));
-  // InvoMax's tables: made-up ones, written into invomax.db once the server is up.
-  const invoiceBtv = btrieveFile({
-    pageSize: 1536,
-    recordLength: 498,
-    records: [
-      invoiceBytes({ invoice_no: '9000001', date: '2026-11-20', last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 21000 }),
-      // two days before the tickets are filled: an old bill no ticket is linked to
-      invoiceBytes({ invoice_no: '9000002', date: day(-2), last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 10000, labor: 5000, total: 15000 }),
-    ],
-  });
-  const detailBtv = btrieveFile({
-    pageSize: 1024,
-    recordLength: 265,
-    records: [
-      detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: '2026-11-20' }),
-      detailBytes({ invoice_no: '9000002', code: 'PADS', description: 'BRAKE PAD SET', kind: 'part', qty: 1, unit: 10000, date: day(-2) }),
-      // Job mapping: more unmapped groups (a generic LABOR code, so one group per description's words)
-      detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000, date: '2026-11-20' }),
-      detailBytes({ invoice_no: '9000002', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: day(-2) }),
-    ],
-  });
+  // The old InvoMax bills, made up, as v1's import stored them (plate already a key), before the server starts.
+  // Job mapping gets more unmapped groups from the second LABOR lines (generic: one group per description's words).
+  const JANE = { name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS4827', vehicle: '' };
+  seedLegacy(join(root, 'invomax.db'), [
+    { no: '9000001', date: '2026-11-20', ...JANE, parts: 12000, labor: 9000, total: 21000, lines: [
+      { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
+      { code: 'LABOR', desc: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000 },
+    ] },
+    // two days before the tickets are filled: an old bill no ticket is linked to
+    { no: '9000002', date: day(-2), ...JANE, parts: 10000, labor: 5000, total: 15000, lines: [
+      { code: 'PADS', desc: 'BRAKE PAD SET', kind: 'part', qty: 1, unit: 10000 },
+      { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
+    ] },
+  ]);
   // Two names-only technicians: one new, one an account already has (listed once).
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ technicianNames: ['TEST TECH ONE', ' al fixit '] }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT) };
@@ -171,7 +163,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     };
     // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight in: nothing makes
     // one now), one with no bill
-    seedOldBills(root, invoiceBtv, detailBtv);
     const linked = await filledTicket(api, 'brakes squeak (linked)');
     linkOldBill(root, linked, '9000001');
     await filledTicket(api, 'brakes squeak (no bill)');

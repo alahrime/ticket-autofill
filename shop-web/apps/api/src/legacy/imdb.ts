@@ -1,8 +1,10 @@
-// invomax.db: the TS-only copy of InvoMax's bills (WAL). tickets.db is untouched. Money is integer cents.
+// invomax.db: v1's copy of InvoMax's bills, kept only to read (nothing imports into it any more). Money is integer
+// cents. tickets.db is untouched. A shop with no invomax.db has no old bills: nothing here ever creates the file.
 import { DatabaseSync } from 'node:sqlite';
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS im_invoices (
+/** The tables and indexes of invomax.db, as v1 last made them, in schema `s` (main, temp, ...). Copied in apps/pages-e2e/src/legacy-seed.ts. */
+export const imSchema = (s = 'main'): string => `
+CREATE TABLE IF NOT EXISTS ${s}.im_invoices (
   invoice_no TEXT PRIMARY KEY,
   "date" TEXT NOT NULL,
   "key" TEXT NOT NULL,
@@ -28,11 +30,11 @@ CREATE TABLE IF NOT EXISTS im_invoices (
   gone_at TEXT NOT NULL DEFAULT '',
   plate_norm TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS im_invoices_date ON im_invoices ("date");
-CREATE INDEX IF NOT EXISTS im_invoices_plate ON im_invoices (plate);
-CREATE INDEX IF NOT EXISTS im_invoices_phone ON im_invoices (phone);
-CREATE INDEX IF NOT EXISTS im_invoices_name ON im_invoices (name);
-CREATE TABLE IF NOT EXISTS im_lines (
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_date ON im_invoices ("date");
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_plate ON im_invoices (plate);
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_phone ON im_invoices (phone);
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_name ON im_invoices (name);
+CREATE TABLE IF NOT EXISTS ${s}.im_lines (
   invoice_no TEXT NOT NULL,
   line_no INTEGER NOT NULL,
   code TEXT NOT NULL,
@@ -48,8 +50,8 @@ CREATE TABLE IF NOT EXISTS im_lines (
   trim TEXT NOT NULL,
   PRIMARY KEY (invoice_no, line_no)
 );
-CREATE INDEX IF NOT EXISTS im_lines_code ON im_lines (code);
-CREATE TABLE IF NOT EXISTS im_imports (
+CREATE INDEX IF NOT EXISTS ${s}.im_lines_code ON im_lines (code);
+CREATE TABLE IF NOT EXISTS ${s}.im_imports (
   id INTEGER PRIMARY KEY,
   started TEXT NOT NULL,
   finished TEXT NOT NULL,
@@ -68,23 +70,21 @@ CREATE TABLE IF NOT EXISTS im_imports (
   error TEXT NOT NULL DEFAULT '',
   vehicles_hash TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_plate_norm ON im_invoices (plate_norm, "date");
+CREATE INDEX IF NOT EXISTS ${s}.im_invoices_phone_date ON im_invoices (phone, "date");
 `;
 
-/** Opens invomax.db in WAL mode, creating the tables and indexes if missing. */
+/** invomax.db, read-only. The file must exist: see emptyImDb for a shop without one. */
 export function openImDb(path: string): DatabaseSync {
-  const db = new DatabaseSync(path);
+  const db = new DatabaseSync(path, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 5000');
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec(SCHEMA);
-  const inv = db.prepare('PRAGMA table_info(im_invoices)').all() as { name: string }[];
-  if (!inv.some((c) => c.name === 'plate_norm'))
-    db.exec("ALTER TABLE im_invoices ADD COLUMN plate_norm TEXT NOT NULL DEFAULT ''"); // a db made before the column; the import fills it
-  db.exec('CREATE INDEX IF NOT EXISTS im_invoices_plate_norm ON im_invoices (plate_norm, "date")');
-  db.exec('CREATE INDEX IF NOT EXISTS im_invoices_phone_date ON im_invoices (phone, "date")');
-  const cols = db.prepare('PRAGMA table_info(im_imports)').all() as { name: string }[];
-  if (!cols.some((c) => c.name === 'vehicles_hash'))
-    db.exec("ALTER TABLE im_imports ADD COLUMN vehicles_hash TEXT NOT NULL DEFAULT ''"); // a db made before the column
-  if (!cols.some((c) => c.name === 'relabeled'))
-    db.exec('ALTER TABLE im_imports ADD COLUMN relabeled INTEGER NOT NULL DEFAULT 0'); // a db made before the column
+  return db;
+}
+
+/** No invomax.db: an empty in-memory copy of its tables, so every reader finds no old bills. Nothing on disk. */
+export function emptyImDb(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
+  db.exec(imSchema());
+  db.exec('PRAGMA query_only = ON'); // read-only, as the file would be
   return db;
 }

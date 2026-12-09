@@ -4,3 +4,4 @@ export { edit, move, totals, type EditOpts } from './rules.js';
 export { billAmounts, billRows, type BillAmounts, type LaborRow, type PartRow } from './bill.js';
 export { vinValid, vinWarning } from './vin.js';
 export { markDeleted, restore, holdsDeposits, purgeable, purgeOn, PURGE_DAYS, PURGED_FROM, STATUSES } from './delete.js';
+export { normalPlate, phoneDigits, GENERIC_CODES } from './legacy.js';

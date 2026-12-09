@@ -1,4 +1,5 @@
 // The listening server (shop.py serve() + pinweb.OnlyServer): one copy per port, stalled clients cut off.
+import { existsSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { Socket } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
@@ -11,9 +12,9 @@ import { openDb } from './db';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
 import type { Deps } from './http/deps';
-import { openImDb } from './invomax/imdb';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
+import { emptyImDb, openImDb } from './legacy/imdb';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -54,14 +55,14 @@ export function listen(app: RequestListener, where: { host: string; port: number
 }
 
 /**
- * invomax.db (made if missing), the links between tickets and bills, our own bills, Bill history's read-only
- * connection and the job index.
+ * invomax.db's old bills (read-only; none when the file is missing, and it is never made), the links between
+ * tickets and bills, our own bills, Bill history's read-only connection and the job index.
  */
 export type HistoryParts = { im: DatabaseSync; links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex; close(): void };
 
 /** Opens what Bill history needs next to tickets.db (`db`); close() closes what it opened, never `db`. */
 export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
-  const im = openImDb(config.invomaxDb);
+  const im = existsSync(config.invomaxDb) ? openImDb(config.invomaxDb) : emptyImDb();
   try {
     const links = new LinkStore(db); // makes invoice_finals before the read-only connection looks for it
     const ownBills = new OwnBills(db, im, config); // makes own_bill_revisions and own_bill_counter

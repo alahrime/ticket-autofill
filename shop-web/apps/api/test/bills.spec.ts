@@ -1,8 +1,9 @@
 // Bill history (/api/invoices and /api/customers) over a real server.
 // Every name, phone and plate here is made up.
-import { normalPlate } from '@shop/invomax';
+import { existsSync } from 'node:fs';
 import { splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
+import { type SeedInvoice, seedLegacy } from './legacy-seed';
 
 jest.setTimeout(60_000);
 
@@ -32,25 +33,20 @@ function filled(day: string, extra: Record<string, unknown> = {}): number {
   return t.id;
 }
 
-type BillIn = { first?: string; last?: string; name?: string; phone?: string; plate?: string; parts?: number; labor?: number; total?: number; gone_at?: string };
-function bill(no: string, date: string, b: BillIn = {}): void {
-  const v = { first: 'JANE', last: 'DOE', name: 'DOE', phone: '5550100000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 22833, gone_at: '', ...b };
-  s.im
-    .prepare(
-      `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-         supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-       VALUES (?, ?, '', ?, ?, ?, ?, ?, '', ?, ?, 1050, 0, 25000, 783, ?, 0, 0.0375, '', '', '', '', ?, ?)`,
-    )
-    .run(no, date, v.name, v.first, v.last, v.phone, v.plate, v.parts, v.labor, v.total, v.gone_at, normalPlate(v.plate));
+/**
+ * An old bill: JANE DOE's XKS-4827, $228.33 (parts 120, labor 90, supplies 10.50, deposit 250, tax 7.83), with
+ * `lines` lines ITEM n (part P<n>, 2 x $12.50) on `vehicle`.
+ */
+function oldBill(no: string, date: string | null, b: Partial<SeedInvoice> = {}, lines = 0, vehicle = '2019 Cadillac XT5'): SeedInvoice {
+  return {
+    no, date, name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle, total: 22833,
+    parts: 12000, labor: 9000, supplies: 1050, deposit: 25000, tax: 783, tax_rate: 0.0375,
+    lines: Array.from({ length: lines }, (_, k) => ({ code: `P${k + 1}`, desc: `ITEM ${k + 1}`, kind: 'part' as const, qty: 2, unit: 1250 })),
+    ...b,
+  };
 }
-function imLine(no: string, n: number, vehicle = '2019 Cadillac XT5'): void {
-  s.im
-    .prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES (?, ?, ?, ?, 'part', 2, 1250, 2500, ?, 2019, 'Cadillac', 'XT5', '')`,
-    )
-    .run(no, n, `P${n}`, `ITEM ${n}`, vehicle);
-}
+/** Old bills added while the server runs (its invomax.db was there when it started). */
+const bill = (...list: SeedInvoice[]): void => seedLegacy(s.config.invomaxDb, list);
 const link = (ticket: number, no: string): void => {
   s.db
     .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', '2026-11-21T09:00:00', 'auto')")
@@ -70,15 +66,15 @@ describe('Bill history', () => {
   let t1: number;
   let t2: number;
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({
+      legacy: [
+        oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 2),
+        oldBill('9000002', '2026-10-01', { name: 'JOHN ROE', phone: '5550100002' }, 1, '2015 Honda Civic LX'),
+      ],
+    });
     a = await s.admin();
     t1 = filled('2026-11-20', { vin: '1TESTVIN000000001' });
-    bill('9000001', '2026-11-20', { plate: 'TST-0001' });
-    imLine('9000001', 1);
-    imLine('9000001', 2);
     link(t1, '9000001');
-    bill('9000002', '2026-10-01', { first: 'JOHN', last: 'ROE', name: 'ROE', phone: '5550100002' });
-    imLine('9000002', 1, '2015 Honda Civic LX');
     t2 = filled('2026-11-15', { first: 'Ann', last: 'Sample', phone: '(555) 010-0003', plate: 'qqq-111' });
   });
   afterEach(() => s.close());
@@ -143,7 +139,7 @@ describe('Bill history', () => {
       { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
     ]);
     expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
-    bill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' });
+    bill(oldBill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' }));
     expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
       first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
     });
@@ -174,7 +170,7 @@ describe('Bill history', () => {
   });
 
   it('pages 50 at a time, newest first', async () => {
-    for (let i = 0; i < 120; i++) bill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { first: 'PAGE', last: `TEST${i}` });
+    bill(...Array.from({ length: 120 }, (_, i) => oldBill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { name: `PAGE TEST${i}` })));
     const [, p1] = await get('/api/invoices?name=page');
     expect([p1.total, p1.rows.length, p1.page, p1.per_page]).toEqual([120, 50, 1, 50]);
     const [, p3] = await get('/api/invoices?name=page&page=3');
@@ -185,7 +181,7 @@ describe('Bill history', () => {
   });
 
   it('order=oldest lists oldest first, a bill with no date last; newest is the default', async () => {
-    bill('9000050', '', { first: 'NODATE', last: 'TEST' });
+    bill(oldBill('9000050', null, { name: 'NODATE TEST' }));
     const keys = async (q: string) => (await get(`/api/invoices${q}`))[1].rows.map((r: J) => r.key);
     expect(await keys('?order=oldest')).toEqual(['im9000002', `t${t2}`, 'im9000001', 'im9000050']);
     expect(await keys('?order=newest')).toEqual(await keys(''));
@@ -225,7 +221,7 @@ describe('Bill history', () => {
   });
 
   it('a bill InvoMax no longer has is still shown, marked gone', async () => {
-    bill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' });
+    bill(oldBill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' }));
     expect((await get('/api/invoices/im9000003'))[1].after.gone).toBe(true);
   });
 
@@ -236,8 +232,7 @@ describe('Bill history', () => {
       ['90000050', 'im90000050'],
       ['9000 06', 'im9000%2006'],
     ]) {
-      bill(no, '2026-08-01', { first: 'ODD', last: 'NUMBER' });
-      imLine(no, 1);
+      bill(oldBill(no, '2026-08-01', { name: 'ODD NUMBER' }, 1));
       expect(await keys(`?name=odd&from=2026-08-01&to=2026-08-01`)).toContain(key);
       const [code, b] = await get(`/api/invoices/${key}`);
       expect([no, code, b.key, b.after?.invoice_no, b.after?.lines.length]).toEqual([no, 200, key, no, 1]);
@@ -308,10 +303,9 @@ describe('Bill history', () => {
 
 describe('who may', () => {
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({ legacy: [oldBill('9000001', '2026-11-20')] });
     a = await s.admin();
     filled('2026-11-15');
-    bill('9000001', '2026-11-20');
   });
   afterEach(() => s.close());
 
@@ -327,27 +321,19 @@ describe('who may', () => {
 
 describe('search speed', () => {
   beforeAll(async () => {
-    s = await makeServer();
-    a = await s.admin();
-    const insInv = s.im.prepare(
-      `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-         supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-       VALUES (?, ?, '', ?, ?, ?, ?, ?, '', 1000, 2000, 150, 0, 0, 120, 3270, 0, 0.0375, '', '', '', '', '', ?)`,
-    );
-    const insLine = s.im.prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES (?, ?, 'P1', 'TEST PART', 'part', 1, 1000, 1000, '2019 Honda HR-V EX', 2019, 'Honda', 'HR-V', 'EX')`,
-    );
-    s.im.exec('BEGIN');
+    const legacy: SeedInvoice[] = [];
     for (let i = 0; i < 50_000; i++) {
-      const no = String(9000001 + i);
       const d = new Date(2015, 0, 1 + Math.floor(i / 12));
       const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const plate = `T${String(i % 20_000).padStart(5, '0')}-X`;
-      insInv.run(no, date, `TESTCASE${i % 7000}`, `JANE${i % 300}`, `TESTCASE${i % 7000}`, `555${String(i % 9_000_000).padStart(7, '0')}`, plate, normalPlate(plate));
-      for (let k = 1; k <= 5; k++) insLine.run(no, k);
+      legacy.push({
+        no: String(9000001 + i), date, name: `JANE${i % 300} TESTCASE${i % 7000}`, phone: `555${String(i % 9_000_000).padStart(7, '0')}`,
+        plate: `T${String(i % 20_000).padStart(5, '0')}-X`, vehicle: '2019 Honda HR-V EX', total: 3270,
+        parts: 1000, labor: 2000, supplies: 150, tax: 120, tax_rate: 0.0375,
+        lines: Array.from({ length: 5 }, () => ({ code: 'P1', desc: 'TEST PART', kind: 'part' as const, qty: 1, unit: 1000 })),
+      });
     }
-    s.im.exec('COMMIT');
+    s = await makeServer({ legacy });
+    a = await s.admin();
     for (let i = 0; i < 200; i++) filled('2026-11-15', { plate: `tst-${i}`, vin: `1TESTVIN00000${String(i).padStart(4, '0')}` });
   });
   afterAll(() => s.close());
@@ -507,15 +493,14 @@ describe('our own bills in Bill history', () => {
 
 describe('v1 links (rows from InvoMax linking stay visible)', () => {
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({ legacy: [] });
     a = await s.admin();
   });
   afterEach(() => s.close());
 
   it('v1 links still show', async () => {
     const t1 = filled('2026-11-20');
-    bill('9000001', '2026-11-20', { plate: 'TST-0001' });
-    imLine('9000001', 1);
+    bill(oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 1));
     const t2 = filled('2026-11-19', { first: 'Ann', last: 'Sample', phone: '5550100003', plate: 'qqq-111' });
     const t3 = filled('2026-11-18', { first: 'Bob', last: 'Sample', phone: '5550100004', plate: 'rrr-222' });
     const ins = s.db.prepare(
@@ -708,5 +693,31 @@ describe('v1 links (rows from InvoMax linking stay visible)', () => {
         "own": null
       }
     });
+  });
+});
+
+describe('no invomax.db', () => {
+  beforeEach(async () => {
+    s = await makeServer(); // no old bills seeded: the shop has no invomax.db
+    a = await s.admin();
+  });
+  afterEach(() => s.close());
+
+  it('no invomax.db: history, suggestions, job map and first number answer with no old bills', async () => {
+    const t = filled('2026-11-15');
+    expect(existsSync(s.config.invomaxDb)).toBe(false);
+    const [code, list] = await get('/api/invoices');
+    expect([code, list.rows.map((r: J) => r.key), list.total]).toEqual([200, [`t${t}`], 1]);
+    expect((await get(`/api/invoices/t${t}`))[0]).toBe(200);
+    expect((await get('/api/invoices/im9000001'))[0]).toBe(404);
+    const [sc, sug] = await get('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1');
+    expect([sc, sug.part.count, sug.part.basis.level, sug.labor.count]).toEqual([200, 0, 'catalog', 0]);
+    const [jc, jobs] = await get('/api/job-map');
+    expect([jc, jobs.groups, jobs.coverage]).toEqual([200, [], { lines: 0, mapped_lines: 0, dollars: 0, mapped_dollars: 0 }]);
+    expect(await get('/api/own-bills/first-number')).toEqual([
+      200,
+      { confirmed: false, proposed: '1', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
+    ]);
+    expect(existsSync(s.config.invomaxDb)).toBe(false); // nothing made it
   });
 });

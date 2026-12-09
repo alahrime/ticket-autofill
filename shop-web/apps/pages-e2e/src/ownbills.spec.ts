@@ -9,9 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
 import { MAIN, REPO } from './global-setup';
-import { seedOldBills } from './old-bills';
+import { seedLegacy } from './legacy-seed';
 import { ADMIN, PASSWORD, PINS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
@@ -55,18 +54,14 @@ async function startOwnShop(): Promise<void> {
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
-  const invoiceBtv = btrieveFile({
-    pageSize: 1536,
-    recordLength: 498,
-    records: nos.map((no) =>
-      invoiceBytes({ invoice_no: no, date: day(-1), last: 'DOE', first: 'JOHN', phone: '(555)010-0000', plate: 'TST-0001', parts: 1000, labor: 1000, total: 2000 }),
-    ),
-  });
-  const detailBtv = btrieveFile({
-    pageSize: 1024,
-    recordLength: 265,
-    records: nos.map((no) => detailBytes({ invoice_no: no, code: 'LABOR', description: 'TEST LABOR', kind: 'labor', qty: 1, unit: 1000, date: day(-1) })),
-  });
+  // the old bills, before the server starts (it reads only an invomax.db that is there at its start)
+  seedLegacy(
+    join(root, 'invomax.db'),
+    nos.map((no) => ({
+      no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
+      lines: [{ code: 'LABOR', desc: 'TEST LABOR', kind: 'labor' as const, qty: 1, unit: 1000 }],
+    })),
+  );
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port) };
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
@@ -83,7 +78,6 @@ async function startOwnShop(): Promise<void> {
     if (i > 150) throw new Error(`the own-billing shop didn't start: ${output}`);
     await new Promise((ok) => setTimeout(ok, 100));
   }
-  seedOldBills(root, invoiceBtv, detailBtv);
 }
 
 /** A context on the own-billing shop, signed in as the admin, with window.print stubbed and counted. */

@@ -72,7 +72,7 @@ test('no page names the old billing program in anything a person reads', () => {
 test('the scan sees what it should: a string, a label and JSX text are caught; keys and comments are not', () => {
   const html = '<p>Send to InvoMax</p><b aria-label="InvoMax"></b><!-- InvoMax --><script>// InvoMax\nif (s === "invomax") x("To InvoMax");</script>';
   expect(pageStrings(html, 't').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['To InvoMax', 'InvoMax', 'Send to InvoMax']);
-  const tsx = "import x from '@shop/invomax';\n// InvoMax\nconst a = k === 'invomax' ? `InvoMax bill #${n}` : '';\nconst b = <p>No InvoMax bill</p>;";
+  const tsx = "import x from '../legacy/invomax';\n// InvoMax\nconst a = k === 'invomax' ? `InvoMax bill #${n}` : '';\nconst b = <p>No InvoMax bill</p>;";
   expect(scriptStrings(tsx, 't.tsx').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['InvoMax bill #', 'No InvoMax bill']);
 });
 

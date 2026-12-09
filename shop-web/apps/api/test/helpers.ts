@@ -13,6 +13,7 @@ import type { LinkStore } from '../src/history/links';
 import type { Deps } from '../src/http/deps';
 import { listen, openHistory } from '../src/server';
 import { TicketStore } from '../src/store';
+import { type SeedInvoice, seedLegacy } from './legacy-seed';
 import { REPO_ROOT, tempDir } from './tmp';
 
 export const ADMIN = 'Owner Test';
@@ -80,7 +81,7 @@ export type TestServer = {
   store: TicketStore;
   accounts: Accounts;
   server: Server;
-  /** invomax.db (read-write: tests put bills straight in), the links and Bill history. */
+  /** invomax.db, read-only (an empty in-memory one when there is none), the links and Bill history. */
   im: DatabaseSync;
   links: LinkStore;
   history: History;
@@ -97,12 +98,15 @@ export type TestServer = {
 
 /**
  * Temp SHOP_ROOT holding a copy of web/, parts.csv and vehicles.json, a fresh DB, and the admin and two mechanics.
+ * `legacy`: old bills seeded into invomax.db before the server starts (none: the shop has no invomax.db, so bills
+ * seeded later are not seen; [] makes an empty one that later seedLegacy calls add to).
  */
-export async function makeServer(opts: { admin?: boolean; stallMs?: number } = {}): Promise<TestServer> {
+export async function makeServer(opts: { admin?: boolean; stallMs?: number; legacy?: SeedInvoice[] } = {}): Promise<TestServer> {
   const { dir, done } = tempDir();
   cpSync(join(REPO_ROOT, 'web'), join(dir, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO_ROOT, f), join(dir, f));
   const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
+  if (opts.legacy) seedLegacy(config.invomaxDb, opts.legacy);
   const db = openDb(config.db);
   const store = new TicketStore(db);
   const accounts = new Accounts(db, { iterations: 1000 }); // fast hashes

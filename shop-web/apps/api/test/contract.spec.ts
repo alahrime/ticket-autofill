@@ -8,6 +8,7 @@ import { parse } from 'yaml';
 import { createApp } from '../src/app';
 import { loadContract, specPath, validRequest } from '../src/http/contract';
 import { CAR, makeServer, send, type TestServer } from './helpers';
+import { seedLegacy } from './legacy-seed';
 import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
@@ -65,25 +66,18 @@ function seedBillHistory(): void {
   const data = JSON.parse((s.db.prepare('SELECT data FROM tickets WHERE id = 2').get() as { data: string }).data) as J;
   data.updated = '2026-11-20T10:00:00';
   s.db.prepare("UPDATE tickets SET status = 'filled', data = ? WHERE id = 2").run(JSON.stringify(data));
-  s.im
-    .prepare(
-      `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-         supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-       VALUES ('9000001', '2026-11-20', '', 'DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 12000, 9000, 1050, 0, 0,
-         783, 22833, 22833, 0.0375, '', '', '', '', '', 'XKS4827')`,
-    )
-    .run();
-  s.im
-    .prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES ('9000001', 1, 'P1', 'ITEM 1', 'part', 1, 12000, 12000, '2019 Cadillac XT5', 2019, 'Cadillac', 'XT5', '')`,
-    )
-    .run();
+  seedLegacy(s.config.invomaxDb, [
+    {
+      no: '9000001', date: '2026-11-20', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '2019 Cadillac XT5',
+      parts: 12000, labor: 9000, supplies: 1050, tax: 783, total: 22833, balance: 22833, tax_rate: 0.0375,
+      lines: [{ code: 'P1', desc: 'ITEM 1', kind: 'part', qty: 1, unit: 12000 }],
+    },
+  ]);
 }
 
 let s: TestServer;
 beforeEach(async () => {
-  s = await makeServer();
+  s = await makeServer({ legacy: [] }); // an empty invomax.db: seedBillHistory adds bill 9000001
 });
 afterEach(() => s.close());
 
