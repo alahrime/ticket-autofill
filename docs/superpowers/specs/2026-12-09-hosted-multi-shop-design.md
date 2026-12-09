@@ -1,6 +1,6 @@
 # Hosted multi-shop service (v2) — design
 
-**Date:** 2026-12-09. **Status:** draft, for the owner's review.
+**Date:** 2026-12-09. **Status:** draft, for the owner's review (updated with the owner's answers on shops and Google sign-in).
 **Release:** v2, a separate release. v1 (today's `main`, running on the shop PC) keeps serving the shop, untouched, until the owner decides to switch.
 
 ## Why
@@ -15,6 +15,9 @@
 - **Build: option 1.** One shared Postgres database, every shop-owned row tagged with its shop and walled off by Postgres row-level security, on a managed host.
 - **No InvoMax.** Nothing in v2 reads, writes or imports InvoMax. The Ollama photo reading and the InvoMax data entry are no longer used.
 - **The original shop's InvoMax records stay searchable** in that shop's Bill history, as read-only history. The owner has no other way to see them now.
+- **Shops are separate businesses,** possibly with their own business rules. Every rule is a per-shop setting the owner changes in the console, not custom code per shop. A new kind of rule is added as a setting every shop can use.
+- **Everyone signs in with Google,** technicians included, at one app address with the product's own logo.
+- **Today's version is saved as-is.** v2 is finished completely before shop 1 moves over.
 - **The owner sets up each new shop by hand.** No self-signup and no in-app payments in this release; shops are billed outside the app.
 - **A separate release.** v2 must not interrupt the shop's daily work while it's built.
 
@@ -23,8 +26,8 @@
 - A hosted service where the original shop (shop 1) and new shops each work in their own walled-off space: tickets, technicians, deposits, our own bills and printing, bill history, price suggestions, and the phone pages for technicians.
 - **No data loss:** point-in-time recovery, encrypted off-site copies on a second provider, and a restore that has actually been tested.
 - **Stronger sign-in:**
-  - Admins need a second factor: a passkey, or an authenticator-app code.
-  - Technicians keep quick PINs, but only on phones an admin has approved.
+  - Everyone signs in with Google, through one app with the product's own logo.
+  - Admins confirm sensitive actions with a passkey.
   - Every sign-in and every change is in an audit log.
 - **An owner console** where the owner creates a shop, sets its details and invites its first admin.
 - **Shop 1 moves over with all its data,** InvoMax history included, after a rehearsal. The v1 PC stays as a fallback.
@@ -38,7 +41,7 @@
 - Rewriting the pages. `web/admin.html`, `web/tech.html` and the React admin app stay; they only become aware of which shop they're in.
 - The inspection report. It keeps running on the shop PC from the v1 checkout (`phone.py`, `inspect.` hostname). A cloud version needs a cloud text-recognition service; that's a later decision.
 - Native phone apps.
-- Contracts, terms of service and a privacy policy. The owner needs a lawyer for those. v2 supplies the technical facts they depend on: where data lives, how long it's kept and how it's deleted.
+- Writing contracts and terms of service. A **privacy policy page and a homepage are required** for Google to show the product's logo, so v2 ships the pages and a plain-language draft built from the data inventory (section 10). The owner should have a lawyer check the text.
 
 ## Anti-goals (would make v2 a failure even if it works)
 
@@ -68,14 +71,14 @@
 | 2 | One SQLite file per shop on a hosted SQLite service | Least code change, strong isolation; backups, migrations and monitoring happen N times; fewer providers; harder to defend in a review | Not chosen |
 | 3 | Full AWS (load balancer, RDS, Cognito, Terraform) | Most "by the book"; several times the cost and work for one person | Later, if there are dozens of shops; option 1 moves there smoothly |
 
-**Sign-in, decided with the approach (the builder's call, accepted by the owner):**
-- Keep our own sign-in, scoped to each shop. Hosted identity services (Auth0, Clerk) handle shared-phone PINs poorly and charge per user.
+**Sign-in (the owner's choice, 2026-12-09):** "Sign in with Google" for everyone, in our own app with its own logo, instead of per-shop addresses with passwords and PINs. Considered first: our own passwords and PINs per shop, with a second factor and approved phones (more to run, and PIN resets). A hosted identity service such as Auth0 or Clerk adds cost per user and isn't needed when Google is the only way in.
 
 ## Design
 
 ### 1. Two release lines
 
 - **v1 = `main`.** It stays what the shop PC runs. Only urgent fixes go there, and each is merged forward into v2.
+- **Today's state is saved as-is:** before any v2 work, `main` as of 2026-12-09 is tagged `v1.0`. Phase 1 starts by pushing that tag, so the exact version the shop runs can always be rebuilt.
 - **v2 = a long-lived branch `v2`**, cut from `main` today. All v2 work goes there through reviewed pull requests. v2 never deploys to the shop PC.
 - **v2 deploys to its own cloud environments** (staging, then production). It uses its own domain and never `shop.japaneseautoservice1.com`, until the cutover (section 9).
 - **v1's CI stays as it is.** v2 gets its own CI (section 7).
@@ -105,7 +108,7 @@
   - **`shops`:** id, short slug, display name, status (active, suspended or closed), created.
   - **`shop_settings`:** one row per shop:
     - Bill header: name, address lines, phone, hours and logo (stored as bytes, size-limited).
-    - First invoice number and names-only technicians.
+    - First invoice number, and names-only technicians: names offered on a ticket for people who never sign in.
     - **Tax and supplies rule.** Today `bill.ts` hard-codes it: tax is 6% of parts plus supplies, labor is untaxed, and supplies are 5% of parts plus labor, capped at $20. In v2 it becomes a per-shop rule (the builder's call, so shops in other states fit):
       - The tax rate.
       - Whether labor is taxed, and whether supplies are taxed.
@@ -113,11 +116,10 @@
       - Shop 1 keeps exactly today's rule.
       - Each bill's snapshot freezes the rule it was made with, so reprints never change.
   - **`parts_catalog`:** each shop's parts list, replacing `parts.csv`. Shop 1 gets today's `parts.csv`. An admin can upload a CSV.
-  - **`devices`:** technician phones an admin approved (section 4).
   - **`audit_log`:** append-only (section 4).
 - **Tables carried over from SQLite, each with `shop_id` added:**
   - `tickets`: `data` becomes `jsonb`; `status` and the update time become real indexed columns.
-  - `users` and `sessions`.
+  - `users` becomes `memberships` (shop, Google `sub`, email, name, role, active), with `people` (Google `sub`, email, name) shared across shops. `sessions` gets the chosen shop. New tables: `invites` and `passkeys`.
   - `invoice_finals`, `invoice_unlinked`, `own_bill_revisions`, `own_bill_counter` and `own_bill_deletions`.
   - `job_map`.
   - Ticket JSON is kept as-is for this release. Splitting it into proper columns is left for later.
@@ -136,7 +138,7 @@
   - It starts with `SET LOCAL app.shop_id = <the signed-in user's shop>`.
   - A request with no shop sets nothing, and the policy then returns no rows.
   - The shop always comes from the session, never from the URL or the request body.
-- **Owner-console work** (creating shops, listing them) runs as a separate role that can touch `shops`, `shop_settings`, invites and the audit log. It may also list a shop's admin accounts (names and status only) and reset an admin's second factor. It never sees tickets, bills or customers.
+- **Owner-console work** (creating shops, listing them) runs as a separate role that can touch `shops`, `shop_settings`, invites and the audit log. It may also list a shop's admins (names, emails and status only) and reset an admin's passkey. It never sees tickets, bills or customers.
 - **Support access** (the owner looking at a shop's data to help them) isn't built in this release. If it's added later, it's opt-in by that shop's admin, time-limited and audited.
 - **Tests:**
   - A suite runs every API route as a user of shop A against data of shop B and expects nothing back. It runs in CI.
@@ -144,30 +146,47 @@
 
 ### 5. Sign-in and accounts
 
-- **One product domain** (to be named by the owner). Each shop gets a subdomain, `<slug>.<domain>`, and the owner console is `console.<domain>`. Cookies are host-only (`__Host-` prefix), so a session for one shop is never sent to another shop's address. The builder's call; a shop code on a single sign-in page would also work, but subdomains give isolation at the browser level for free.
-- **Shop admins:**
-  - Username and password: at least 12 characters, checked against a bundled list of common and breached passwords.
-  - **A second factor is required:** a passkey (WebAuthn: Face ID, Touch ID, Windows Hello or a security key), or a 6-digit authenticator-app code (TOTP).
-  - Ten one-time recovery codes are shown once at enrolment.
-  - Another admin of the same shop, or the owner through the console, can reset a lost factor. Either way it's audited, and the admin re-enrols at next sign-in.
-- **Technicians:**
-  - **Approving a phone:**
-    - A phone must first be approved: an admin clicks "Add a phone" and gets a one-time code (8 characters, valid 10 minutes). The technician types it on their phone.
-    - The phone then holds a long-lived device token: hashed in `devices`, in a host-only cookie, and revocable from the admin screen.
-  - **Signing in:**
-    - On an approved phone, the technician picks their name and types their PIN, as today.
-    - Without an approved phone, a PIN sign-in is refused.
-- **Passwords and PINs are hashed with Argon2id.** Migrated PBKDF2 hashes from v1 are accepted once and re-hashed with Argon2id at that sign-in. A migrated admin whose password doesn't meet v2's rules (v1 allowed 10 characters) chooses a new one at that first sign-in, in the same step as enrolling the second factor. Technician PINs carry over unchanged. (The builder's call.)
+**Decided by the owner (2026-12-09):** everyone signs in with Google, technicians included. There are no shop addresses, passwords, PINs or setup codes.
+
+- **One address for every shop:** `app.<domain>`.
+  - It's an installable web app (a PWA) with the product's own name and logo as the home-screen and desktop icon. It opens to a sign-in screen with that logo and a "Continue with Google" button.
+  - The shop someone works in comes from their account, never from the address.
+  - The cookie is host-only (`__Host-` prefix) on `app.<domain>`. Shop isolation is enforced by section 4.
+- **Google sign-in (OpenID Connect):**
+  - One Google OAuth app for the product, with a verified brand (name, logo, domain, homepage, privacy policy), so Google's own screen shows the product's logo and name.
+  - It uses the authorization code flow with PKCE, `state` and `nonce`, and the server checks the ID token (issuer, audience, expiry, signature).
+  - It asks only for `openid email profile`. No Gmail, Drive or other Google data is requested.
+  - **The person's identity is Google's `sub`** (stable even if the email changes), stored at first sign-in. The email must be verified by Google.
+  - Any Google account works: Gmail or a business's Google Workspace.
+- **Joining a shop is by invite only:**
+  - A shop admin (or the owner, through the console, for a shop's first admin) invites a person by email, as Technician or Admin.
+  - **When the invite is used:**
+    - The first Google sign-in with that email accepts the invite and links that Google account (`sub`) to the membership.
+    - After that, the link is by `sub`. If a person's Google email changes, they still get in.
+    - A Google sign-in that matches no invite and no membership gets "You don't have access. Ask your shop admin to invite you." Nothing is created.
+  - Invites last 7 days and can be withdrawn.
+  - An admin can remove a person (their sessions end at once), or change their role.
+  - One Google account may belong to more than one shop, since a technician may work at two. They pick the shop after signing in, and each shop's data stays separate.
+- **Admins confirm with a passkey for sensitive actions:**
+  - **Why:** Google doesn't tell us reliably whether an account has 2-step verification on.
+  - **Enrolment:** an admin enrols a passkey (WebAuthn: Face ID, Touch ID, Windows Hello or a security key) at their first sign-in. They can add more than one device.
+  - **When it's asked for:** before managing people, changing shop settings, deleting or fixing a bill, exporting data, or viewing the audit log, if the last confirmation is older than 15 minutes.
+  - **A lost passkey** is reset by another admin of the shop or by the owner through the console. The reset is audited, and the admin enrols again.
+  - **Technicians aren't asked for a passkey.** Google sign-in on their own phone is enough for their role.
 - **Sessions:**
-  - The current model stays: a random token, stored only as a hash, in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie.
-  - Admin sessions end after 12 hours or 2 hours idle; technician sessions after 14 days on an approved phone.
-  - Changing users, factors, devices or shop settings, and deleting bills, asks for the second factor again if it's older than 15 minutes.
-- **Lockouts:** the current rules (per name, per connection, per day) stay, but live in Postgres, so they hold across server instances and restarts.
-- **The owner console** has one or more platform-owner accounts. They always need a passkey, and nothing in the console works without one.
+  - **The cookie:** the current model stays, a random token stored only as a hash, in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. `Lax`, not `Strict`, so the browser sends it on the return from Google's sign-in page; the existing Origin and `Sec-Fetch-Site` checks keep every write same-site.
+  - **How long they last:**
+    - Admin sessions end after 12 hours or 2 hours idle.
+    - Technician sessions last 30 days, sliding.
+    - Removing a person, or suspending their shop, ends their sessions at once.
+  - **If Google's sign-in is down,** people already signed in keep working; only new sign-ins wait. Technicians' 30-day sessions make this rare in practice.
+- **Rate limits:** the sign-in start and return routes are rate-limited per connection, in Postgres, so the limit holds across instances.
+- **The owner console** (section 8) uses the same Google sign-in, plus a passkey on every sign-in. Only Google accounts on a short platform-owner list, set in the host's secrets, can use it.
 - **The audit log** is append-only. The app role can insert but never update or delete. Each entry records shop, who, what, when, the IP address and the affected record id, never customer data.
-  - **What's recorded:** sign-ins (good and failed); changes to users, factors and devices; ticket create, change, delete and restore; deposits; bill approve, fix and delete; settings changes; data exports; and every owner-console action.
+  - **What's recorded:** sign-ins (good and refused); invites, removals and role changes; passkey changes; ticket create, change, delete and restore; deposits; bill approve, fix and delete; settings changes; data exports; and every owner-console action.
   - Shop admins can read their own shop's log. It's kept 2 years.
-- **Unchanged web security:** the current security headers, Origin and `Sec-Fetch-Site` checks, request-size limits and HTML escaping in `http/security.ts` stay. The CSP stays strict. No third-party scripts load on the pages; the passkey code is bundled.
+- **Unchanged web security:** the current security headers, Origin and `Sec-Fetch-Site` checks, request-size limits and HTML escaping in `http/security.ts` stay. The CSP stays strict, allowing only Google's sign-in address as a redirect target. No third-party scripts load on the pages; the passkey code is bundled.
+- **Removed from v1:** password and PIN hashing, setup codes, the name/connection/day lockouts for wrong secrets, and the `/login/admin`, `/login/tech` and `/setup` pages. The migration (section 9) doesn't carry password or PIN hashes.
 
 ### 6. Hosting and data safety
 
@@ -177,7 +196,7 @@
   - A private network between app and database.
   - Secret storage.
   - A SOC 2 report available.
-- **Environments:** staging and production, the same setup, separate databases and secrets. Staging uses real subdomains (`<slug>.staging.<domain>`), so cookies, subdomains and passkeys are tested the way production uses them.
+- **Environments:** staging and production, the same setup, separate databases and secrets. Staging runs at `app.staging.<domain>` with its own Google OAuth app (test mode, limited to listed test accounts), so Google sign-in and passkeys are tested the way production uses them.
   - Staging never holds real customer data.
   - Seed and test data are made up, as the repo already requires.
 - **Off-site backups:**
@@ -218,15 +237,15 @@
 - At `console.<domain>`, passkey required.
 - **Lists shops:** status, admins, last activity, database size (no customer data).
 - **Creates a shop:** slug, name, bill header, tax rate and supplies rule, and first invoice number.
-  - It then sends the first admin a one-time invite link (24 hours; it replaces v1's `setup_code.txt`). The admin sets their password and second factor there.
-  - The owner sends that link by email or text by hand. The app doesn't send email in this release.
+  - It then invites the shop's first admin by Google email (section 5). That replaces v1's `setup_code.txt`.
+  - The app doesn't send email in this release. The owner tells the admin to open `app.<domain>` and continue with Google.
 - **Suspends, reactivates or closes a shop.** Suspended: nobody in it can sign in, and data is kept. Closed: see section 6.
-- **Resets a shop admin's second factor** (audited, see section 5).
+- **Resets a shop admin's passkey** (audited, see section 5).
 
 ### 9. Moving shop 1 (cutover)
 
 1. **Migration tool:** a command that reads a copy of v1's `tickets.db` and `invomax.db` and loads them into Postgres as shop 1.
-   - Users, password hashes and sessions are carried over. Sessions are dropped at cutover, so everyone signs in once.
+   - Users carry over as people with their names and roles, but no password, PIN or session. The tool takes a small file mapping each v1 name to that person's Google email, and makes an invite for each. Names with no email are listed and skipped. Their old tickets keep the name.
    - It also loads tickets, our bills and their revisions, links, deletions, the job map, `parts.csv`, `shop-settings.json` and the InvoMax history.
 2. **The tool checks its own work** and prints a report:
    - Row counts per table.
@@ -237,9 +256,9 @@
 4. **Cutover:**
    - **Timing:** an evening the owner picks, after closing.
    - **Freeze:** stop v1's shop server with the inspection report left running, and take a final v1 backup.
-   - **Import and check:** run the tool, check the report and set up the admin's second factor.
-   - **Phones:** approve each technician's phone (a few minutes each, done by the admin).
-   - **Switch:** point `shop.japaneseautoservice1.com` at the cloud service (DNS in Cloudflare), or hand out the new address.
+   - **Import and check:** run the tool, check the report, then the owner signs in with Google and enrols a passkey.
+   - **Technicians:** each one opens `app.<domain>` on their phone, continues with Google and adds it to the home screen (a minute each). This can be done the day before, against the rehearsal, so the morning after cutover starts normally.
+   - **Switch:** `shop.japaneseautoservice1.com` redirects to `app.<domain>` (a Cloudflare redirect rule), so old bookmarks still work.
 5. **Fallback:**
    - For 30 days the v1 PC and its last `tickets.db` stay as they are.
    - If v2 fails badly in the first days, the owner can restart v1 with `start-shop.bat`. Any tickets made in v2 meanwhile would need re-typing, so the runbook names the cut-off.
@@ -249,7 +268,8 @@
 ### 10. Documents v2 ships with (in `docs/`)
 
 - **Security overview:** what's stored, where, how it's encrypted, who can reach it, sign-in, isolation, logging and backups. Written for a shop owner or their IT person.
-- **Runbooks:** deploy and roll back, restore (both kinds), rotate a secret, add a shop, close a shop, and handle a lost admin factor.
+- **Runbooks:** deploy and roll back, restore (all three kinds), rotate a secret (the Google OAuth secret included), add a shop, close a shop, and handle a lost admin passkey or a Google account a person can no longer use.
+- **The homepage and privacy policy pages** Google's brand verification needs, with plain-language draft text.
 - **An incident response checklist:** what to do in the first hour if a breach is suspected, including who to tell.
 - **A data inventory:** each table, what personal data it holds, and how long it's kept.
 
@@ -259,8 +279,8 @@ Each phase gets its own plan and review, and ships to staging when done.
 
 1. **Cut the `v2` branch.** Remove the code in section 2. CI on Linux is green.
 2. **Move to Postgres with `shop_id` and row-level security.** The full current test suite passes against Postgres, plus the isolation suite.
-3. **Per-shop settings, catalog, and tax and supplies rules.** Shop-aware pages and subdomains.
-4. **Sign-in:** Argon2id, admin second factor, approved phones, re-check for sensitive actions, lockouts in the database, and the audit log.
+3. **Per-shop settings, catalog, and tax and supplies rules.** Shop-aware pages.
+4. **Sign-in:** Google sign-in, invites and memberships, admin passkeys and confirmation for sensitive actions, rate limits in the database, the audit log, and the installable app with the product logo. Submit the Google brand verification early: it takes days.
 5. **Hosting:** staging and production, off-site backups, monitoring and alerts, the deploy pipeline, and the restore drill.
 6. **The owner console and the shop export.**
 7. **The migration tool and shop 1 rehearsal.** The documents in section 10.
@@ -269,12 +289,14 @@ Each phase gets its own plan and review, and ships to staging when done.
 
 ## Left to the builder
 
-- **Libraries:** the migration tool, the Postgres client and query layer, the WebAuthn library, the TOTP library and the Argon2 implementation (Node's built-in one if it's available in the Node version used, else a maintained package).
+- **Libraries:** the migration tool, the Postgres client and query layer, the OpenID Connect library and the WebAuthn library.
 - **Database details:** exact table and column names, indexes, and how ticket JSON is indexed for search.
 - **Wording:** the console screens and the sign-in pages, following the existing pages' style and wording rules ("Technician", capitals, no "InvoMax" on pages except for shop 1's old bills, which are labelled "Old bills").
 - **Alerts:** the error-tracking and uptime services, as long as customer data is scrubbed.
 - **Request handling:** how the request-scoped transaction is wired into Express.
 
-## Open for the owner
+## Open for the owner (needed before phase 4, sign-in)
 
-- **The product's name and domain** (needed before section 5 can go live; staging can use the host's default address).
+- **The product's name, logo and domain.** Buy the domain early; Google verifies it.
+- **A Google Cloud account** where the OAuth apps live (the builder can walk the owner through it).
+- **Each current person's Google email,** for shop 1's migration (phase 7).
