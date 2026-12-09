@@ -752,6 +752,15 @@ select {
   .table-wrap {
     overflow-x: visible;
   }
+  /* the old bill's five columns must fit 375 px even in a wide fallback font */
+  .detail .lines th,
+  .detail .lines td {
+    padding: 8px 3px;
+  }
+  .detail .lines th {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
   .results,
   .results tbody,
   .results tr,
