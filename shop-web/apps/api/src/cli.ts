@@ -36,7 +36,7 @@ export async function runAdminCommand(
     db.close();
   }
   io.out(
-    `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until start-shop.bat restarts it.`,
+    `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.`,
   );
   return 0;
 }

@@ -3,7 +3,7 @@
 // looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
 // through the API, and Bill history's made-up data (two old InvoMax bills seeded into invomax.db before the server
 // starts, and two filled XKS-4827 tickets, one linked).
-// Never the real tickets.db; never start-shop.bat. Returns the teardown.
+// Never the real tickets.db. Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

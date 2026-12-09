@@ -1,7 +1,8 @@
 // Made-up old (v1) bills for tests, written into invomax.db as v1's InvoMax import left them: nothing in the app
 // writes old bills any more. The derived columns the readers use are filled by the import's own rules, copied
 // here from the deleted apps/api/src/invomax/import.ts and libs/invomax (vehicle.ts, records.ts):
-// - plate_norm: normalPlate(plate); phone: phoneDigits(phone);
+// - plate_norm: normalPlate(plate); phone: phoneDigits(phone). Unlike v1's import, which stored normalPlate(plate)
+//   as the plate, this stores `plate` as given, so pass an already-normalized plate where v1's would be;
 // - first and last: the name's words (last is the last word), unless given;
 // - each line's year, make, model and trim: parseVehicle(vehicle text, vehicles.json next to invomax.db), or none
 //   when that file can't be read; amount: qty x unit, rounded.

@@ -1,4 +1,4 @@
-// One bill's two sides: our ticket (what the mechanic wrote) and InvoMax's bill (what the customer paid), each
+// One bill's two sides: our ticket (what the technician wrote) and InvoMax's bill (what the customer paid), each
 // with its lines and totals, and how they were tied together (old links are shown, not changed). Our own bill
 // has Reprint, Fix bill (on the desk page) and Delete bill.
 import { useEffect, useId, useRef, useState } from 'react';

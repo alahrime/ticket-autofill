@@ -703,7 +703,7 @@ describe('admin command', () => {
       };
       expect(await runAdminCommand(['admin', 'Test Boss'], io, path)).toBe(0);
       expect(out.pop()).toBe(
-        'Admin Test Boss is ready; sign in at /admin. A running server keeps its lockout until start-shop.bat restarts it.',
+        'Admin Test Boss is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.',
       );
       expect(await runAdminCommand(['admin', 'Test Boss'], io, path)).toBe(1); // typed twice, not the same
       expect(out.pop()).toMatch(/match/);
