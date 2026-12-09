@@ -3,7 +3,7 @@
 // combined line (price and labor) opens as a Part row and a Labor row, with the same totals.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { car, createTicket, signIn, type Ticket } from './shop';
+import { car, createTicket, moveTicket, signIn, type Ticket } from './shop';
 
 const SUGG = {
   part: { price: 50, count: 14, low: 45, high: 55, basis: { level: 'model', years: null, make: 'CADILLAC', model: 'XT5', recent: true } },
@@ -537,18 +537,18 @@ test('a stale save, put back, keeps a new Labor line the other device added besi
   ]);
 });
 
-test('a line still in the entry box stops Send to billing, Send back, Mark filled and Add deposit until it is added', async ({ page }) => {
+test('a line still in the entry box stops Approve & print, Mark filled and Add deposit until it is added', async ({ page }) => {
   const t = await openTicket(page, { mechanic: 'Al Fixit', lines: [{ desc: 'TEST PADS', qty: 1, price: '12.50', labor: null }] });
   const before = await stored(page, t.id);
   let posts = 0;
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/tickets')) posts += 1;
   });
-  page.on('dialog', (d) => void d.accept('TEST NOTE')); // Send back's note, Mark filled's question: never reached
+  page.on('dialog', (d) => void d.accept('TEST NOTE')); // Mark filled's question: never reached
   await addBtn(page, 'labor').click();
   await entry(page).getByLabel('Description').fill('TEST LABOR ENTRY');
   await entry(page).getByLabel('Labor charge').fill('30.00');
-  for (const name of ['Send to billing', 'Add deposit']) {
+  for (const name of ['Approve & print', 'Add deposit']) {
     if (name === 'Add deposit') await page.locator('#d-amount').fill('10');
     await page.getByRole('button', { name, exact: true }).click();
     await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
@@ -559,13 +559,17 @@ test('a line still in the entry box stops Send to billing, Send back, Mark fille
   expect((await stored(page, t.id)).version).toBe(before.version);
 
   await entry(page).getByRole('button', { name: 'Add to bill' }).click();
-  await page.getByRole('button', { name: 'Send to billing', exact: true }).click();
-  await expect(page.locator('#viewTicket .status')).toHaveText('approved');
-  const after = await stored(page, t.id);
-  expect(after.status).toBe('approved');
-  expect(after.lines.map((l) => [l['desc'], l['labor']])).toEqual([['TEST PADS', null], ['TEST LABOR ENTRY', 30]]);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => [l['desc'], l['labor']])).toEqual([
+    ['TEST PADS', null],
+    ['TEST LABOR ENTRY', 30],
+  ]);
 
-  // on an approved ticket: Mark filled is held the same way
+  // on an approved ticket (a v1 one, sent to billing): Mark filled is held the same way
+  const approved = await moveTicket(page.context().request, await stored(page, t.id), 'approved');
+  await page.goto('/admin');
+  await page.locator('#board .col.approved .card', { hasText: approved.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await addBtn(page, 'part').click();
   await entry(page).getByLabel('Description').fill('TEST PART ENTRY');
   await page.getByRole('button', { name: 'Mark filled' }).click();

@@ -54,8 +54,6 @@ function responseChecker(): (schema: J, value: unknown) => unknown {
 
 /** Operations whose example can't get a 200 here. */
 const EXPECT: Record<string, number> = {
-  'POST /api/upkeep/import': 202, // started in the background (it fails at once: the temp InvoMax folder is empty)
-  'POST /api/upkeep/copy-backups': 400, // no USB drive is set up in a test (and a copy must go to another drive)
   'POST /api/own-bills/first-number': 204, // confirmed: nothing to say
   'POST /api/tickets/{id}/bill': 201, // a new bill
 };
@@ -90,6 +88,13 @@ beforeEach(async () => {
 afterEach(() => s.close());
 
 describe('the OpenAPI contract', () => {
+  it('upkeep routes are gone', async () => {
+    const a = await s.admin();
+    expect((await s.call('/api/upkeep/status', undefined, a)).status).toBe(404);
+    expect((await s.call('/api/upkeep/import', {}, a)).status).toBe(404);
+    expect((await s.call('/api/upkeep/copy-backups', {}, a)).status).toBe(404);
+  });
+
   it('is OpenAPI 3.1 with the shared schemas', () => {
     expect(SPEC.openapi).toMatch(/^3\.1\./);
     for (const name of ['Ticket', 'Line', 'Deposit', 'Totals', 'Error', 'User', 'Me', 'Hint', 'NewTicket', 'CheckIn', 'Edit', 'Move'])
@@ -114,10 +119,8 @@ describe('the OpenAPI contract', () => {
     const a = await s.admin();
     expect((await s.call('/api/tickets', CAR, a)).body).toMatchObject({ id: 1 }); // the examples' ticket 1
     seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
-    // own billing on, its import a stand-in (the temp InvoMax folder is empty): the first number is then 9000003,
-    // above InvoMax's 9000001 and the final example's typed 9000002, and ticket 1 (working, version 5) is billed
-    s.config.ownBilling = true;
-    s.nightly.importWait = () => Promise.resolve('ok');
+    // the first number is then 9000003, above InvoMax's 9000001 and the final example's typed 9000002, and
+    // ticket 1 (working, version 5) is billed
     const check = responseChecker();
     // in file order, the deletes last: a delete removes what the other examples read (ticket 1's bill)
     const ordered = [...operations()].sort(([m1], [m2]) => Number(m1 === 'delete') - Number(m2 === 'delete'));

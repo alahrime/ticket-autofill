@@ -243,7 +243,6 @@ describe('BillHistory', () => {
       if (url === '/api/needs-bill') return [200, { tickets: [] }];
       if (url === '/api/invoices/t12') return [200, ours];
       if (url === '/api/tickets/12') return [200, { id: 12, status: 'filled', version: 5 }];
-      if (url === '/api/upkeep/status') return [200, { ownBilling: true }];
       if (url.startsWith('/api/invoices')) return [200, list()];
       return undefined;
     });

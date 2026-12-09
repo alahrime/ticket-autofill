@@ -330,14 +330,6 @@ export class History {
     });
   }
 
-  /** The newest import, or null before any. */
-  lastImport(): { finished: string; ok: boolean; invoices: number } | null {
-    const r = this.db.prepare('SELECT finished, ok, invoices FROM im.im_imports ORDER BY id DESC LIMIT 1').get() as
-      | { finished: string; ok: number; invoices: number }
-      | undefined;
-    return r ? { finished: r.finished, ok: r.ok === 1, invoices: r.invoices } : null;
-  }
-
   private invoice(no: string): ImInvoice | null {
     return (
       (this.db

@@ -1,5 +1,5 @@
-// The bill print page (/bills/<no>/print) in the real app. The test shop has own billing off, so no bill of ours
-// exists: the page must show a plain message, call no print window, and pass axe; paths that are not a bill
+// The bill print page (/bills/<no>/print) in the real app. The test shop has no bill 9000010 of ours: the page
+// must show a plain message, call no print window, and pass axe; paths that are not a bill
 // number are 404 and a signed-out visitor goes to /admin. (The bill itself is covered by the component tests.)
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
@@ -30,7 +30,7 @@ test('print page: not a bill number is 404; signed out goes to /admin', async ({
   await anon.close();
 });
 
-// ---- the bill itself: the API's answer is mocked with a made-up snapshot (own billing is off in this shop) ----
+// ---- the bill itself: the API's answer is mocked with a made-up snapshot (no bill of ours in this shop) ----
 
 type Row = { desc: string; amount: number };
 type Snapshot = ReturnType<typeof snapshot>;

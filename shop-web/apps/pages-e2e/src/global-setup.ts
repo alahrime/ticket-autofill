@@ -1,13 +1,15 @@
 // Starts the built shop server (apps/api/dist/main.js) on a fresh temp SHOP_ROOT: a copy of web/, parts.csv and
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
 // looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
-// through the API, and Bill history's made-up data (two InvoMax bills and two filled XKS-4827 tickets, one linked).
+// through the API, and Bill history's made-up data (two old InvoMax bills written into invomax.db, and two filled
+// XKS-4827 tickets, one linked).
 // Never the real tickets.db; never start-shop.bat. Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
+import { seedOldBills } from './old-bills';
 import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
@@ -36,19 +38,6 @@ function buildAdminApp(root: string): void {
 }
 
 type Api = (path: string, body?: unknown) => Promise<unknown>;
-
-/** Until the import the server ran at start is done (so no later import auto-links what we seed next). */
-async function importDone(api: Api): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    const s = (await api('/api/upkeep/status')) as { import: { running: boolean; last: { ok: boolean } | null } };
-    if (!s.import.running && s.import.last) {
-      if (!s.import.last.ok) throw new Error('the InvoMax import of the made-up tables failed');
-      return;
-    }
-    await new Promise((ok) => setTimeout(ok, 100));
-  }
-  throw new Error('the InvoMax import at start did not finish');
-}
 
 /** A filled ticket for Jane Testcase's XKS-4827 (BRAKE PADS: $100 parts, $50 labor) -> its id. */
 async function filledTicket(api: Api, request: string): Promise<number> {
@@ -100,42 +89,30 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO, f), join(root, f));
-  // InvoMax's tables: made-up ones in a temp folder (never C:\hunni), so Check InvoMax now reads nothing real.
-  const invomax = join(root, 'fake-invomax');
-  mkdirSync(invomax);
-  writeFileSync(
-    join(invomax, 'INVOICE.btv'),
-    btrieveFile({
-      pageSize: 1536,
-      recordLength: 498,
-      records: [
-        invoiceBytes({ invoice_no: '9000001', date: '2026-11-20', last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 21000 }),
-        // two days before the tickets are filled: a needs-bill candidate (14 days), never auto-linked (1 day)
-        invoiceBytes({ invoice_no: '9000002', date: day(-2), last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 10000, labor: 5000, total: 15000 }),
-      ],
-    }),
-  );
-  writeFileSync(
-    join(invomax, 'DETAIL.btv'),
-    btrieveFile({
-      pageSize: 1024,
-      recordLength: 265,
-      records: [
-        detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: '2026-11-20' }),
-        detailBytes({ invoice_no: '9000002', code: 'PADS', description: 'BRAKE PAD SET', kind: 'part', qty: 1, unit: 10000, date: day(-2) }),
-        // Job mapping: more unmapped groups (a generic LABOR code, so one group per description's words)
-        detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000, date: '2026-11-20' }),
-        detailBytes({ invoice_no: '9000002', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: day(-2) }),
-      ],
-    }),
-  );
-  // The USB target: a folder in the temp root, never a real drive; the backups stay in <root>/backups. Two
-  // names-only technicians: one new, one an account already has (listed once).
-  writeFileSync(
-    join(root, 'shop-settings.json'),
-    JSON.stringify({ backupTargets: [join(root, 'usb-stick')], technicianNames: ['TEST TECH ONE', ' al fixit '] }),
-  );
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), INVOMAX_DIR: invomax };
+  // InvoMax's tables: made-up ones, written into invomax.db once the server is up.
+  const invoiceBtv = btrieveFile({
+    pageSize: 1536,
+    recordLength: 498,
+    records: [
+      invoiceBytes({ invoice_no: '9000001', date: '2026-11-20', last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 21000 }),
+      // two days before the tickets are filled: a needs-bill candidate (14 days), never auto-linked (1 day)
+      invoiceBytes({ invoice_no: '9000002', date: day(-2), last: 'DOE', first: 'JANE', phone: '(555)010-0000', plate: 'XKS-4827', parts: 10000, labor: 5000, total: 15000 }),
+    ],
+  });
+  const detailBtv = btrieveFile({
+    pageSize: 1024,
+    recordLength: 265,
+    records: [
+      detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: '2026-11-20' }),
+      detailBytes({ invoice_no: '9000002', code: 'PADS', description: 'BRAKE PAD SET', kind: 'part', qty: 1, unit: 10000, date: day(-2) }),
+      // Job mapping: more unmapped groups (a generic LABOR code, so one group per description's words)
+      detailBytes({ invoice_no: '9000001', code: 'LABOR', description: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000, date: '2026-11-20' }),
+      detailBytes({ invoice_no: '9000002', code: 'LABOR', description: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000, date: day(-2) }),
+    ],
+  });
+  // Two names-only technicians: one new, one an account already has (listed once).
+  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ technicianNames: ['TEST TECH ONE', ' al fixit '] }));
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT) };
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
     env,
@@ -177,7 +154,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       return r.json();
     };
     // Bill history: one XKS-4827 ticket linked to bill 9000001, one waiting for its bill (9000002 its candidate)
-    await importDone(api);
+    seedOldBills(root, invoiceBtv, detailBtv);
     const linked = await filledTicket(api, 'brakes squeak (linked)');
     await api(`/api/invoices/t${linked}/link`, { invoice_no: '9000001', version: null });
     await filledTicket(api, 'brakes squeak (needs its bill)');

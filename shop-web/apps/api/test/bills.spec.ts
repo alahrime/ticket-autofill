@@ -1,8 +1,5 @@
-// Bill history (/api/invoices, /api/customers, /api/needs-bill and the link routes) and the upkeep buttons'
-// API, over a real server with a temp InvoMax folder. Every name, phone and plate here is made up.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Refused } from '@shop/domain';
+// Bill history (/api/invoices, /api/customers, /api/needs-bill and the link routes) over a real server.
+// Every name, phone and plate here is made up.
 import { normalPlate } from '@shop/invomax';
 import { splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
@@ -382,86 +379,6 @@ describe('Bill history', () => {
   });
 });
 
-describe('upkeep', () => {
-  beforeEach(async () => {
-    s = await makeServer();
-    a = await s.admin();
-  });
-  afterEach(() => s.close());
-
-  it('status: backups, the import and how many need a bill', async () => {
-    filled('2026-11-15');
-    const [code, r] = await get('/api/upkeep/status');
-    expect(code).toBe(200);
-    expect(r).toEqual({
-      backup: { last: null, stale: true, invomax: null, offsite: null, offsite_stale: false, offsite_failed: null },
-      import: { running: false, last: null, off: false },
-      needs_bill: 1,
-      ownBilling: false,
-    });
-  });
-
-  it('status: the invomax backup counts toward stale, and a failed copy off this PC shows', async () => {
-    const p = (x: number): string => String(x).padStart(2, '0');
-    const d = new Date();
-    const today = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-    mkdirSync(s.config.backups, { recursive: true });
-    writeFileSync(join(s.config.backups, `tickets-${today}.db`), '');
-    writeFileSync(join(s.config.backups, 'offsite-attempt.json'), JSON.stringify({ at: d.toISOString(), ok: false, error: 'Error ENOSPC' }));
-    const [, r] = await get('/api/upkeep/status');
-    expect(r.backup).toEqual({ last: today, stale: true, invomax: null, offsite: null, offsite_stale: true, offsite_failed: 'Error ENOSPC' });
-    writeFileSync(join(s.config.backups, `invomax-${today}.db`), '');
-    expect((await get('/api/upkeep/status'))[1].backup).toMatchObject({ stale: false, invomax: today });
-  });
-
-  it('with the import turned off, status says so and the button is 400', async () => {
-    s.config.importInvomax = false;
-    expect((await get('/api/upkeep/status'))[1].import).toEqual({ running: false, last: null, off: true });
-    expect(await post('/api/upkeep/import', {})).toEqual([400, { error: 'the old bills import is turned off in shop-settings.json' }]);
-  });
-
-  it('import: 202 started, then 409 while it runs', async () => {
-    writeFileSync(join(s.config.invomaxDir, 'INVOICE.btv'), Buffer.alloc(100, 7)); // junk: it retries after a sleep
-    writeFileSync(join(s.config.invomaxDir, 'DETAIL.btv'), Buffer.alloc(100, 7));
-    expect(await post('/api/upkeep/import', {})).toEqual([202, { started: true }]);
-    expect(await post('/api/upkeep/import', {})).toEqual([409, { error: 'an import is already running' }]);
-    expect((await get('/api/upkeep/status'))[1].import.running).toBe(true);
-    s.openSleep();
-    await s.nightly.settled();
-    const [, st] = await get('/api/upkeep/status');
-    expect(st.import).toMatchObject({ running: false, last: { ok: false, invoices: 0 } });
-    expect(s.log()).toMatch(/invomax import failed/);
-  });
-
-  it('copy-backups: no drive set up, or the drive missing, is 400', async () => {
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([400, { error: 'no USB drive set up' }]);
-    let free = '';
-    for (const l of 'ZYXWVUTSRQ') if (!free && !existsSync(`${l}:\\`)) free = `${l}:`;
-    s.config.backupTargets = [free];
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([400, { error: 'drive not found' }]);
-  });
-
-  it('copy-backups: 409 while a copy is running, and the server answers meanwhile', async () => {
-    // the one-at-a-time guard itself is nightly.spec's; here a copy held open stands in for a long USB copy
-    let release!: () => void;
-    const hold = new Promise<void>((ok) => (release = ok));
-    let running = false;
-    s.nightly.copyNow = async () => {
-      if (running) throw new Refused('a copy is already running');
-      running = true;
-      await hold;
-      running = false;
-      return [{ copied: 1, skipped: 0, target: 'D:\\shop-backups' }];
-    };
-    const first = post('/api/upkeep/copy-backups', {});
-    await new Promise((ok) => setTimeout(ok, 50));
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([409, { error: 'a copy is already running' }]);
-    expect((await get('/api/upkeep/status'))[0]).toBe(200); // not frozen while it copies
-    release();
-    expect(await first).toEqual([200, { copies: [{ copied: 1, skipped: 0, target: 'D:\\shop-backups' }] }]);
-  });
-});
-
 describe('who may', () => {
   beforeEach(async () => {
     s = await makeServer();
@@ -471,10 +388,8 @@ describe('who may', () => {
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
+  const GETS = ['/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
   const POSTS: Array<[string, unknown]> = [
-    ['/api/upkeep/import', {}],
-    ['/api/upkeep/copy-backups', {}],
     ['/api/invoices/t1/link', { invoice_no: '9000001', version: null }],
     ['/api/invoices/t1/unlink', { version: 1 }],
     ['/api/invoices/t1/none', { version: null }],
@@ -491,7 +406,6 @@ describe('who may', () => {
       expect([p, (await post(p, body, m))[0]]).toEqual([p, 403]);
       expect([p, (await post(p, body, ''))[0]]).toEqual([p, 401]);
     }
-    expect(s.nightly.running()).toBe(false); // nothing was started
   });
 });
 

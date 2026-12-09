@@ -164,21 +164,17 @@ describe('BillDetail', () => {
       del?: () => [number, unknown] | Promise<[number, unknown]>;
       /** GET /api/tickets/12's answer, likewise. */
       ticket?: () => [number, unknown] | Promise<[number, unknown]>;
-      /** The upkeep status's ownBilling, asked on each GET. */
-      own?: () => boolean;
       bill?: Bill;
     };
-    /** `bill` (OURS) in the API, its ticket (#12) at version 5, own billing on, and the DELETE answered with `del`. */
+    /** `bill` (OURS) in the API, its ticket (#12) at version 5, and the DELETE answered with `del`. */
     function oursApi({
       del = () => [200, { ticket: { id: 12, status: 'approved', version: 6 } }],
       ticket = () => [200, { id: 12, status: 'filled', version: 5 }],
-      own = () => true,
       bill = OURS,
     }: Opts = {}): Call[] {
       return mockFetch((method, url) => {
         if (method === 'GET' && url === '/api/invoices/t12') return [200, bill];
         if (method === 'GET' && url === '/api/tickets/12') return ticket();
-        if (method === 'GET' && url === '/api/upkeep/status') return [200, { ownBilling: own() }];
         if (method === 'DELETE' && url === '/api/own-bills/9000010') return del();
         return undefined;
       });
@@ -206,14 +202,6 @@ describe('BillDetail', () => {
       api(BILL);
       show(BILL);
       await screen.findByRole('region', { name: 'Our ticket' });
-      expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
-    });
-
-    it('no Delete bill while own billing is off', async () => {
-      const calls = oursApi({ own: () => false });
-      show(OURS);
-      await screen.findByRole('link', { name: 'Reprint' });
-      await waitFor(() => expect(callsTo(calls, 'GET', '/api/upkeep/status')).toHaveLength(1));
       expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
     });
 
@@ -333,18 +321,6 @@ describe('BillDetail', () => {
       for (const name of ['Reprint', 'Fix bill']) expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
       expect(onDeleted).not.toHaveBeenCalled();
-    });
-
-    it('a 404 because own billing went off: not "deleted", and Delete bill goes', async () => {
-      const user = userEvent.setup();
-      let on = true;
-      oursApi({ del: () => ((on = false), [404, { error: 'not found' }]), own: () => on });
-      show(OURS);
-      const box = await openBox(user);
-      await user.click(within(box).getByRole('button', { name: 'Delete' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument());
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-      expect(screen.queryByText('This bill was deleted.')).not.toBeInTheDocument();
     });
 
     it('a stale version (409) says so in the box', async () => {

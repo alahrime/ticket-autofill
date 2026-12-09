@@ -2,7 +2,7 @@
 // with its lines and totals, how they were tied together, and the admin's changes for a ticket of ours. Our own
 // bill has Reprint, Fix bill (on the desk page) and Delete bill.
 import { useEffect, useId, useRef, useState } from 'react';
-import { type Bill, type BillAfter, type BillBefore, type BillLink, type BillOwn, type Upkeep, useGetInvoice, useUpkeepStatus } from '@shop/api-client';
+import { type Bill, type BillAfter, type BillBefore, type BillLink, type BillOwn, useGetInvoice } from '@shop/api-client';
 import { errorText, money, phone, when } from '../lib/format';
 import { DeleteBill } from './DeleteBill';
 import { LinkByNumber } from './LinkByNumber';
@@ -247,7 +247,6 @@ export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = f
   const [gone, setGone] = useState(false); // Delete bill found it deleted already (on another device)
   const heading = useRef<HTMLHeadingElement>(null);
   const q = useGetInvoice(billKey);
-  const ownBilling = (useUpkeepStatus().data?.data as Upkeep | undefined)?.ownBilling === true; // Delete bill: own billing only
   const bill = q.data?.data as Bill | undefined;
   const shown = Boolean(bill);
 
@@ -313,7 +312,7 @@ export function BillDetail({ billKey, onKeyChange, onClose, onDeleted, focus = f
                   <a href={`/admin#fix=${encodeURIComponent(bill.own.invoice_no)}`}>Fix bill</a>{' '}
                 </>
               )}
-              {bill.before && ownBilling && (
+              {bill.before && (
                 <DeleteBill
                   no={bill.own.invoice_no}
                   ticketId={bill.before.ticket_id}

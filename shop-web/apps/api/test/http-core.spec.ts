@@ -38,8 +38,7 @@ describe('one server per port', () => {
   it('a second copy fails with EADDRINUSE; the first deletes kiosk sessions and makes a setup code', async () => {
     const { dir, done } = tempDir();
     try {
-      // the nightly run reads a temp InvoMax folder, never the real one
-      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', INVOMAX_DIR: join(dir, 'InvoMax') });
+      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
       const db = openDb(config.db);
       db.exec(
         'CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, role TEXT NOT NULL, ' +
@@ -376,14 +375,8 @@ describe('config', () => {
       web: join(R, 'web'),
       setup: join(R, 'setup_code.txt'),
       log: join(R, 'shop.log'),
-      invomaxDir: resolve(R, String.raw`C:\hunni\files`),
-      importInvomax: true,
       invomaxDb: join(R, 'invomax.db'),
-      importDir: join(R, 'invomax-import'),
-      backups: join(R, 'backups'),
-      backupTargets: [],
       app: join(R, 'shop-web', 'apps', 'admin-app', 'dist'),
-      ownBilling: false,
       shopInfo: { name: '', address: [], phone: '', hours: '' },
       technicianNames: [],
     });

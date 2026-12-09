@@ -92,11 +92,6 @@ export class JobIndex {
     private readonly catalog: string,
   ) {}
 
-  /** Brings the index and its proposals up to date now (the nightly run calls it after an import). */
-  refresh(): void {
-    this.proposals(this.current().l);
-  }
-
   private current(): { l: Lines; m: Mapped } {
     const r = this.im.prepare('SELECT MAX(id) AS id FROM im_imports WHERE ok = 1').get() as { id: number | null };
     const linesKey = String(r.id ?? 0);

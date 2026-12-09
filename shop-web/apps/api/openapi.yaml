@@ -26,7 +26,6 @@ tags:
   - name: tickets
   - name: catalog
   - name: users
-  - name: upkeep
   - name: bills
   - name: jobs
 
@@ -410,101 +409,6 @@ paths:
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
-
-  /api/upkeep/status:
-    get:
-      operationId: upkeepStatus
-      tags: [upkeep]
-      summary: How the backups and the InvoMax import stand (admin)
-      description: |
-        `backup.last` is the newest tickets backup's date and `backup.invomax` the newest invomax one; `stale` when
-        either has none from the last 2 days. `offsite` is when the backups were last copied off this PC (null:
-        never); `offsite_stale` when that is more than 7 days ago or the last copy failed (`offsite_failed`, its
-        error class). `import.last` is the newest InvoMax import (null before any); `import.off` when
-        shop-settings.json turns the import off (`"invomaxDir": null`). `needs_bill` counts the filled tickets with
-        no bill linked, typed or marked none. `ownBilling` is true when shop-settings.json turns the app's own
-        billing on (`"ownBilling": true`).
-      responses:
-        '200':
-          description: The upkeep line.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Upkeep' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-
-  /api/upkeep/import:
-    post:
-      operationId: startImport
-      tags: [upkeep]
-      summary: Check InvoMax now (admin)
-      description: |
-        Starts an import of InvoMax's bills in the background and replies at once; GET /api/upkeep/status says
-        when it is done. A good import then links the bills it can to their tickets. It runs even while the
-        automatic import is backing off after a failure. 409 while one is running; 400 when shop-settings.json
-        turns the import off.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/Nothing' }
-            example: {}
-      responses:
-        '202':
-          description: Started.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [started]
-                properties:
-                  started: { type: boolean, const: true }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '409':
-          description: An import is already running.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-              example: { error: an import is already running }
-
-  /api/upkeep/copy-backups:
-    post:
-      operationId: copyBackups
-      tags: [upkeep]
-      summary: Copy the backups to the USB drive (admin)
-      description: |
-        Copies the dated backups to each of shop-settings.json's `backupTargets` whose drive is in (a bare drive
-        letter means `<drive>\shop-backups`), skipping files already there. 400 `no USB drive set up` with no
-        target, `drive not found` when none of them is in; 409 while a copy is running.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/Nothing' }
-            example: {}
-      responses:
-        '200':
-          description: What each target got.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [copies]
-                properties:
-                  copies:
-                    type: array
-                    items: { $ref: '#/components/schemas/CopyResult' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
-        '403': { $ref: '#/components/responses/NotAllowed' }
-        '409':
-          description: A copy is already running.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-              example: { error: a copy is already running }
 
   /api/invoices:
     get:
@@ -922,9 +826,7 @@ paths:
       tags: [bills]
       summary: Whether our first invoice number is confirmed, and the number to propose (admin)
       description: |
-        Own billing (404 while `ownBilling` is off in shop-settings.json). Until the first number is confirmed,
-        it runs the InvoMax import first (when the import is on) and waits for it, so InvoMax's bills from this
-        morning count: a failed import is 503 and proposes nothing. `proposed` is the highest number used + 1:
+        `proposed` is the highest number used + 1:
         InvoMax's 7-digit numbers on bills of the last 400 days (none more than 10000 above their median),
         typed finals' and our own numbers, and the counter; `from` says which. Once confirmed, it only reports
         (`proposed` is the number the next bill gets).
@@ -936,15 +838,12 @@ paths:
               schema: { $ref: '#/components/schemas/FirstNumber' }
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ImportFailed' }
     post:
       operationId: confirmFirstInvoiceNumber
       tags: [bills]
       summary: Confirm our first invoice number, once (admin)
       description: |
-        Runs the InvoMax import first (when on), then refuses a number at or below the highest used (400).
-        Already confirmed: 409. A failed import: 503, nothing confirmed.
+        Refuses a number at or below the highest used (400). Already confirmed: 409.
       requestBody:
         required: true
         content:
@@ -956,9 +855,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
-        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Changed' }
-        '503': { $ref: '#/components/responses/ImportFailed' }
 
   /api/tickets/{id}/bill:
     post:
@@ -966,7 +863,7 @@ paths:
       tags: [bills]
       summary: Approve & print - bill the ticket under the next invoice number (admin)
       description: |
-        Own billing (404 while off). In one transaction: checks the version, takes the next number, saves the
+        In one transaction: checks the version, takes the next number, saves the
         ticket as filled, stores the bill (its invoice_finals row, source `ours`, and revision 1's snapshot) and
         moves the counter. Before the first number is confirmed: 428. The ticket already has our bill: 409 with
         its `invoice_no`. Another version: 409 with the stored ticket, as the ticket routes. No mechanic, no
@@ -1010,7 +907,7 @@ paths:
       tags: [bills]
       summary: The ticket's own bill number, if we billed it (admin)
       description: |
-        Own billing (404 while off). The desk page asks this for a filled ticket, to offer Reprint and Fix bill.
+        The desk page asks this for a filled ticket, to offer Reprint and Fix bill.
         No bill of ours for the ticket (none, one InvoMax made, or no such ticket): 404.
       parameters:
         - $ref: '#/components/parameters/TicketId'
@@ -1030,7 +927,7 @@ paths:
       tags: [bills]
       summary: The notes our deleted bills left, newest first (admin)
       description: |
-        Own billing (404 while off). A deleted bill's number is never issued again; its note keeps the number,
+        A deleted bill's number is never issued again; its note keeps the number,
         when and who, the total (dollars) and the reason.
       responses:
         '200':
@@ -1048,7 +945,7 @@ paths:
       tags: [bills]
       summary: Delete our bill - its ticket goes back to approved; the number is skipped (admin)
       description: |
-        Own billing (404 while off). Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
+        Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
         already): 404. In one transaction: checks the version (the ticket's), puts the ticket back to approved
         with its lines and deposits, removes the bill and all its revisions, and keeps a note (GET
         /api/own-bills/deleted). The number is never issued again. Another version: 409 with the stored ticket.
@@ -1081,7 +978,7 @@ paths:
       tags: [bills]
       summary: Our bill's latest revision (or an earlier one), its revisions and its ticket (admin)
       description: |
-        Own billing (404 while off). Not one of our bills, or no such revision: 404. Money in dollars. With
+        Not one of our bills, or no such revision: 404. Money in dollars. With
         `rev`, that revision's snapshot as it was stored (read-only: what that print showed); else the latest.
       parameters:
         - $ref: '#/components/parameters/OwnBillNo'
@@ -1107,7 +1004,7 @@ paths:
       tags: [bills]
       summary: Fix our bill - edit its ticket and store a new revision under the same number (admin)
       description: |
-        Own billing (404 while off). `fields` are the ticket's, as POST /api/tickets/{id} takes them (the desk's
+        `fields` are the ticket's, as POST /api/tickets/{id} takes them (the desk's
         rules; the filled ticket may change; it keeps a mechanic and a line); `version` is the ticket's. The new
         revision keeps revision 1's date and time; earlier revisions are never changed. Another version: 409
         with the stored ticket.
@@ -1210,11 +1107,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Bill' }
-    ImportFailed:
-      description: The InvoMax import failed (or couldn't run), so no number is proposed or confirmed; try again.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
     Changed:
       description: Changed on another device (the link's version), or the bill is another ticket's.
       content:
@@ -1539,53 +1431,6 @@ components:
         additionalProperties:
           type: array
           items: { type: integer }
-
-    Nothing:
-      description: An empty JSON object (a POST must still send JSON).
-      type: object
-
-    Upkeep:
-      type: object
-      required: [backup, import, needs_bill, ownBilling]
-      properties:
-        backup:
-          type: object
-          required: [last, stale, invomax, offsite, offsite_stale, offsite_failed]
-          properties:
-            last: { type: [string, 'null'], description: The newest tickets backup's date (YYYY-MM-DD). }
-            stale: { type: boolean, description: 'No tickets backup, or (with an invomax.db) no invomax one, from the last 2 days.' }
-            invomax: { type: [string, 'null'], description: The newest invomax backup's date (YYYY-MM-DD). }
-            offsite: { type: [string, 'null'], description: When the backups were last copied off this PC. }
-            offsite_stale: { type: boolean, description: 'That copy is more than 7 days old, or the last copy failed.' }
-            offsite_failed: { type: [string, 'null'], description: "The last copy's error class when it failed (Error ENOSPC), else null." }
-        import:
-          type: object
-          required: [running, last, off]
-          properties:
-            running: { type: boolean }
-            off: { type: boolean, description: 'shop-settings.json turns the import off ("invomaxDir": null).' }
-            last:
-              oneOf:
-                - type: 'null'
-                - $ref: '#/components/schemas/ImportRun'
-        needs_bill: { type: integer }
-        ownBilling: { type: boolean, description: "shop-settings.json turns the app's own billing on." }
-
-    ImportRun:
-      type: object
-      required: [finished, ok, invoices]
-      properties:
-        finished: { type: string, description: 'Local time, YYYY-MM-DDTHH:MM:SS.' }
-        ok: { type: boolean }
-        invoices: { type: integer }
-
-    CopyResult:
-      type: object
-      required: [copied, skipped, target]
-      properties:
-        copied: { type: integer }
-        skipped: { type: integer, description: 'Already there: the same size and time.' }
-        target: { type: string }
 
     BillRow:
       description: One row of Bill history. Money in dollars.

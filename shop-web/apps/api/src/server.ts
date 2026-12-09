@@ -14,7 +14,6 @@ import type { Deps } from './http/deps';
 import { openImDb } from './invomax/imdb';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
-import { type Nightly, type NightlyOpts, startNightly } from './nightly';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -87,33 +86,29 @@ export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
 
 /**
  * Opens tickets.db and serves; the kiosk's old sessions go and, with no admin yet, a setup code is made. Deleted
- * tickets due for the purge go at start and every hour (opts.clock / opts.schedule: tests' own). Then the
- * nightly run starts: backup and InvoMax import at 02:00 or as a catch-up (opts.nightly: tests' own clock etc.).
+ * tickets due for the purge go at start and every hour (opts.clock / opts.schedule: tests' own).
  */
 export async function startServer(
   config: Config,
-  opts: ListenOpts & PurgeOpts & { nightly?: NightlyOpts } = {},
+  opts: ListenOpts & PurgeOpts = {},
 ): Promise<{ port: number; close(): Promise<void> }> {
-  const { clock, schedule, nightly: nightlyOpts, ...listenOpts } = opts;
+  const { clock, schedule, ...listenOpts } = opts;
   const db = openDb(config.db);
   let server: Server;
   let purge: { stop(): void };
   let parts: HistoryParts | undefined;
-  let nightly: Nightly;
   try {
     const store = new TicketStore(db);
     const accounts = new Accounts(db);
     parts = openHistory(config, db);
-    const { im, links, ownBills, history, jobs } = parts;
-    // the nightly run starts after the purge, below: nothing reads deps.nightly before then (no request yet)
-    const deps: Deps = { store, accounts, config, links, history, jobs, nightly: NOT_STARTED, ownBills };
+    const { links, ownBills, history, jobs } = parts;
+    const deps: Deps = { store, accounts, config, links, history, jobs, ownBills };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });
     // straight after listening, before any request is read: a second copy that failed above changed nothing
     try {
       accounts.deleteKioskSessions();
       makeSetupCode(accounts, config.setup);
       purge = startPurge(store, config.log, { clock, schedule });
-      nightly = deps.nightly = startNightly({ config, links, im, jobs }, nightlyOpts);
     } catch (e) {
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
@@ -129,23 +124,11 @@ export async function startServer(
   return {
     port: typeof address === 'object' && address ? address.port : config.port,
     close: async () => {
-      nightly.stop();
       purge.stop();
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
-      await nightly.settled(); // a backup or an import under way finishes first
       opened.close();
       db.close();
     },
   };
 }
-
-/** deps.nightly until startNightly runs (never called: no request is read before then). */
-const NOT_STARTED: Nightly = {
-  stop: () => undefined,
-  importNow: () => 'running',
-  importWait: () => Promise.resolve('failed'),
-  copyNow: () => Promise.resolve([]),
-  running: () => false,
-  settled: () => Promise.resolve(),
-};

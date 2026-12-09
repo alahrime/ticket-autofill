@@ -1,9 +1,9 @@
 // Our own bills on the desk page (web/admin.html), end to end: Approve & print, the first invoice number, the
 // print page in a new tab, Reprint, Fix bill and Save & reprint, and Bill history's "Revised". This runs its own
-// shop (own billing on, made-up shop details, made-up InvoMax bills 9000001-9000005) on a spare port and temp
-// root, beside the shared test shop (own billing off). window.print is stubbed: no print window ever opens.
+// shop (made-up shop details, made-up old InvoMax bills 9000001-9000005) on a spare port and temp root, beside the
+// shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { btrieveFile, detailBytes, invoiceBytes } from '@shop/invomax/testing';
 import { MAIN, REPO } from './global-setup';
+import { seedOldBills } from './old-bills';
 import { ADMIN, PASSWORD, PINS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
@@ -43,7 +44,7 @@ async function sparePort(): Promise<number> {
   return port;
 }
 
-/** The shop with own billing on: its root, the admin, and the server answering. */
+/** The own-bills shop: its root, the admin, its old bills, and the server answering. */
 async function startOwnShop(): Promise<void> {
   const port = await sparePort();
   OWN = `http://127.0.0.1:${port}`;
@@ -53,29 +54,21 @@ async function startOwnShop(): Promise<void> {
   cpSync(app, join(root, 'shop-web', 'apps', 'admin-app', 'dist'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
-  const invomax = join(root, 'fake-invomax');
-  mkdirSync(invomax);
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
-  writeFileSync(
-    join(invomax, 'INVOICE.btv'),
-    btrieveFile({
-      pageSize: 1536,
-      recordLength: 498,
-      records: nos.map((no) =>
-        invoiceBytes({ invoice_no: no, date: day(-1), last: 'DOE', first: 'JOHN', phone: '(555)010-0000', plate: 'TST-0001', parts: 1000, labor: 1000, total: 2000 }),
-      ),
-    }),
-  );
-  writeFileSync(
-    join(invomax, 'DETAIL.btv'),
-    btrieveFile({
-      pageSize: 1024,
-      recordLength: 265,
-      records: nos.map((no) => detailBytes({ invoice_no: no, code: 'LABOR', description: 'TEST LABOR', kind: 'labor', qty: 1, unit: 1000, date: day(-1) })),
-    }),
-  );
-  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ backupTargets: [join(root, 'usb-stick')], ownBilling: true, shop: SHOP }));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), INVOMAX_DIR: invomax };
+  const invoiceBtv = btrieveFile({
+    pageSize: 1536,
+    recordLength: 498,
+    records: nos.map((no) =>
+      invoiceBytes({ invoice_no: no, date: day(-1), last: 'DOE', first: 'JOHN', phone: '(555)010-0000', plate: 'TST-0001', parts: 1000, labor: 1000, total: 2000 }),
+    ),
+  });
+  const detailBtv = btrieveFile({
+    pageSize: 1024,
+    recordLength: 265,
+    records: nos.map((no) => detailBytes({ invoice_no: no, code: 'LABOR', description: 'TEST LABOR', kind: 'labor', qty: 1, unit: 1000, date: day(-1) })),
+  });
+  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port) };
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
   if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -90,6 +83,7 @@ async function startOwnShop(): Promise<void> {
     if (i > 150) throw new Error(`the own-billing shop didn't start: ${output}`);
     await new Promise((ok) => setTimeout(ok, 100));
   }
+  seedOldBills(root, invoiceBtv, detailBtv);
 }
 
 /** A context on the own-billing shop, signed in as the admin, with window.print stubbed and counted. */
@@ -146,7 +140,7 @@ test.describe('own billing on', () => {
     const context = await ownContext(browser);
     const page = await context.newPage();
     await page.goto('/admin');
-    await expect(page.locator('#linkBills')).toBeVisible(); // the upkeep status (own billing on) has loaded
+    await expect(page.locator('#linkBills')).toBeVisible();
 
     // 1. JANE DOE, typed on a new ticket: one part line, one labor line, the mechanic
     await page.getByRole('button', { name: 'New ticket' }).click();
@@ -172,7 +166,7 @@ test.describe('own billing on', () => {
     await entry.getByRole('button', { name: 'Add to bill' }).click();
     await expect(page.locator('#tLines tr')).toHaveCount(2);
 
-    // 2. Approve & print: saved, InvoMax checked, the first number asked once
+    // 2. Approve & print: saved, the first number asked once
     await page.getByRole('button', { name: 'Approve & print' }).click();
     const dlg = page.getByRole('dialog', { name: 'First invoice number: 9000006. Use it?' });
     await expect(dlg).toBeVisible({ timeout: 30_000 });
@@ -495,21 +489,7 @@ test.describe('own billing on', () => {
   });
 });
 
-test('own billing off: no Approve & print, Send to billing stays, #fix= does nothing', async ({ page }) => {
-  await signIn(page.context().request, 'admin', ADMIN);
-  const t = await createTicket(page.context().request, { ...car() });
-  await page.goto('/admin#fix=9000001');
-  await expect(page.locator('#linkBills')).toBeVisible(); // the upkeep status has loaded
-  await page.waitForTimeout(500);
-  await expect(page.locator('#viewBoard')).toBeVisible();
-  await expect(page.locator('#flash')).toBeHidden();
-  await page.locator('#board .card', { hasText: t.last }).click();
-  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
-  await expect(page.getByRole('button', { name: 'Send to billing' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Approve & print' })).toHaveCount(0);
-});
-
-test('own billing off: a filled ticket has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
+test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
   const request = page.context().request;
   await signIn(request, 'admin', ADMIN);
   const made = await createTicket(request, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PART XKS', qty: 1, price: 10, labor: 5 }] });
@@ -517,8 +497,55 @@ test('own billing off: a filled ticket has no Delete bill (nor Reprint or Fix bi
   await page.goto('/admin');
   await page.locator('#board .col.approved .card', { hasText: t.last }).click();
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
-  await moveTicket(request, t, 'filled'); // filled in InvoMax, on another device: the page's poll shows it
+  await moveTicket(request, t, 'filled'); // marked filled, as v1 did once billed on the shop PC: the page's poll shows it
   await expect(page.locator('#viewTicket .status')).toHaveText('filled', { timeout: 20_000 });
   await expect(page.locator('#viewTicket')).toContainText('Billed on the shop PC.');
   for (const name of ['Delete bill', 'Reprint', 'Fix bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
+});
+
+test('a ticket shows Approve & print at once, never Send to billing', async ({ page }) => {
+  const requests: string[] = [];
+  const errors: string[] = [];
+  page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await signIn(page.context().request, 'admin', ADMIN);
+  const t = await createTicket(page.context().request, { ...car(), mechanic: 'Al Fixit' });
+  expect(t.status).toBe('waiting');
+  await page.goto('/admin');
+  await page.locator('#board .card', { hasText: t.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+  await expect(page.locator('#btnApprovePrint')).toBeVisible();
+  let attached = true;
+  try {
+    await page.waitForSelector('button:has-text("Send to billing")', { state: 'attached', timeout: 1000 });
+  } catch {
+    attached = false; // timed out: never there
+  }
+  expect(attached).toBe(false);
+  expect(requests.filter((p) => p.startsWith('/api/upkeep'))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('a v1 approved ticket still offers Approve & print', async ({ page }) => {
+  const request = page.context().request;
+  await signIn(request, 'admin', ADMIN);
+  // as global-setup seeds its tickets: made through the API, then moved (here only to approved, "sent to billing" in v1)
+  const t = await moveTicket(request, await createTicket(request, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PART XKS', qty: 1, price: 10, labor: 5 }] }), 'approved');
+  expect(t.status).toBe('approved');
+  await page.goto('/admin');
+  await page.locator('#board .col.approved .card', { hasText: t.last }).click();
+  await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+  await expect(page.locator('#btnApprovePrint')).toBeVisible();
+});
+
+test('the board shows Bill history and Job mapping links and no upkeep footer', async ({ page }) => {
+  await signIn(page.context().request, 'admin', ADMIN);
+  await page.goto('/admin');
+  await expect(page.locator('#linkBills')).toBeVisible();
+  await page.getByRole('button', { name: 'Menu' }).click(); // Job mapping is in the menu
+  await expect(page.locator('#linkJobs')).toBeVisible();
+  await expect(page.locator('#upkeep')).toHaveCount(0);
 });

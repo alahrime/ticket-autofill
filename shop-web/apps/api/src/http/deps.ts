@@ -6,7 +6,6 @@ import type { Config } from '../config';
 import type { History } from '../history/bills';
 import type { LinkStore } from '../history/links';
 import type { JobIndex } from '../jobs/index';
-import type { Nightly } from '../nightly';
 import type { TicketStore } from '../store';
 
 export type Deps = {
@@ -16,7 +15,6 @@ export type Deps = {
   links: LinkStore;
   history: History;
   jobs: JobIndex;
-  nightly: Nightly;
   ownBills: OwnBills;
 };
 

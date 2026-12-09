@@ -1,7 +1,6 @@
 // Our own bills (billing/ownbills.ts): the first invoice number, Approve (POST /api/tickets/:id/bill), a bill's
-// latest revision, Fix and Delete (with the deleted bills' notes). Admin only, and 404 for everyone while
-// shop-settings.json leaves ownBilling off (no session: 401, as every /api/ path). by-ticket: a filled ticket's
-// own bill number, for Reprint and Fix bill.
+// latest revision, Fix and Delete (with the deleted bills' notes). Admin only (no session: 401, as every /api/
+// path). by-ticket: a filled ticket's own bill number, for Reprint and Fix bill.
 // Money in the replies is in dollars; the database keeps cents.
 import { type RequestHandler, type Response, Router } from 'express';
 import { Stale } from '@shop/domain';
@@ -18,9 +17,6 @@ type Body = Record<string, unknown>;
 
 /** :no in a path: 1 to 9 digits, else on to the 404. */
 const NO = /^\d{1,9}$/;
-
-/** On to the next route (in the end, the 401 / 404) while own billing is off: first, before the role or any body. */
-const ownBilling: RequestHandler = (req, _res, next) => next(depsOf(req).config.ownBilling ? undefined : 'route');
 
 const validNo: RequestHandler = (req, _res, next) => {
   const no = req.params['no'];
@@ -61,38 +57,24 @@ function staleReply(res: Response, e: unknown): void {
   res.status(409).json({ error: e.message, ticket: asJson(e.ticket, 'admin') });
 }
 
-/**
- * Runs the InvoMax import (when it is on) and waits for it, so InvoMax's bills made this morning count; true
- * when the reply may go on. A failure is 503: nothing is proposed or confirmed on old numbers.
- */
-async function imported(res: Response): Promise<boolean> {
-  const r = await depsOf(res.req).nightly.importWait();
-  if (r !== 'failed') return true;
-  res.status(503).json({ error: "couldn't read the old bills; try again in a minute" });
-  return false;
-}
-
 export function ownBillRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
   const admin = signedIn('admin');
 
-  r.get('/api/own-bills/first-number', ownBilling, admin, async (req, res) => {
-    const own = depsOf(req).ownBills;
-    if (!own.firstNumber().confirmed && !(await imported(res))) return;
-    res.json(own.firstNumber());
+  r.get('/api/own-bills/first-number', admin, (req, res) => {
+    res.json(depsOf(req).ownBills.firstNumber());
   });
 
-  r.post('/api/own-bills/first-number', ownBilling, admin, jsonBody, validRequest, async (req, res) => {
+  r.post('/api/own-bills/first-number', admin, jsonBody, validRequest, (req, res) => {
     const own = depsOf(req).ownBills;
     const no = (req.body as Body)['invoice_no'];
     if (typeof no !== 'string') throw new BadInput('invoice_no must be 7 digits');
     if (own.firstNumber().confirmed) return void res.status(409).json({ error: 'the first invoice number is already confirmed' });
-    if (!(await imported(res))) return;
     own.confirmFirst(no, byOf(res)); // BadInput at or below the highest used, Refused (409) if confirmed meanwhile
     res.status(204).end();
   });
 
-  r.post('/api/tickets/:id/bill', ownBilling, admin, validId, jsonBody, validRequest, (req, res) => {
+  r.post('/api/tickets/:id/bill', admin, validId, jsonBody, validRequest, (req, res) => {
     const v = version((req.body as Body)['version']);
     try {
       res.status(201).json(inDollars(depsOf(req).ownBills.approve(Number(req.params['id']), v, byOf(res), new Date())));
@@ -101,20 +83,20 @@ export function ownBillRoutes(): Router {
     }
   });
 
-  r.get('/api/own-bills/by-ticket/:id', ownBilling, admin, validId, (req, res) => {
+  r.get('/api/own-bills/by-ticket/:id', admin, validId, (req, res) => {
     const no = depsOf(req).ownBills.ofTicket(Number(req.params['id']));
     if (no === null) throw new NotFound('no bill of ours for this ticket');
     res.json({ invoice_no: no });
   });
 
   // the deleted bills' notes, newest first (before /:no)
-  r.get('/api/own-bills/deleted', ownBilling, admin, (req, res) => {
+  r.get('/api/own-bills/deleted', admin, (req, res) => {
     const deletions = depsOf(req).ownBills.deletions().map((d) => ({ ...d, total: dollars(d.total) }));
     res.json({ deletions });
   });
 
   // ?rev=N: that revision as stored (read-only, what that print showed); else the latest
-  r.get('/api/own-bills/:no', ownBilling, admin, validNo, validRequest, (req, res) => {
+  r.get('/api/own-bills/:no', admin, validNo, validRequest, (req, res) => {
     const no = String(req.params['no']);
     const rev = queryValues(req.originalUrl, 'rev')[0];
     const own = depsOf(req).ownBills;
@@ -123,7 +105,7 @@ export function ownBillRoutes(): Router {
     res.json({ ...got, bill: inDollars(got.bill) });
   });
 
-  r.post('/api/own-bills/:no/fix', ownBilling, admin, validNo, jsonBody, validRequest, (req, res) => {
+  r.post('/api/own-bills/:no/fix', admin, validNo, jsonBody, validRequest, (req, res) => {
     const { ownBills, store, accounts, config } = depsOf(req);
     const no = String(req.params['no']);
     const d = req.body as Body;
@@ -143,7 +125,7 @@ export function ownBillRoutes(): Router {
   });
 
   // delete our bill: the ticket goes back to approved; the number is skipped and noted
-  r.delete('/api/own-bills/:no', ownBilling, admin, validNo, jsonBody, validRequest, (req, res) => {
+  r.delete('/api/own-bills/:no', admin, validNo, jsonBody, validRequest, (req, res) => {
     const d = req.body as Body;
     const v = version(d['version']);
     const reason = d['reason'] ?? '';
