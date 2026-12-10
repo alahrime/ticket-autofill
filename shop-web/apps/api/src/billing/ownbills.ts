@@ -1,8 +1,9 @@
 // Our own bills (own billing): the invoice number, Approve (number, fill, store) and Fix (a new revision under the
-// same number), all in tickets.db. A bill is an invoice_finals row with source 'ours' plus one snapshot per
-// revision in own_bill_revisions, only ever inserted: what a reprint prints. Delete removes both and keeps a note
-// in own_bill_deletions (insert-only), so its number is never issued again. Money is integer cents here.
-import type { DatabaseSync } from 'node:sqlite';
+// same number), on Postgres, one shop's at a time: every method takes the request's in-shop q, and row-level
+// security keeps every other shop's rows out. A bill is an invoice_finals row with source 'ours' plus one snapshot
+// per revision in own_bill_revisions, only ever inserted: what a reprint prints. Delete removes both and keeps a
+// note in own_bill_deletions (insert-only), so its number is never issued again. Each shop numbers from its own
+// own_bill_counter row, locked (FOR UPDATE) while a bill is numbered. Money is integer cents here.
 import {
   billAmounts,
   type BillAmounts,
@@ -21,33 +22,10 @@ import {
 } from '@shop/domain';
 import type { Config } from '../config';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../errors';
-import { ensureFinals } from '../history/links';
-import { SqliteTickets } from '../sqlite-tickets';
+import type { Q } from '../pg/db';
+import type { TicketStore } from '../store';
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS own_bill_revisions (
-  invoice_no TEXT,
-  revision INTEGER,
-  snapshot TEXT NOT NULL,
-  at TEXT NOT NULL,
-  by TEXT NOT NULL,
-  PRIMARY KEY (invoice_no, revision)
-);
-CREATE TABLE IF NOT EXISTS own_bill_counter (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  next_no INTEGER NOT NULL,
-  confirmed_at TEXT NOT NULL,
-  confirmed_by TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS own_bill_deletions (
-  invoice_no TEXT PRIMARY KEY,
-  ticket_id INTEGER NOT NULL,
-  deleted_at TEXT NOT NULL,
-  deleted_by TEXT NOT NULL,
-  total INTEGER NOT NULL,
-  reason TEXT NOT NULL
-);
-`;
+const SHOP = "current_setting('app.shop_id')::int";
 
 /** Everything a bill prints, as stored for one revision (cents). */
 export type BillSnapshot = {
@@ -93,7 +71,9 @@ export const OWN_NO = /^[1-9]\d{6}$/;
 /** The first 7-digit number: what a shop with no old bills is proposed. */
 const FIRST_NO = 1_000_000;
 // exactly 7 digits (InvoMax's run; the 8-digit outlier and odd numbers are left out)
-const SEVEN = "'[0-9][0-9][0-9][0-9][0-9][0-9][0-9]'";
+const SEVEN = "invoice_no ~ '^[0-9]{7}$'";
+// all digits, at most 15 (fits a bigint)
+const DIGITS = "invoice_no ~ '^[0-9]+$' AND length(invoice_no) <= 15";
 
 /** Where the highest number used came from: what the first-number dialog shows, so an odd one is caught. */
 export type HighestFrom = {
@@ -113,20 +93,14 @@ const isCents = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
 /**
  * The bill's lines, deposits and amounts from the ticket as stored, checked rather than trusted: the raw JSON must
  * hold lists, every line and deposit must pass the ticket rules again, and every amount must be whole cents, 0 or
- * more. Anything else is BadInput: the desk fixes the ticket first. `raw` is the stored data column; `sent`: what
- * a fix replaced with a list the ticket rules checked (its raw value no longer counts).
+ * more. Anything else is BadInput: the desk fixes the ticket first. `d` is the stored data column (jsonb, as
+ * read); `sent`: what a fix replaced with a list the ticket rules checked (its raw value no longer counts).
  */
 function billable(
   t: Ticket,
-  raw: string,
+  d: unknown,
   sent: { lines?: boolean; deposits?: boolean } = {},
 ): { lines: Line[]; deposits: Deposit[]; amounts: BillAmounts } {
-  let d: unknown;
-  try {
-    d = JSON.parse(raw);
-  } catch {
-    d = null;
-  }
   const o = d !== null && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null;
   if (!o) throw new BadInput("the ticket's data is damaged: fix it before billing");
   if (!sent.lines && !Array.isArray(o['lines'])) throw new BadInput("the ticket's lines are damaged: fix them before billing");
@@ -153,111 +127,93 @@ function billable(
 }
 
 export class OwnBills {
-  private readonly tickets: SqliteTickets;
-
-  /** `db`: tickets.db (the tables are made here if missing); `im`: invomax.db, only read. */
+  /** `tickets`: the shop's tickets (read and saved on the same q, in the same transaction). */
   constructor(
-    private readonly db: DatabaseSync,
-    private readonly im: DatabaseSync,
+    private readonly tickets: TicketStore,
     private readonly config: Pick<Config, 'shopInfo'>,
     private readonly clock: () => Date = () => new Date(),
-  ) {
-    ensureFinals(db);
-    db.exec(SCHEMA);
-    this.tickets = new SqliteTickets(db);
-  }
+  ) {}
 
-  private transaction<T>(f: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE'); // the write lock first: no other device or process numbers in between
-    try {
-      const out = f();
-      this.db.exec('COMMIT');
-      return out;
-    } catch (e) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-
-  private counter(): { next_no: number } | undefined {
-    return this.db.prepare('SELECT next_no FROM own_bill_counter WHERE id = 1').get() as { next_no: number } | undefined;
+  /** The shop's counter (undefined before the confirm); `lock`: FOR UPDATE, held until the transaction ends. */
+  private async counter(q: Q, lock = false): Promise<{ next_no: number } | undefined> {
+    return q.one<{ next_no: number }>(`SELECT next_no FROM own_bill_counter${lock ? ' FOR UPDATE' : ''}`);
   }
 
   /**
-   * The highest number used and where it came from: InvoMax's exactly-7-digit numbers on bills dated within
-   * INVOMAX_DAYS, but none more than INVOMAX_OUTLIER above their median; every all-digit number of a typed final
-   * or ours, and of a deleted bill of ours; and the counter's last (next_no - 1). Numbers are text, compared as
-   * numbers. `now` dates the window (approve's own time; else the clock). On a tie the first of InvoMax, a
-   * final, the counter names it.
+   * The highest number used and where it came from: the shop's old (InvoMax) bills' exactly-7-digit numbers dated
+   * within INVOMAX_DAYS, but none more than INVOMAX_OUTLIER above their median; every all-digit number of a typed
+   * final or ours, and of a deleted bill of ours; and the counter's last (next_no - 1). Numbers are text,
+   * compared as numbers. `now` dates the window (approve's own time; else the clock). On a tie the first of
+   * InvoMax, a final, the counter names it.
    */
-  private highestUsed(now: Date = this.clock()): { n: number; from: HighestFrom } {
+  private async highestUsed(q: Q, now: Date = this.clock()): Promise<{ n: number; from: HighestFrom }> {
     const since = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - INVOMAX_DAYS));
-    const run = this.im
-      .prepare(
-        `SELECT CAST(invoice_no AS INTEGER) AS n, invoice_no, "date" AS date FROM im_invoices
-         WHERE invoice_no GLOB ${SEVEN} AND "date" >= ? ORDER BY n`,
-      )
-      .all(since) as { n: number; invoice_no: string; date: string }[];
+    const run = await q.rows<{ n: number; invoice_no: string; date: string }>(
+      `SELECT invoice_no::int AS n, invoice_no, "date" AS date FROM legacy_invoices
+       WHERE ${SEVEN} AND "date" >= $1 ORDER BY n`,
+      [since],
+    );
     const median = run.length ? (run[Math.floor((run.length - 1) / 2)] as { n: number }).n : 0;
     const im = run.filter((r) => r.n <= median + INVOMAX_OUTLIER).at(-1);
-    const digits = "invoice_no GLOB '[0-9]*' AND invoice_no NOT GLOB '*[^0-9]*' AND length(invoice_no) <= 15";
-    const fin = this.db
-      .prepare(
-        `SELECT CAST(invoice_no AS INTEGER) AS n, invoice_no, source, ticket_id FROM (
-           SELECT invoice_no, source, ticket_id FROM invoice_finals WHERE source IN ('typed', 'ours') AND ${digits}
-           UNION ALL
-           SELECT invoice_no, 'ours', ticket_id FROM own_bill_deletions WHERE ${digits}
-         ) ORDER BY n DESC LIMIT 1`,
-      )
-      .get() as { n: number; invoice_no: string; source: 'typed' | 'ours'; ticket_id: number } | undefined;
-    const next = this.counter()?.next_no;
+    const fin = await q.one<{ invoice_no: string; source: 'typed' | 'ours'; ticket_id: number }>(
+      `SELECT invoice_no, source, ticket_id FROM (
+         SELECT invoice_no, source, ticket_id FROM invoice_finals WHERE source IN ('typed', 'ours') AND ${DIGITS}
+         UNION ALL
+         SELECT invoice_no, 'ours', ticket_id FROM own_bill_deletions WHERE ${DIGITS}
+       ) AS used ORDER BY invoice_no::bigint DESC LIMIT 1`,
+    );
+    const next = (await this.counter(q))?.next_no;
     let best: { n: number; from: HighestFrom } = { n: 0, from: { source: 'none', invoice_no: null, date: null, ticket_id: null } };
     if (im && im.n > best.n) best = { n: im.n, from: { source: 'invomax', invoice_no: im.invoice_no, date: im.date, ticket_id: null } };
-    if (fin && fin.n > best.n)
-      best = { n: fin.n, from: { source: fin.source, invoice_no: fin.invoice_no, date: null, ticket_id: fin.ticket_id } };
+    if (fin && Number(fin.invoice_no) > best.n)
+      best = { n: Number(fin.invoice_no), from: { source: fin.source, invoice_no: fin.invoice_no, date: null, ticket_id: fin.ticket_id } };
     if (next !== undefined && next - 1 > best.n)
       best = { n: next - 1, from: { source: 'counter', invoice_no: String(next - 1), date: null, ticket_id: null } };
     return best;
   }
 
-  /** Whether any bill anywhere (InvoMax's, of any date, a final, or a deleted bill of ours) already has this number. */
-  private taken(no: string): boolean {
-    return (
-      this.im.prepare('SELECT 1 AS x FROM im_invoices WHERE invoice_no = ?').get(no) !== undefined ||
-      this.db.prepare('SELECT 1 AS x FROM invoice_finals WHERE invoice_no = ?').get(no) !== undefined ||
-      this.db.prepare('SELECT 1 AS x FROM own_bill_deletions WHERE invoice_no = ?').get(no) !== undefined
+  /** Whether any bill of the shop (an old one of any date, a final, or a deleted bill of ours) already has this number. */
+  private async taken(q: Q, no: string): Promise<boolean> {
+    const hit = await q.one(
+      `SELECT 1 AS x FROM legacy_invoices WHERE invoice_no = $1
+       UNION ALL SELECT 1 FROM invoice_finals WHERE invoice_no = $1
+       UNION ALL SELECT 1 FROM own_bill_deletions WHERE invoice_no = $1 LIMIT 1`,
+      [no],
     );
+    return hit !== undefined;
   }
 
   /**
    * Whether the first number was confirmed, the number the next bill would get (or the one to propose), and
    * where the highest number used came from.
    */
-  firstNumber(): { confirmed: boolean; proposed: string; from: HighestFrom } {
-    const high = this.highestUsed();
-    return { confirmed: this.counter() !== undefined, proposed: String(Math.max(high.n + 1, FIRST_NO)), from: high.from };
+  async firstNumber(q: Q): Promise<{ confirmed: boolean; proposed: string; from: HighestFrom }> {
+    const high = await this.highestUsed(q);
+    return { confirmed: (await this.counter(q)) !== undefined, proposed: String(Math.max(high.n + 1, FIRST_NO)), from: high.from };
   }
 
   /**
    * Confirms the first number, once: BadInput unless 7 digits above the highest used; Refused (409) once
-   * confirmed. The import, when on, runs before this (the route's job).
+   * confirmed, a confirm at the same moment included (the counter row is the shop's primary key: the second
+   * insert waits for the first and then finds it).
    */
-  confirmFirst(no: string, by: string): void {
+  async confirmFirst(q: Q, no: string, by: string): Promise<void> {
     if (typeof no !== 'string' || !OWN_NO.test(no)) throw new BadInput('invoice_no must be 7 digits');
-    this.transaction(() => {
-      if (this.counter()) throw new Refused('the first invoice number is already confirmed');
-      const high = this.highestUsed().n;
-      if (Number(no) <= high) throw new BadInput(`invoice_no must be above ${high}, the highest number used`);
-      this.db
-        .prepare('INSERT INTO own_bill_counter (id, next_no, confirmed_at, confirmed_by) VALUES (1, ?, ?, ?)')
-        .run(Number(no), nowIso(this.clock()), by);
-    });
+    if (await this.counter(q)) throw new Refused('the first invoice number is already confirmed');
+    const high = (await this.highestUsed(q)).n;
+    if (Number(no) <= high) throw new BadInput(`invoice_no must be above ${high}, the highest number used`);
+    const made = await q.run(
+      `INSERT INTO own_bill_counter (shop_id, next_no, confirmed_at, confirmed_by) VALUES (${SHOP}, $1, $2, $3)
+       ON CONFLICT (shop_id) DO NOTHING`,
+      [Number(no), nowIso(this.clock()), by],
+    );
+    if (!made) throw new Refused('the first invoice number is already confirmed');
   }
 
-  /** The next number free everywhere, InvoMax's window dated by `now`; call inside the transaction. */
-  private takeNumber(now: Date): string {
-    let n = this.highestUsed(now).n + 1;
-    while (this.taken(String(n))) n++; // an old InvoMax bill outside the window
+  /** The next number free everywhere, the old bills' window dated by `now`; call with the counter locked. */
+  private async takeNumber(q: Q, now: Date): Promise<string> {
+    let n = (await this.highestUsed(q, now)).n + 1;
+    while (await this.taken(q, String(n))) n++; // an old InvoMax bill outside the window
     if (!OWN_NO.test(String(n))) throw new BadInput('no 7-digit invoice number is left');
     return String(n);
   }
@@ -288,195 +244,186 @@ export class OwnBills {
     };
   }
 
-  private putRevision(b: BillSnapshot, at: string, by: string): void {
-    this.db
-      .prepare('INSERT INTO own_bill_revisions (invoice_no, revision, snapshot, at, by) VALUES (?, ?, ?, ?, ?)')
-      .run(b.invoice_no, b.revision, JSON.stringify(b), at, by);
+  private async putRevision(q: Q, b: BillSnapshot, at: string, by: string): Promise<void> {
+    await q.run(
+      `INSERT INTO own_bill_revisions (shop_id, invoice_no, revision, snapshot, at, "by") VALUES (${SHOP}, $1, $2, $3, $4, $5)`,
+      [b.invoice_no, b.revision, JSON.stringify(b), at, by],
+    );
   }
 
-  /** The stored ticket and its raw data column; NotFound if missing. */
-  private ticketRow(id: number): { t: Ticket; raw: string } {
-    const row = this.db.prepare('SELECT data FROM tickets WHERE id = ?').get(id) as { data: string } | undefined;
-    const t = row ? this.tickets.get(id) : null;
+  /**
+   * The stored ticket and its data column as stored, the row locked (FOR UPDATE) until the transaction ends: no
+   * save gets in between. NotFound if missing.
+   */
+  private async ticketRow(q: Q, id: number): Promise<{ t: Ticket; raw: unknown }> {
+    const row = await q.one<{ data: unknown }>('SELECT data FROM tickets WHERE id = $1 FOR UPDATE', [id]);
+    const t = row ? await this.tickets.get(q, id) : null;
     if (!row || !t) throw new NotFound(`no ticket ${id}`);
     return { t, raw: row.data };
   }
 
   /**
-   * Bills the ticket: in one transaction it checks the version, takes the number, saves the ticket as filled,
-   * writes the invoice_finals row and revision 1, and moves the counter. NotConfirmed (428) before the first
-   * number; AlreadyBilled (409, its number) when the ticket has our bill; Stale for another version; Refused for a
-   * filled or deleted ticket; BadInput with no mechanic, no line or lines that won't bill.
+   * Bills the ticket, in `q`'s transaction: with the shop's counter and the ticket locked it checks the version,
+   * takes the number, saves the ticket as filled, writes the invoice_finals row and revision 1, and moves the
+   * counter. NotConfirmed (428) before the first number; AlreadyBilled (409, its number) when the ticket has our
+   * bill; Stale for another version; Refused for a filled or deleted ticket; BadInput with no mechanic, no line or
+   * lines that won't bill.
    */
-  approve(ticketId: number, version: number, by: string, now: Date): BillSnapshot {
-    return this.transaction(() => {
-      if (!this.counter()) throw new NotConfirmed();
-      const { t, raw } = this.ticketRow(ticketId);
-      const fin = this.db.prepare('SELECT invoice_no, source FROM invoice_finals WHERE ticket_id = ?').get(ticketId) as
-        | { invoice_no: string | null; source: string }
-        | undefined;
-      if (fin?.source === 'ours' && fin.invoice_no) throw new AlreadyBilled(fin.invoice_no);
-      if (t.status === 'deleted') throw new Refused("can't bill a deleted ticket");
-      if (t.status === 'filled' || fin) throw new Refused('this ticket is already filled');
-      // 1. the version (saveTx checks it again, in this transaction)
-      if (t.version !== version) throw new Stale(t);
-      const { lines, deposits, amounts } = billable(t, raw);
-      // 2. the number
-      const no = this.takeNumber(now);
-      // 3. the ticket, filled, holding exactly the lines billed
-      t.lines = lines;
-      t.deposits = deposits;
-      t.status = 'filled';
-      t.back_note = '';
-      this.tickets.saveTx(t, version);
-      // 4. the final and revision 1
-      const at = nowIso(now);
-      const bill = this.snapshot(
-        t,
-        no,
-        1,
-        { date: at.slice(0, 10), time: at.slice(11, 16) },
-        this.config.shopInfo,
-        lines,
-        amounts,
-      );
-      this.db
-        .prepare(
-          `INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total)
-           VALUES (?, ?, 'ours', ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(ticketId, no, at, by, amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total);
-      this.putRevision(bill, at, by);
-      // 5. the counter
-      this.db.prepare('UPDATE own_bill_counter SET next_no = ? WHERE id = 1').run(Number(no) + 1);
-      return bill;
-    });
+  async approve(q: Q, ticketId: number, version: number, by: string, now: Date): Promise<BillSnapshot> {
+    if (!(await this.counter(q, true))) throw new NotConfirmed(); // locked first: one bill numbered at a time per shop
+    const { t, raw } = await this.ticketRow(q, ticketId);
+    const fin = await q.one<{ invoice_no: string | null; source: string }>(
+      'SELECT invoice_no, source FROM invoice_finals WHERE ticket_id = $1',
+      [ticketId],
+    );
+    if (fin?.source === 'ours' && fin.invoice_no) throw new AlreadyBilled(fin.invoice_no);
+    if (t.status === 'deleted') throw new Refused("can't bill a deleted ticket");
+    if (t.status === 'filled' || fin) throw new Refused('this ticket is already filled');
+    // 1. the version (save checks it again, in this transaction)
+    if (t.version !== version) throw new Stale(t);
+    const { lines, deposits, amounts } = billable(t, raw);
+    // 2. the number
+    const no = await this.takeNumber(q, now);
+    // 3. the ticket, filled, holding exactly the lines billed
+    t.lines = lines;
+    t.deposits = deposits;
+    t.status = 'filled';
+    t.back_note = '';
+    await this.tickets.save(q, t, version);
+    // 4. the final and revision 1
+    const at = nowIso(now);
+    const bill = this.snapshot(t, no, 1, { date: at.slice(0, 10), time: at.slice(11, 16) }, this.config.shopInfo, lines, amounts);
+    await q.run(
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total)
+       VALUES (${SHOP}, $1, $2, 'ours', $3, $4, $5, $6, $7, $8, $9)`,
+      [ticketId, no, at, by, amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total],
+    );
+    await this.putRevision(q, bill, at, by);
+    // 5. the counter
+    await q.run('UPDATE own_bill_counter SET next_no = $1', [Number(no) + 1]);
+    return bill;
   }
 
-  /** Our bill's row: its ticket and the stored final; NotFound unless `no` is ours. */
-  private ours(no: string): { ticket_id: number } {
-    const row = this.db.prepare("SELECT ticket_id FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as
-      | { ticket_id: number }
-      | undefined;
+  /**
+   * Our bill's row (its ticket and total), locked (FOR UPDATE) until the transaction ends: a fix or delete of the
+   * same bill at the same moment waits, then reads it again (gone after a delete). NotFound unless `no` is ours.
+   */
+  private async ours(q: Q, no: string): Promise<{ ticket_id: number; total: number | null }> {
+    const row = await q.one<{ ticket_id: number; total: number | null }>(
+      "SELECT ticket_id, total FROM invoice_finals WHERE invoice_no = $1 AND source = 'ours' FOR UPDATE",
+      [no],
+    );
     if (!row) throw new NotFound(`no bill ${no}`);
     return row;
   }
 
-  private revisionsOf(no: string): StoredRevision[] {
-    return this.db
-      .prepare('SELECT revision, at, by, snapshot FROM own_bill_revisions WHERE invoice_no = ? ORDER BY revision')
-      .all(no) as StoredRevision[];
+  private revisionsOf(q: Q, no: string): Promise<StoredRevision[]> {
+    return q.rows<StoredRevision>(
+      'SELECT revision, at, "by", snapshot FROM own_bill_revisions WHERE invoice_no = $1 ORDER BY revision',
+      [no],
+    );
   }
 
   /**
    * A fix: the desk's edit of the billed ticket (as the edit route, a filled ticket allowed), then a new revision
-   * under the same number with revision 1's date, time and shop details, and the final's amounts updated, in one transaction.
-   * Earlier revisions are never changed. NotFound unless `no` is ours; Stale; Invalid / BadInput as approve.
+   * under the same number with revision 1's date, time and shop details, and the final's amounts updated, in
+   * `q`'s transaction, the final and the ticket locked. Earlier revisions are never changed. NotFound unless `no`
+   * is ours; Stale; Invalid / BadInput as approve.
    */
-  fix(no: string, fields: Record<string, unknown>, version: number, by: string, now: Date): BillSnapshot {
-    return this.transaction(() => {
-      const { ticket_id } = this.ours(no);
-      const revs = this.revisionsOf(no);
-      const first = revs[0];
-      const last = revs[revs.length - 1];
-      if (!first || !last) throw new NotFound(`no bill ${no}`);
-      const { t, raw } = this.ticketRow(ticket_id);
-      if (t.version !== version) throw new Stale(t);
-      if (t.status !== 'filled') throw new Refused('this bill\'s ticket is not filled');
-      const d: Record<string, unknown> = { ...fields };
-      for (const k of ['version', 'who', 'status']) delete d[k];
-      const depositsSent = Object.hasOwn(d, 'deposits');
-      edit(t, d, 'desk', () => nowIso(now), now, { billFix: true });
-      // checked as approve does; lines or deposits sent (checked by edit) replace the stored ones
-      const { lines, deposits, amounts } = billable(t, raw, { lines: Object.hasOwn(d, 'lines'), deposits: depositsSent });
-      t.lines = lines;
-      t.deposits = deposits;
-      this.tickets.saveTx(t, version, { depositsSent });
-      const was = JSON.parse(first.snapshot) as BillSnapshot;
-      const bill = this.snapshot(t, no, last.revision + 1, { date: was.date, time: was.time }, was.shop, lines, amounts);
-      const at = nowIso(now);
-      this.db
-        .prepare(
-          `UPDATE invoice_finals SET parts = ?, labor = ?, supplies = ?, tax = ?, total = ?, version = version + 1
-           WHERE ticket_id = ? AND source = 'ours'`,
-        )
-        .run(amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total, ticket_id);
-      this.putRevision(bill, at, by);
-      return bill;
-    });
+  async fix(q: Q, no: string, fields: Record<string, unknown>, version: number, by: string, now: Date): Promise<BillSnapshot> {
+    const { ticket_id } = await this.ours(q, no);
+    const revs = await this.revisionsOf(q, no);
+    const first = revs[0];
+    const last = revs[revs.length - 1];
+    if (!first || !last) throw new NotFound(`no bill ${no}`);
+    const { t, raw } = await this.ticketRow(q, ticket_id);
+    if (t.version !== version) throw new Stale(t);
+    if (t.status !== 'filled') throw new Refused("this bill's ticket is not filled");
+    const d: Record<string, unknown> = { ...fields };
+    for (const k of ['version', 'who', 'status']) delete d[k];
+    const depositsSent = Object.hasOwn(d, 'deposits');
+    edit(t, d, 'desk', () => nowIso(now), now, { billFix: true });
+    // checked as approve does; lines or deposits sent (checked by edit) replace the stored ones
+    const { lines, deposits, amounts } = billable(t, raw, { lines: Object.hasOwn(d, 'lines'), deposits: depositsSent });
+    t.lines = lines;
+    t.deposits = deposits;
+    await this.tickets.save(q, t, version, { depositsSent });
+    const was = JSON.parse(first.snapshot) as BillSnapshot;
+    const bill = this.snapshot(t, no, last.revision + 1, { date: was.date, time: was.time }, was.shop, lines, amounts);
+    const at = nowIso(now);
+    await q.run(
+      `UPDATE invoice_finals SET parts = $1, labor = $2, supplies = $3, tax = $4, total = $5, version = version + 1
+       WHERE ticket_id = $6 AND source = 'ours'`,
+      [amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total, ticket_id],
+    );
+    await this.putRevision(q, bill, at, by);
+    return bill;
   }
 
   /**
-   * Deletes our bill: in one transaction it checks the version, puts the ticket back to approved (its lines and
-   * deposits as they are, back_note empty), removes the invoice_finals row and every revision, and writes the
-   * note (the final's total). The number is never issued again. NotFound unless `no` is ours (a second delete
-   * too); Stale for another version; Refused unless the ticket is filled, or when the final has no total;
-   * BadInput for a reason over REASON_MAX characters or with a control character.
+   * Deletes our bill, in `q`'s transaction, the final and the ticket locked: it checks the version, puts the
+   * ticket back to approved (its lines and deposits as they are, back_note empty), removes the invoice_finals row
+   * and every revision, and writes the note (the final's total). The number is never issued again. NotFound
+   * unless `no` is ours (a second delete too, at the same moment as well); Stale for another version; Refused
+   * unless the ticket is filled, or when the final has no total; BadInput for a reason over REASON_MAX characters
+   * or with a control character.
    */
-  remove(no: string, version: number, reason: string, by: string, now: Date): Ticket {
+  async remove(q: Q, no: string, version: number, reason: string, by: string, now: Date): Promise<Ticket> {
     if (typeof reason !== 'string' || CONTROL.test(reason)) throw new BadInput('the reason must be plain text on one line');
     const why = reason.trim();
     if (why.length > REASON_MAX) throw new BadInput(`the reason must be at most ${REASON_MAX} characters`);
-    return this.transaction(() => {
-      const { ticket_id } = this.ours(no);
-      const { t } = this.ticketRow(ticket_id);
-      if (t.version !== version) throw new Stale(t);
-      if (t.status !== 'filled') throw new Refused("this bill's ticket is not filled");
-      const fin = this.db.prepare("SELECT total FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as {
-        total: number | null;
-      };
-      if (fin.total === null) throw new Refused("this bill's total is missing");
-      // set directly, as approve does: the domain's move refuses filled -> approved
-      t.status = 'approved';
-      t.back_note = '';
-      const saved = this.tickets.saveTx(t, version);
-      this.db.prepare('DELETE FROM own_bill_revisions WHERE invoice_no = ?').run(no);
-      this.db.prepare("DELETE FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").run(no);
-      this.db
-        .prepare(
-          'INSERT INTO own_bill_deletions (invoice_no, ticket_id, deleted_at, deleted_by, total, reason) VALUES (?, ?, ?, ?, ?, ?)',
-        )
-        .run(no, ticket_id, nowIso(now), by, fin.total, why);
-      return saved;
-    });
+    const fin = await this.ours(q, no);
+    const { t } = await this.ticketRow(q, fin.ticket_id);
+    if (t.version !== version) throw new Stale(t);
+    if (t.status !== 'filled') throw new Refused("this bill's ticket is not filled");
+    if (fin.total === null) throw new Refused("this bill's total is missing");
+    // set directly, as approve does: the domain's move refuses filled -> approved
+    t.status = 'approved';
+    t.back_note = '';
+    const saved = await this.tickets.save(q, t, version);
+    await q.run('DELETE FROM own_bill_revisions WHERE invoice_no = $1', [no]);
+    await q.run("DELETE FROM invoice_finals WHERE invoice_no = $1 AND source = 'ours'", [no]);
+    await q.run(
+      `INSERT INTO own_bill_deletions (shop_id, invoice_no, ticket_id, deleted_at, deleted_by, total, reason)
+       VALUES (${SHOP}, $1, $2, $3, $4, $5, $6)`,
+      [no, fin.ticket_id, nowIso(now), by, fin.total, why],
+    );
+    return saved;
   }
 
-  /** Every deleted bill's note, newest first (cents). */
-  deletions(): Deletion[] {
-    return this.db
-      .prepare(
-        'SELECT invoice_no, ticket_id, deleted_at, deleted_by, total, reason FROM own_bill_deletions ORDER BY deleted_at DESC, rowid DESC',
-      )
-      .all() as Deletion[];
+  /** Every deleted bill's note, newest first (cents); notes of one second in the order written, the last first. */
+  deletions(q: Q): Promise<Deletion[]> {
+    return q.rows<Deletion>(
+      'SELECT invoice_no, ticket_id, deleted_at, deleted_by, total, reason FROM own_bill_deletions ORDER BY deleted_at DESC, seq DESC',
+    );
   }
 
   /** The ticket's own bill number (ours, source 'ours'), or null: no bill, or one InvoMax made. */
-  ofTicket(ticketId: number): string | null {
-    const row = this.db
-      .prepare("SELECT invoice_no FROM invoice_finals WHERE ticket_id = ? AND source = 'ours' AND invoice_no IS NOT NULL")
-      .get(ticketId) as { invoice_no: string } | undefined;
+  async ofTicket(q: Q, ticketId: number): Promise<string | null> {
+    const row = await q.one<{ invoice_no: string }>(
+      "SELECT invoice_no FROM invoice_finals WHERE ticket_id = $1 AND source = 'ours' AND invoice_no IS NOT NULL",
+      [ticketId],
+    );
     return row ? row.invoice_no : null;
   }
 
   /** Our bill's latest revision, every revision's when and who, and its ticket; null unless `no` is ours. */
-  latest(no: string): OwnBill | null {
-    return this.read(no, (revs) => revs[revs.length - 1]);
+  latest(q: Q, no: string): Promise<OwnBill | null> {
+    return this.read(q, no, (revs) => revs[revs.length - 1]);
   }
 
   /**
    * Revision `rev` of our bill as it was stored (what that print showed: read-only), every revision's when and
    * who, and its ticket; null unless `no` is ours and has that revision.
    */
-  revision(no: string, rev: number): OwnBill | null {
-    return this.read(no, (revs) => revs.find((r) => r.revision === rev));
+  revision(q: Q, no: string, rev: number): Promise<OwnBill | null> {
+    return this.read(q, no, (revs) => revs.find((r) => r.revision === rev));
   }
 
-  private read(no: string, pick: (revs: StoredRevision[]) => StoredRevision | undefined): OwnBill | null {
-    const row = this.db.prepare("SELECT ticket_id FROM invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as
-      | { ticket_id: number }
-      | undefined;
+  private async read(q: Q, no: string, pick: (revs: StoredRevision[]) => StoredRevision | undefined): Promise<OwnBill | null> {
+    const row = await q.one<{ ticket_id: number }>("SELECT ticket_id FROM invoice_finals WHERE invoice_no = $1 AND source = 'ours'", [no]);
     if (!row) return null;
-    const revs = this.revisionsOf(no);
+    const revs = await this.revisionsOf(q, no);
     const got = pick(revs);
     if (!got) return null;
     return {

@@ -389,8 +389,8 @@ describe('our own bills in Bill history', () => {
   beforeEach(async () => {
     s = await makeServer();
     a = await s.admin();
-    s.deps.ownBills.confirmFirst('9000010', BY);
-    id = s.sqliteTickets.create({
+    await s.inShop((q) => s.deps.ownBills.confirmFirst(q, '9000010', BY));
+    id = (await s.tickets.create({
       first: 'Jane',
       last: 'Doe',
       phone: '(555)010-0000',
@@ -401,8 +401,8 @@ describe('our own bills in Bill history', () => {
       vin: '1TESTVIN000000009',
       mechanic: 'Al Fixit',
       lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 }, { desc: 'OIL FILTER', qty: 2, price: 7.5 }],
-    }).id;
-    s.deps.ownBills.approve(id, 1, BY, NOW);
+    })).id;
+    await s.inShop((q) => s.deps.ownBills.approve(q, id, 1, BY, NOW));
   });
   afterEach(() => s.close());
 
@@ -453,7 +453,9 @@ describe('our own bills in Bill history', () => {
   });
 
   it('after a fix: revision 2, who and when, and the new amounts', async () => {
-    s.deps.ownBills.fix('9000010', { lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 60 }] }, 2, 'admin#2', LATER);
+    await s.inShop((q) =>
+      s.deps.ownBills.fix(q, '9000010', { lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 60 }] }, 2, 'admin#2', LATER),
+    );
     const [, b] = await get(`/api/invoices/t${id}`);
     expect(b.own).toEqual({
       invoice_no: '9000010',

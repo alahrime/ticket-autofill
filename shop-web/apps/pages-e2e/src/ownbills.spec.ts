@@ -1,7 +1,7 @@
 // Our own bills on the desk page (web/admin.html), end to end: Approve & print, the first invoice number, the
 // print page in a new tab, Reprint, Fix bill and Save & reprint, and Bill history's "Revised". This runs its own
-// shop (made-up shop details, made-up old InvoMax bills 9000001-9000005) on a spare port and temp root, beside the
-// shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
+// shop (made-up shop details, made-up old InvoMax bills 9000001-9000005 in its legacy_invoices) on a spare port and
+// temp root, beside the shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { Db } from '@shop/pg';
+import { type SeedInvoice, seedLegacy as seedShopBills } from '@shop/pg-testing';
 import { MAIN, REPO } from './global-setup';
 import { seedLegacy } from './legacy-seed';
 import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
@@ -43,6 +45,20 @@ async function sparePort(): Promise<number> {
   return port;
 }
 
+/** Old bills into shop `slug`'s legacy_invoices, in the run's database (DATABASE_URL, as the app role). */
+async function seedShopLegacy(slug: string, invoices: SeedInvoice[]): Promise<void> {
+  const url = process.env['DATABASE_URL'];
+  if (!url) throw new Error('DATABASE_URL is missing (global-setup)');
+  const db = Db.open(url, { max: 1 });
+  try {
+    const shop = await db.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [slug]));
+    if (!shop) throw new Error(`no shop ${slug}`);
+    await seedShopBills(db, shop.id, invoices);
+  } finally {
+    await db.close();
+  }
+}
+
 /** The own-bills shop: its root, the admin, its old bills, and the server answering. */
 async function startOwnShop(): Promise<void> {
   const port = await sparePort();
@@ -54,14 +70,14 @@ async function startOwnShop(): Promise<void> {
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
-  // the old bills, before the server starts (it reads only an invomax.db that is there at its start)
-  seedLegacy(
-    join(root, 'invomax.db'),
-    nos.map((no) => ({
-      no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
-      lines: [{ code: 'LABOR', desc: 'TEST LABOR', kind: 'labor' as const, qty: 1, unit: 1000 }],
-    })),
-  );
+  const old = nos.map((no) => ({
+    no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
+    lines: [{ code: 'LABOR', desc: 'TEST LABOR', kind: 'labor' as const, qty: 1, unit: 1000 }],
+  }));
+  // the old bills: in the shop's legacy_invoices, which own bills number above; and in invomax.db, which Bill history
+  // and the job index still read (only an invomax.db that is there at the server's start)
+  await seedShopLegacy(SHOPS.ownBills, old);
+  seedLegacy(join(root, 'invomax.db'), old);
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
@@ -130,7 +146,7 @@ test.describe('own billing on', () => {
 
   const totalOf = (tab: Page) => tab.locator('.copy').first().locator('table.totals tr', { hasText: /^TOTAL/ });
 
-  test('Approve & print, the first number, Reprint, Fix bill, Save & reprint and Revised', async ({ browser }) => {
+  test('Approve & print, the first number, Reprint, Fix bill and Save & reprint', async ({ browser }) => {
     const context = await ownContext(browser);
     const page = await context.newPage();
     await page.goto('/admin');
@@ -210,15 +226,6 @@ test.describe('own billing on', () => {
     await expect(page.getByRole('button', { name: 'Save & reprint' })).toBeVisible();
     await expect(page.locator('#tLines tr').last().locator('.l')).toHaveValue('60.00');
 
-    // 6. Bill history marks it Revised
-    await page.goto('/bills?tag=XKS-4827');
-    await page.getByRole('button', { name: 'Open bill 9000006' }).click();
-    await expect(page.getByText(/Revised \d{4}-\d\d-\d\d/)).toBeVisible();
-    // ... lists the original, and prints it as it was stored (the total before the fix)
-    await expect(page.getByRole('list', { name: 'Earlier revisions' })).toContainText(/Revision 1: \d{4}-\d\d-\d\d \d\d:\d\d by admin#\d+ \(the original\)/);
-    const original = await printTab(context, () => page.getByRole('link', { name: 'Print revision 1' }).click(), '9000006');
-    await expect(totalOf(original)).toContainText('163.95');
-    await original.close();
     await context.close();
   });
 
@@ -433,29 +440,6 @@ test.describe('own billing on', () => {
     await context.close();
   });
 
-  test('Delete bill in Bill history: the confirm box (no axe violations), then back to the list with the note', async ({ browser }) => {
-    const context = await ownContext(browser);
-    const t = await billable(context);
-    const r = await context.request.post(`/api/tickets/${t.id}/bill`, { data: { version: t.version } });
-    expect(r.status(), await r.text()).toBe(201);
-    const { invoice_no: no } = (await r.json()) as { invoice_no: string };
-    const page = await context.newPage();
-    await page.goto(`/bills?name=${t.last}`);
-    await page.getByRole('button', { name: `Open bill ${no}` }).click();
-    await page.getByRole('button', { name: 'Delete bill' }).click();
-    const box = page.getByRole('alertdialog', { name: `Delete bill #${no}?` });
-    await expect(box.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled(); // the ticket's version is in
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await box.getByLabel('Reason (optional)').fill('TEST');
-    await box.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page.getByText(`Bill #${no} deleted. Its ticket is back in Approved.`)).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/bills\\?name=${t.last}$`));
-    await expect(page.getByRole('region', { name: 'Deleted bills' }).getByRole('row', { name: new RegExp(no) })).toContainText('TEST');
-    const now = (await (await context.request.get(`/api/tickets/${t.id}`)).json()) as { status: string };
-    expect(now.status).toBe('approved');
-    await context.close();
-  });
-
   test('a bill deleted on another device: Reprint, Fix bill or Delete bill here says so and shows the ticket approved', async ({ browser }) => {
     const context = await ownContext(browser);
     const other = await ownContext(browser);
@@ -480,6 +464,46 @@ test.describe('own billing on', () => {
       await expect.poll(() => context.pages().filter((p) => !p.isClosed()).length).toBe(1); // Reprint's tab closed again
     }
     await other.close();
+    await context.close();
+  });
+
+  // Bill history reads Postgres from Task 5 on. The tests that open a bill there come last: this block is serial (a
+  // failure skips the tests after it), so the rest still run.
+  test('Delete bill in Bill history: the confirm box (no axe violations), then back to the list with the note', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const t = await billable(context);
+    const r = await context.request.post(`/api/tickets/${t.id}/bill`, { data: { version: t.version } });
+    expect(r.status(), await r.text()).toBe(201);
+    const { invoice_no: no } = (await r.json()) as { invoice_no: string };
+    const page = await context.newPage();
+    await page.goto(`/bills?name=${t.last}`);
+    await page.getByRole('button', { name: `Open bill ${no}` }).click();
+    await page.getByRole('button', { name: 'Delete bill' }).click();
+    const box = page.getByRole('alertdialog', { name: `Delete bill #${no}?` });
+    await expect(box.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled(); // the ticket's version is in
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await box.getByLabel('Reason (optional)').fill('TEST');
+    await box.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText(`Bill #${no} deleted. Its ticket is back in Approved.`)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/bills\\?name=${t.last}$`));
+    await expect(page.getByRole('region', { name: 'Deleted bills' }).getByRole('row', { name: new RegExp(no) })).toContainText('TEST');
+    const now = (await (await context.request.get(`/api/tickets/${t.id}`)).json()) as { status: string };
+    expect(now.status).toBe('approved');
+    await context.close();
+  });
+
+  test('Bill history marks the fixed bill Revised and prints revision 1 as stored', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    // the bill the first test made (9000006) and fixed: Bill history marks it Revised
+    await page.goto('/bills?tag=XKS-4827');
+    await page.getByRole('button', { name: 'Open bill 9000006' }).click();
+    await expect(page.getByText(/Revised \d{4}-\d\d-\d\d/)).toBeVisible();
+    // ... lists the original, and prints it as it was stored (the total before the fix)
+    await expect(page.getByRole('list', { name: 'Earlier revisions' })).toContainText(/Revision 1: \d{4}-\d\d-\d\d \d\d:\d\d by admin#\d+ \(the original\)/);
+    const original = await printTab(context, () => page.getByRole('link', { name: 'Print revision 1' }).click(), '9000006');
+    await expect(totalOf(original)).toContainText('163.95');
+    await original.close();
     await context.close();
   });
 });

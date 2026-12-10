@@ -89,13 +89,13 @@ export type TestServer = {
   shopId: number;
   /** fn in one transaction for shop-1. */
   inShop<T>(fn: (q: Q) => Promise<T>): Promise<T>;
-  /** tickets.db: the tables not on Postgres yet. */
+  /** tickets.db: the tables not on Postgres yet (the job map, and what Bill history reads). */
   db: DatabaseSync;
   /** The routes' ticket store (stateless: every call takes an in-shop q). */
   store: TicketStore;
   /** shop-1's tickets through `store`, each call in its own transaction. */
   tickets: ShopTickets;
-  /** TEMPORARY (until Tasks 4-5): tickets.db's tickets, which own bills and Bill history still read. */
+  /** TEMPORARY (until Task 5): tickets.db's tickets, which Bill history still reads. */
   sqliteTickets: SqliteTickets;
   accounts: Accounts;
   server: Server;
@@ -173,7 +173,7 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   const ids: Record<string, number> = {};
   if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
   for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
-  const parts = openHistory(config, db);
+  const parts = openHistory(config, db, store);
   const deps: Deps = {
     pg: pgDb.db,
     store,

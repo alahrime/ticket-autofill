@@ -101,12 +101,12 @@ const cache = new WeakMap<TicketStore, Map<number, Cached>>();
  * marker changes. `q`: in shop `shopId`.
  */
 async function index(q: Q, shopId: number, store: TicketStore, links: LinkStore): Promise<Map<string, Sample[]>> {
-  const key = `${await store.filledMarker(q)}#${links.invomaxMarker()}`; // from the database: every writer's changes count
+  const key = `${await store.filledMarker(q)}#${await links.invomaxMarker(q)}`; // from the database: every writer's changes count
   let shops = cache.get(store);
   if (!shops) cache.set(store, (shops = new Map()));
   const had = shops.get(shopId);
   if (had?.key === key) return had.byJob;
-  const billed = links.invomaxLinked();
+  const billed = await links.invomaxLinked(q);
   const byJob = new Map<string, Sample[]>();
   const add = (job: string, kind: string, s: Sample): void => {
     const k = `${job}|${kind}`;

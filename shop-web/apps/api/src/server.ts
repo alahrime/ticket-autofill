@@ -18,6 +18,7 @@ import { emptyImDb, openImDb } from './legacy/imdb';
 import { Db } from './pg/db';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
+import { sqliteBillTables } from './sqlite-tickets';
 import { TicketStore } from './store';
 
 export const STALL_MS = 20_000; // a client may take this long to send a request; then it ends with no reply
@@ -57,18 +58,19 @@ export function listen(app: RequestListener, where: { host: string; port: number
 
 /**
  * invomax.db's old bills (read-only; none when the file is missing, and it is never made), the links between
- * tickets and bills, our own bills, Bill history's read-only connection and the job index.
+ * tickets and bills and our own bills (both on Postgres), Bill history's read-only connection and the job index.
  */
 export type HistoryParts = { im: DatabaseSync; links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex; close(): void };
 
 /** Opens what Bill history needs next to tickets.db (`db`); close() closes what it opened, never `db`. */
-export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
+export function openHistory(config: Config, db: DatabaseSync, store: TicketStore): HistoryParts {
   const im = existsSync(config.invomaxDb) ? openImDb(config.invomaxDb) : emptyImDb();
   try {
-    const links = new LinkStore(db); // makes invoice_finals before the read-only connection looks for it
-    const ownBills = new OwnBills(db, im, config); // makes own_bill_revisions and own_bill_counter
+    sqliteBillTables(db); // before the read-only connection looks for them
+    const links = new LinkStore();
+    const ownBills = new OwnBills(store, config);
     const jobs = new JobIndex(new JobMap(db), im, config.catalog); // makes job_map; built on first use
-    const history = new History(config.db, config.invomaxDb, ownBills);
+    const history = new History(config.db, config.invomaxDb);
     return {
       im,
       links,
@@ -107,7 +109,7 @@ export async function startServer(
     db = openDb(config.db);
     const store = new TicketStore();
     const accounts = new Accounts(pg);
-    parts = openHistory(config, db);
+    parts = openHistory(config, db, store);
     const { links, ownBills, history, jobs } = parts;
     const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });

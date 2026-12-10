@@ -10,7 +10,6 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { freshDb, prepareTemplate, type TestDb } from '@shop/pg-testing';
 import { seedLegacy } from './legacy-seed';
 import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
@@ -27,19 +26,15 @@ function day(days = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** A v1 InvoMax link, as the old linking made it, straight into tickets.db (the server is up, so it waits for locks). */
-function linkOldBill(root: string, ticketId: number, invoiceNo: string): void {
-  const db = new DatabaseSync(join(root, 'tickets.db'));
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', ?, 'auto')").run(
-      ticketId,
-      invoiceNo,
-      `${day()}T09:00:00`,
-    );
-  } finally {
-    db.close();
-  }
+/** A v1 InvoMax link of shop `shopId`, as the old linking made it, straight into invoice_finals. */
+function linkOldBill(pg: TestDb, shopId: number, ticketId: number, invoiceNo: string): Promise<number> {
+  return pg.db.withShop(shopId, (q) =>
+    q.run(
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by)
+       VALUES ($1, $2, $3, 'invomax', $4, 'auto')`,
+      [shopId, ticketId, invoiceNo, `${day()}T09:00:00`],
+    ),
+  );
 }
 
 /** Where config.app looks for the built admin app under a shop root. */
@@ -95,24 +90,25 @@ async function waitUp(server: ChildProcess, output: () => string): Promise<void>
   throw new Error(`the shop server didn't start on ${BASE}: ${output()}`);
 }
 
-/** A new database copied from a freshly migrated template, with the run's shops in it. */
-async function shopsDb(): Promise<TestDb> {
+/** A new database copied from a freshly migrated template, with the run's shops in it, and the main shop's id. */
+async function shopsDb(): Promise<{ pg: TestDb; main: number }> {
   const url = process.env['TEST_DATABASE_URL'];
   if (!url) throw new Error('Set TEST_DATABASE_URL (see shop-web/tools/pg-local.sh)');
   await prepareTemplate(url);
   const pg = await freshDb();
   try {
-    for (const slug of Object.values(SHOPS)) await pg.shop(slug);
+    const ids: Record<string, number> = {};
+    for (const slug of Object.values(SHOPS)) ids[slug] = await pg.shop(slug);
+    return { pg, main: ids[SHOPS.main] as number };
   } catch (e) {
     await pg.drop();
     throw e;
   }
-  return pg;
 }
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   if (!existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npx nx run api:build`);
-  const pg = await shopsDb();
+  const { pg, main } = await shopsDb();
   process.env['DATABASE_URL'] = pg.url; // the workers see it too: every server this run starts uses this database
   const root = mkdtempSync(join(tmpdir(), 'shop-pages-e2e-'));
   try {
@@ -182,10 +178,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
       return r.json();
     };
-    // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight in: nothing makes
-    // one now), one with no bill
+    // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight into Postgres: nothing
+    // makes one now), one with no bill
     const linked = await filledTicket(api, 'brakes squeak (linked)');
-    linkOldBill(root, linked, '9000001');
+    await linkOldBill(pg, main, linked, '9000001');
     await filledTicket(api, 'brakes squeak (no bill)');
   } catch (e) {
     server.kill();

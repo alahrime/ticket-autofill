@@ -1,7 +1,6 @@
 // Price suggestions: the pick over samples (levels, recency, median, percentiles), the shop's own samples, and
 // the route. Made-up values only.
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
 import { MAX_QTY } from '@shop/domain';
 import { ourSamples, suggest } from '../src/jobs/suggest';
 import { CAR, makeServer, type TestServer } from './helpers';
@@ -11,14 +10,15 @@ jest.setTimeout(30_000);
 
 const s = (unit: number, date: string, year: number | null, make = 'HONDA', model = 'HR-V') => ({ unit, date, year, make, model });
 const NOW = new Date('2026-11-21T12:00:00');
-/** A v1 link row, straight into the table (no code makes one now): what the suggestions still skip. */
-const finalRow = (db: DatabaseSync, ticket: number, no: string | null, source: 'invomax' | 'none'): void => {
-  db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, ?, '2026-11-21T09:00:00', 'admin#1')").run(
-    ticket,
-    no,
-    source,
+/** A v1 link row of the server's shop, straight into the table (no code makes one now): what the suggestions still skip. */
+const finalRow = (srv: TestServer, ticket: number, no: string | null, source: 'invomax' | 'none'): Promise<number> =>
+  srv.inShop((q) =>
+    q.run(
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by)
+       VALUES (current_setting('app.shop_id')::int, $1, $2, $3, '2026-11-21T09:00:00', 'admin#1')`,
+      [ticket, no, source],
+    ),
   );
-};
 const HRV = { year: 2019, make: 'HONDA', model: 'HR-V' };
 
 describe('suggest', () => {
@@ -134,8 +134,8 @@ describe('ourSamples and the route', () => {
     await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 70, labor: 120 }]); // not filled
     for (const id of [a, b, c, d]) await fill(srv, id, '2026-10-05T09:00:00');
     oldBill();
-    finalRow(srv.db, b, '9000001', 'invomax');
-    finalRow(srv.db, c, null, 'none');
+    await finalRow(srv, b, '9000001', 'invomax');
+    await finalRow(srv, c, null, 'none');
     const part = await ours('FBP', 'part');
     expect(part.map((x) => x.unit).sort((p, q) => p - q)).toEqual([4000, 6000]);
     const labor = await ours('FBP', 'labor');
@@ -197,7 +197,7 @@ describe('ourSamples and the route', () => {
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(4);
     expect(list).toHaveBeenCalledTimes(2);
     oldBill();
-    finalRow(srv.db, id, '9000001', 'invomax'); // now its bill carries it
+    await finalRow(srv, id, '9000001', 'invomax'); // now its bill carries it
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(3);
     expect(list).toHaveBeenCalledTimes(3);
     list.mockRestore();

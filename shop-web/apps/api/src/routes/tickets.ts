@@ -28,7 +28,7 @@ import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { type ShopCtx, shopRoute } from '../http/shop-route';
 import type { Q } from '../pg/db';
-import { asJson, mine, queryValues, reach, sees, shopIn, signedIn } from '../view';
+import { asJson, mine, queryValues, reach, sees, signedIn } from '../view';
 
 export const MAX_NOTE = 2000;
 export const MAX_MADE = 500; // create tokens remembered
@@ -64,15 +64,6 @@ export async function technicianChoices(q: Q, accounts: Accounts, namesOnly: rea
   const names = (await accounts.list(q, 'mechanic', true)).map((u) => u.name);
   for (const n of namesOnly) if (!names.some((m) => same(m, n))) names.push(n);
   return names;
-}
-
-/**
- * technicianChoices for the signed-in caller's shop (signedIn found it) in a transaction of its own, for routes
- * not on the request transaction yet (own bills): read before their SQLite work starts.
- */
-export function choicesFor(req: Request, res: Response): Promise<string[]> {
-  const { pg, accounts, config } = depsOf(req);
-  return pg.withShop(shopIn(res), (q) => technicianChoices(q, accounts, config.technicianNames));
 }
 
 /** The technician among `choices` (technicianChoices) that `name` names, in its own spelling; undefined if none. */
@@ -177,7 +168,7 @@ async function changeTicket(
     else if (change === 'edit') edit(t, d, WHO[role]);
     else if (change === 'delete') {
       // our own bill is an issued invoice: deleting its ticket would drop it from Bill history (own billing on or off)
-      const billed = ownBills.ofTicket(t.id);
+      const billed = await ownBills.ofTicket(q, t.id);
       if (billed !== null) throw new Refused(`this ticket has our bill #${billed}; use Fix bill to change it`);
       markDeleted(t, `${s.role}#${s.user_id}`, nowIso());
     }

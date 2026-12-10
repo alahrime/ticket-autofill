@@ -228,4 +228,15 @@ CREATE TABLE legacy_imports (
 );
 ${SHOP_TABLES.map(walled).join('')}`;
 
-export const MIGRATIONS: readonly Migration[] = [{ name: '001_init', sql: INIT }];
+/**
+ * own_bill_deletions in the order its notes were written: the list is newest first by deleted_at (whole seconds),
+ * and two notes of one second keep the order they were written in (SQLite's rowid did this before).
+ */
+const DELETIONS_ORDER = `
+ALTER TABLE own_bill_deletions ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
+`;
+
+export const MIGRATIONS: readonly Migration[] = [
+  { name: '001_init', sql: INIT },
+  { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
+];

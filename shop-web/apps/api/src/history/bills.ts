@@ -7,7 +7,7 @@ import type { DatabaseSync as Db } from 'node:sqlite';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { type Line, normalPlate, phoneDigits, type Ticket, totals } from '@shop/domain';
-import type { BillSnapshot, OwnBills } from '../billing/ownbills';
+import type { BillSnapshot, OwnBill } from '../billing/ownbills';
 import { imSchema } from '../legacy/imdb';
 import { SqliteTickets } from '../sqlite-tickets';
 
@@ -241,15 +241,10 @@ export class History {
   private readonly tickets: SqliteTickets;
 
   /**
-   * tickets.db must exist (with invoice_finals: LinkStore makes it). invomax.db is only read, and never made: a
+   * tickets.db must exist (with the tables sqliteBillTables makes). invomax.db is only read, and never made: a
    * missing one is no old bills.
-   * `own` gives the lines and revisions of our own bills.
    */
-  constructor(
-    ticketsDb: string,
-    invomaxDb: string,
-    private readonly own: OwnBills,
-  ) {
+  constructor(ticketsDb: string, invomaxDb: string) {
     this.db = new DatabaseSync(ticketsDb, { readOnly: true });
     try {
       this.db.exec('PRAGMA busy_timeout = 5000');
@@ -494,10 +489,31 @@ export class History {
     return { ticket_id: t.id, lines, parts: tot.parts, labor: tot.labor, subtotal: tot.total };
   }
 
+  /**
+   * TEMPORARY (until Task 5 moves Bill history to Postgres): our bill's latest revision as tickets.db holds it,
+   * read as OwnBills.latest read it there. Our own bills are on Postgres now; this reads what tickets.db still has.
+   */
+  private latestOurs(no: string): OwnBill | null {
+    const row = this.db.prepare("SELECT ticket_id FROM main.invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as
+      | { ticket_id: number }
+      | undefined;
+    if (!row) return null;
+    const revs = this.db
+      .prepare('SELECT revision, at, by, snapshot FROM main.own_bill_revisions WHERE invoice_no = ? ORDER BY revision')
+      .all(no) as { revision: number; at: string; by: string; snapshot: string }[];
+    const got = revs.at(-1);
+    if (!got) return null;
+    return {
+      bill: JSON.parse(got.snapshot) as BillSnapshot,
+      revisions: revs.map(({ revision, at, by }) => ({ revision, at, by })),
+      ticket_id: row.ticket_id,
+    };
+  }
+
   /** Our bill's latest snapshot and revisions; null when they are missing or damaged (never throws). */
-  private readOurs(no: string): ReturnType<OwnBills['latest']> {
+  private readOurs(no: string): OwnBill | null {
     try {
-      const got = this.own.latest(no);
+      const got = this.latestOurs(no);
       const b = got?.bill as Partial<BillSnapshot> | undefined;
       const a = b?.amounts as Record<string, unknown> | undefined;
       if (!got || !b || typeof b !== 'object' || !a || typeof a !== 'object' || !Array.isArray(b.parts) || !Array.isArray(b.labor)) return null;

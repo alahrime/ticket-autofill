@@ -10,6 +10,9 @@
   "exclude": ["out-tsc", "test-output"],
   "references": [
     {
+      "path": "../../libs/pg"
+    },
+    {
       "path": "../../libs/domain"
     },
     {

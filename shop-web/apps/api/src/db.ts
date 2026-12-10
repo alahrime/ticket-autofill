@@ -1,5 +1,5 @@
-// tickets.db (SQLite): the tables not on Postgres yet (own bills, links, job map), each made by its own module.
-// Tickets themselves are on Postgres (store.ts). Deleted once the last of those modules is ported.
+// tickets.db (SQLite): the tables not on Postgres yet (the job map, and what Bill history reads), each made by its
+// own module. Tickets, links and our own bills are on Postgres. Deleted once the last of those modules is ported.
 import { DatabaseSync } from 'node:sqlite';
 
 /** Opens tickets.db. Journal mode is left as is. */
