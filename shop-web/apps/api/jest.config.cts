@@ -12,6 +12,8 @@ module.exports = {
   displayName: 'api',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  // Postgres: the app role and the migrated template every test database is copied from (needs TEST_DATABASE_URL)
+  globalSetup: '<rootDir>/test/pg-setup.ts',
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },

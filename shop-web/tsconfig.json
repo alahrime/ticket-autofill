@@ -17,6 +17,12 @@
     },
     {
       "path": "./apps/admin-app"
+    },
+    {
+      "path": "./libs/pg-testing"
+    },
+    {
+      "path": "./libs/pg"
     }
   ],
   "compilerOptions": {}
