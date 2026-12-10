@@ -14,7 +14,7 @@ import {
   Stale,
   type Ticket,
 } from '@shop/domain';
-import { NotFound } from './errors';
+import { BadInput, NotFound } from './errors';
 import type { Q } from './pg/db';
 
 type Row = { id: number; status: string; data: unknown };
@@ -63,15 +63,23 @@ function unreadDeposits(raw: unknown): { value: unknown } | undefined {
   return Array.isArray(value) ? undefined : { value };
 }
 
+/** Whether a NUL (U+0000) is in any string of `v`, keys included, at any depth. */
+const hasNul = (v: unknown): boolean =>
+  typeof v === 'string'
+    ? v.includes('\0')
+    : typeof v === 'object' && v !== null && Object.entries(v).some(([k, x]) => k.includes('\0') || hasNul(x));
+
 /**
  * The data column as JSON text: every field but id and status, unknown keys included. `keep`: a stored deposits
- * value to write back verbatim (R12) in place of t.deposits, which shows it as [].
+ * value to write back verbatim (R12) in place of t.deposits, which shows it as []. BadInput (400, nothing stored)
+ * for a NUL anywhere: Postgres text and jsonb can't hold one.
  */
 function toData(t: Ticket, keep?: { value: unknown }): string {
   const d: Json = complete(t);
   delete d['id'];
   delete d['status'];
   if (keep) d['deposits'] = keep.value;
+  if (hasNul(d) || hasNul(t.status)) throw new BadInput("text can't hold a NUL character");
   return JSON.stringify(d);
 }
 
@@ -90,6 +98,7 @@ export class TicketStore {
     const { clean, errors } = normalize(fields, { create: true });
     if (Object.keys(errors).length) throw new Invalid(errors);
     const t = newTicket(clean, nowIso());
+    const data = toData(t); // refused before a number is taken
     const next = (await q.one<{ id: number }>(
       `INSERT INTO shop_counters (shop_id, next_ticket) VALUES (${SHOP}, 2) ` +
         'ON CONFLICT (shop_id) DO UPDATE SET next_ticket = shop_counters.next_ticket + 1 RETURNING next_ticket - 1 AS id',
@@ -98,7 +107,7 @@ export class TicketStore {
     await q.run(`INSERT INTO tickets (shop_id, id, status, data, updated) VALUES (${SHOP}, $1, $2, $3::jsonb, $4)`, [
       t.id,
       t.status,
-      toData(t),
+      data,
       t.updated,
     ]);
     heldDeposits.set(t, holdsDeposits(t.deposits)); // stored as written: normalize's list

@@ -1,7 +1,7 @@
 // Ports the Store cases of tests/test_tickets.py, on Postgres: one shop's tickets, numbered per shop.
 import { edit, Invalid, move, normalize, Stale, type Line, type Ticket } from '@shop/domain';
 import { freshDb, type TestDb } from '@shop/pg-testing';
-import { NotFound } from '../src/errors';
+import { BadInput, NotFound } from '../src/errors';
 import { TicketStore } from '../src/store';
 import { shopTickets, type ShopTickets } from './helpers';
 
@@ -171,6 +171,18 @@ describe('TicketStore', () => {
     expect(row.data).toMatchObject({ updated: t.updated, version: 1, deleted_at: '', deleted_by: '', deleted_from: '' }); // the three always written
     expect(row.data).not.toHaveProperty('id');
     expect(row.data).not.toHaveProperty('status');
+  });
+
+  it('refuses a NUL in any string, keys included, at any depth: BadInput, nothing stored, no number used', async () => {
+    for (const fields of [{ ...DESK, notes: 'a\u0000' }, { ...DESK, lines: [{ desc: 'x\u0000', labor: 1 }] }])
+      expect(await thrown(() => s.create(fields))).toEqual(new BadInput("text can't hold a NUL character"));
+    const t = await s.create(DESK);
+    expect(t.id).toBe(1);
+    for (const bad of [{ zz: { deep: ['ok', 'n\u0000'] } }, { 'k\u0000': 1 }, { lines: [{ ...t.lines[0], ['n\u0000te']: 'x' }] }]) {
+      const e = await thrown(() => s.save({ ...t, ...bad } as Ticket, 1));
+      expect(e).toBeInstanceOf(BadInput);
+    }
+    expect(await s.get(1)).toEqual(t);
   });
 
   it('two shops create tickets at once: each gets 1..20 with no gaps or repeats', async () => {

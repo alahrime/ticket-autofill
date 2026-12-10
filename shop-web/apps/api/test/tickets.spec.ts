@@ -930,6 +930,39 @@ describe('field order (jsonb keeps no key order)', () => {
   });
 });
 
+describe('NUL in ticket text (Postgres text and jsonb cannot hold U+0000)', () => {
+  const REFUSED = [400, { error: "text can't hold a NUL character" }];
+
+  it('a create carrying NUL anywhere is 400 and stores nothing', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    for (const body of [
+      { ...CAR, notes: 'a\u0000b' },
+      { ...CAR, lines: [{ desc: 'pads', qty: 1, price: 1, labor: 1, note: 'x\u0000' }] },
+    ])
+      expect(await call('/api/tickets', body, a)).toEqual(REFUSED);
+    expect(await call('/api/tickets', { ...CAR, first: 'jo\u0000' }, await s.tech('Al Fixit'))).toEqual(REFUSED);
+    expect(await s.tickets.list()).toEqual([]);
+    expect((await call('/api/tickets', CAR, a))[1].id).toBe(1); // no number was used up
+  });
+
+  it('a save carrying NUL is 400 and leaves the ticket as it was', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    const t = (await call('/api/tickets', CAR, a))[1];
+    const before = await s.tickets.data(t.id);
+    expect(await call(`/api/tickets/${t.id}`, { version: 1, notes: 'a\u0000b' }, a)).toEqual(REFUSED);
+    expect(await call(`/api/tickets/${t.id}`, { version: 1, lines: [{ desc: 'd\u0000', labor: 10 }] }, a)).toEqual(REFUSED);
+    expect(await s.tickets.data(t.id)).toEqual(before);
+    expect((await s.tickets.get(t.id))?.version).toBe(1);
+    // a send-back note is stored too (back_note)
+    const r = await s.tickets.raw('review', { ...CAR, mechanic: 'Al Fixit', lines: [{ desc: 'DIAG', labor: 60, id: 1 }] });
+    const stored = await s.tickets.data(r);
+    expect(await call(`/api/tickets/${r}/move`, { version: 1, to: 'working', note: 'redo\u0000' }, a)).toEqual(REFUSED);
+    expect(await s.tickets.data(r)).toEqual(stored);
+  });
+});
+
 describe('JSON bodies on POST /api/tickets', () => {
   beforeEach(async () => {
     s = await makeServer();
