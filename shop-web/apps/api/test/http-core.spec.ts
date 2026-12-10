@@ -5,10 +5,10 @@ import { connect, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import express from 'express';
 import { Invalid, Refused } from '@shop/domain';
+import { freshDb } from '@shop/pg-testing';
 import { Locked, LoginFailed, tokenHash } from '../src/accounts';
 import { errorHandler } from '../src/app';
 import { loadConfig } from '../src/config';
-import { openDb } from '../src/db';
 import { BadInput, NotFound } from '../src/errors';
 import { crashExit, processGuard } from '../src/http/log';
 import { clientIp, jsonBody } from '../src/http/security';
@@ -37,20 +37,16 @@ function raw(base: string, head: string, timeoutMs = 10_000): Promise<string> {
 describe('one server per port', () => {
   it('a second copy fails with EADDRINUSE; the first deletes kiosk sessions and makes a setup code', async () => {
     const { dir, done } = tempDir();
+    const t = await freshDb();
     try {
-      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
-      const db = openDb(config.db);
-      db.exec(
-        'CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, role TEXT NOT NULL, ' +
-          'expires REAL NOT NULL, created REAL NOT NULL)',
-      );
-      db.prepare("INSERT INTO sessions VALUES (?, NULL, 'kiosk', ?, 0)").run(tokenHash('k'.repeat(43)), 4e9);
-      db.close();
+      const shop = await t.shop('shop-1');
+      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: t.url });
+      const kiosk = "INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 0, 'kiosk', 4e9, 0)";
+      await t.db.platform((q) => q.run(kiosk, [tokenHash('k'.repeat(43)), shop]));
       const first = await startServer(config);
       try {
-        const check = openDb(config.db);
-        expect(check.prepare("SELECT COUNT(*) AS n FROM sessions WHERE role = 'kiosk'").get()).toEqual({ n: 0 });
-        check.close();
+        const kiosks = "SELECT COUNT(*)::int AS n FROM sessions WHERE role = 'kiosk'";
+        expect(await t.db.platform((q) => q.rows(kiosks))).toEqual([{ n: 0 }]);
         expect(readFileSync(config.setup, 'utf8').trim()).toMatch(/^[\w-]{12}$/); // no admin yet
         await expect(startServer({ ...config, port: first.port })).rejects.toMatchObject({ code: 'EADDRINUSE' });
         const r = await send(`http://127.0.0.1:${first.port}`, 'GET', '/');
@@ -59,6 +55,7 @@ describe('one server per port', () => {
         await first.close();
       }
     } finally {
+      await t.drop();
       done();
     }
   });
@@ -375,10 +372,16 @@ describe('config', () => {
       web: join(R, 'web'),
       setup: join(R, 'setup_code.txt'),
       log: join(R, 'shop.log'),
+      databaseUrl: '',
+      shopSlug: 'shop-1',
       invomaxDb: join(R, 'invomax.db'),
       app: join(R, 'shop-web', 'apps', 'admin-app', 'dist'),
       shopInfo: { name: '', address: [], phone: '', hours: '' },
       technicianNames: [],
+    });
+    expect(loadConfig({ SHOP_ROOT: R, DATABASE_URL: 'postgres://app@db.test/shops', MYOPIC_SHOP: 'test-shop' })).toMatchObject({
+      databaseUrl: 'postgres://app@db.test/shops',
+      shopSlug: 'test-shop',
     });
     expect(loadConfig({}).port).toBe(8081);
     expect(existsSync(join(loadConfig({}).root, 'web', 'admin.html'))).toBe(true);

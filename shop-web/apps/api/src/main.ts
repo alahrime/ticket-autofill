@@ -1,4 +1,4 @@
-// The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name>` -> make or reset an admin.
+// The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name> [--shop <slug>]` -> make or reset a shop's admin.
 // Exit codes while serving, for whatever supervises the process: 1 = stopped by an error, restart it;
 // 3 = the port is already taken (another copy is serving), don't restart.
 import { runAdminCommand, terminalIo } from './cli';
@@ -24,7 +24,7 @@ async function main(args: string[]): Promise<number | null> {
     return null; // keeps running
   }
   try {
-    return await runAdminCommand(args, terminalIo(), config.db);
+    return await runAdminCommand(args, terminalIo(), config);
   } catch (e) {
     if (e instanceof Error && e.message === 'cancelled') {
       console.log('Cancelled; nothing changed.');

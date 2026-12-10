@@ -247,7 +247,7 @@ describe('tickets', () => {
       expect([code, Object.keys(r.errors ?? {})]).toEqual([400, ['mechanic']]);
     }
     await call(u3, { version: t.version, mechanic: 'al fixit' }, a);
-    s.accounts.setActive(s.ids['Al Fixit'] as number, false); // /api/users comes in a later task
+    await s.inShop((q) => s.accounts.setActive(q, s.ids['Al Fixit'] as number, false)); // /api/users comes in a later task
     [code, t] = await call(
       u3,
       { version: t.version + 1, mechanic: 'AL FIXIT', notes: 'kept' },
@@ -521,7 +521,7 @@ describe('tickets', () => {
     }
     expect(await count()).toBe(n + 6);
     // the token is the admin's own: another admin sending the same one makes their own ticket
-    const other = (await s.accounts.add('Second Desk', 'admin', PASSWORD)).id;
+    const other = (await s.inShop((q) => s.accounts.add(q, 'Second Desk', 'admin', PASSWORD))).id;
     const a2 = await s.signIn('admin', 'Second Desk', PASSWORD);
     const theirs = (
       await call(

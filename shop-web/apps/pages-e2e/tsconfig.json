@@ -11,6 +11,9 @@
   "references": [
     {
       "path": "../../libs/domain"
+    },
+    {
+      "path": "../../libs/pg-testing"
     }
   ]
 }

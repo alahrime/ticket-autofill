@@ -3,8 +3,8 @@
 // the caller's address.
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
-import type { Request, RequestHandler } from 'express';
-import { LIFETIME, type Session } from '../accounts';
+import type { Request, RequestHandler, Response } from 'express';
+import { LIFETIME, type User } from '../accounts';
 import { BadInput, Gone } from '../errors';
 import { depsOf } from './deps';
 import { beforeHeaders } from './hooks';
@@ -162,8 +162,18 @@ export function sidOf(req: { headers: IncomingHttpHeaders }): string | null {
   return null;
 }
 
-/** The caller's live session, or null. */
-export const sessionOf = (req: Request): Session | null => depsOf(req).accounts.session(sidOf(req));
+/** A live session: who, and the shop it signs in to (the only place a request's shop comes from). */
+export type SignedIn = { user: User; shopId: number };
+
+const SIGNED_IN = 'signedIn';
+
+/** The caller's live session, or null; looked up once per request (a guard and the route share it). */
+export async function sessionOf(req: Request, res: Response): Promise<SignedIn | null> {
+  if (Object.hasOwn(res.locals, SIGNED_IN)) return res.locals[SIGNED_IN] as SignedIn | null;
+  const found = await depsOf(req).accounts.session(sidOf(req));
+  res.locals[SIGNED_IN] = found;
+  return found;
+}
 
 /** Set-Cookie for a new session token (the role sets its lifetime), or one that clears sid (token null). */
 export function sessionCookie(token: string | null, role: string | null, req: { headers: IncomingHttpHeaders }): string {

@@ -2,7 +2,7 @@
 // status (or "dropped" / "error <Class>"), who asked (role#user id), seconds.
 import { appendFileSync } from 'node:fs';
 import type { Request, RequestHandler, Response } from 'express';
-import type { Session } from '../accounts';
+import type { User } from '../accounts';
 import { beforeHeaders } from './hooks';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -44,8 +44,8 @@ export function crashExit(path: string, exit: (code: number) => void = (code) =>
 }
 
 /** Records the signed-in caller for this request's log line. */
-export function noteActor(res: Response, s: Session | null): void {
-  if (s) res.locals['actor'] = `${s.role}#${s.user_id}`;
+export function noteActor(res: Response, u: User | null): void {
+  if (u) res.locals['actor'] = `${u.role}#${u.id}`;
 }
 
 /**

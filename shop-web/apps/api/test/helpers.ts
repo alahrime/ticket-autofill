@@ -1,9 +1,12 @@
-// A real server on a free port over a temp SHOP_ROOT, and a client like tests/test_shop.py's call().
+// A real server on a free port over a temp SHOP_ROOT and a fresh Postgres database with the shop-1 shop, and a
+// client like tests/test_shop.py's call().
 import { copyFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { type Db, type Q } from '@shop/pg';
+import { freshDb, type TestDb } from '@shop/pg-testing';
 import { Accounts } from '../src/accounts';
 import { createApp } from '../src/app';
 import { type Config, loadConfig } from '../src/config';
@@ -77,6 +80,14 @@ export function sid(r: Reply): string {
 export type TestServer = {
   base: string;
   config: Config;
+  /** The test's Postgres database (pools as the app role and the owner); dropped on close. */
+  pgDb: TestDb;
+  pg: Db;
+  /** The shop-1 shop every sign-in page serves. */
+  shopId: number;
+  /** fn in one transaction for shop-1. */
+  inShop<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+  /** tickets.db: the tables not on Postgres yet. */
   db: DatabaseSync;
   store: TicketStore;
   accounts: Accounts;
@@ -105,16 +116,20 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   const { dir, done } = tempDir();
   cpSync(join(REPO_ROOT, 'web'), join(dir, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO_ROOT, f), join(dir, f));
-  const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
+  const pgDb = await freshDb();
+  const shopId = await pgDb.shop('shop-1');
+  const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pgDb.db.withShop(shopId, fn);
+  const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: pgDb.url });
   if (opts.legacy) seedLegacy(config.invomaxDb, opts.legacy);
   const db = openDb(config.db);
   const store = new TicketStore(db);
-  const accounts = new Accounts(db, { iterations: 1000 }); // fast hashes
+  const accounts = new Accounts(pgDb.db, { iterations: 1000 }); // fast hashes
   const ids: Record<string, number> = {};
-  if (opts.admin !== false) ids[ADMIN] = (await accounts.add(ADMIN, 'admin', PASSWORD)).id;
-  for (const [name, pin] of Object.entries(PINS)) ids[name] = (await accounts.add(name, 'mechanic', pin)).id;
+  if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
+  for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
   const parts = openHistory(config, db);
   const deps: Deps = {
+    pg: pgDb.db,
     store,
     accounts,
     config,
@@ -148,6 +163,10 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   return {
     base,
     config,
+    pgDb,
+    pg: pgDb.db,
+    shopId,
+    inShop,
     db,
     store,
     accounts,
@@ -167,6 +186,7 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
       await new Promise<void>((ok) => server.close(() => ok()));
       parts.close();
       db.close();
+      await pgDb.drop();
       done();
     },
   };

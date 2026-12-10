@@ -3,11 +3,11 @@ import { existsSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { Socket } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
-import { Accounts } from './accounts';
+import { Accounts, shopIdBySlug } from './accounts';
 import { OwnBills } from './billing/ownbills';
 import { createApp } from './app';
 import { className, logLine } from './http/log';
-import type { Config } from './config';
+import { type Config, NO_DATABASE } from './config';
 import { openDb } from './db';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
@@ -15,6 +15,7 @@ import type { Deps } from './http/deps';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
 import { emptyImDb, openImDb } from './legacy/imdb';
+import { Db } from './pg/db';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -86,29 +87,37 @@ export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
 }
 
 /**
- * Opens tickets.db and serves; the kiosk's old sessions go and, with no admin yet, a setup code is made. Deleted
- * tickets due for the purge go at start and every hour (opts.clock / opts.schedule: tests' own).
+ * Opens Postgres (config.databaseUrl) and tickets.db and serves; for the sign-in shop (config.shopSlug, when the
+ * database has it) the kiosk's old sessions go and, with no admin yet, a setup code is made. Deleted tickets due
+ * for the purge go at start and every hour (opts.clock / opts.schedule: tests' own).
  */
 export async function startServer(
   config: Config,
   opts: ListenOpts & PurgeOpts = {},
 ): Promise<{ port: number; close(): Promise<void> }> {
   const { clock, schedule, ...listenOpts } = opts;
-  const db = openDb(config.db);
+  if (!config.databaseUrl) throw new Error(NO_DATABASE);
+  const pg = Db.open(config.databaseUrl);
+  let db: DatabaseSync | undefined;
   let server: Server;
   let purge: { stop(): void };
   let parts: HistoryParts | undefined;
   try {
+    db = openDb(config.db);
     const store = new TicketStore(db);
-    const accounts = new Accounts(db);
+    const accounts = new Accounts(pg);
     parts = openHistory(config, db);
     const { links, ownBills, history, jobs } = parts;
-    const deps: Deps = { store, accounts, config, links, history, jobs, ownBills };
+    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });
-    // straight after listening, before any request is read: a second copy that failed above changed nothing
+    // straight after listening: a second copy that failed above changed nothing
     try {
-      accounts.deleteKioskSessions();
-      makeSetupCode(accounts, config.setup);
+      const shop = await shopIdBySlug(pg, config.shopSlug);
+      if (shop !== null)
+        await pg.withShop(shop, async (q) => {
+          await accounts.deleteKioskSessions(q);
+          await makeSetupCode(q, accounts, config.setup);
+        });
       purge = startPurge(store, config.log, { clock, schedule });
     } catch (e) {
       server.closeAllConnections();
@@ -117,11 +126,13 @@ export async function startServer(
     }
   } catch (e) {
     parts?.close();
-    db.close();
+    db?.close();
+    await pg.close();
     throw e;
   }
   const address = server.address();
   const opened = parts;
+  const sqlite = db;
   return {
     port: typeof address === 'object' && address ? address.port : config.port,
     close: async () => {
@@ -129,7 +140,8 @@ export async function startServer(
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
       opened.close();
-      db.close();
+      sqlite.close();
+      await pg.close();
     },
   };
 }

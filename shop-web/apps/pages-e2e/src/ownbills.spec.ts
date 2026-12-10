@@ -11,7 +11,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { MAIN, REPO } from './global-setup';
 import { seedLegacy } from './legacy-seed';
-import { ADMIN, PASSWORD, PINS, car, createTicket, moveTicket, signIn } from './shop';
+import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
   name: 'TEST AUTO REPAIR',
@@ -63,7 +63,7 @@ async function startOwnShop(): Promise<void> {
     })),
   );
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port) };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
   if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });

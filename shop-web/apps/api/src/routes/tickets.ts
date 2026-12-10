@@ -26,7 +26,8 @@ import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
-import { asJson, mine, queryValues, reach, sees, sessionIn, signedIn } from '../view';
+import type { Q } from '../pg/db';
+import { asJson, mine, queryValues, reach, sees, sessionIn, shopIn, signedIn } from '../view';
 
 export const MAX_NOTE = 2000;
 export const MAX_MADE = 500; // create tokens remembered
@@ -58,41 +59,39 @@ const same = (a: unknown, b: unknown): boolean =>
  * The technicians the desk can pick: the active mechanic accounts' names, then the names-only technicians of
  * shop-settings.json (`technicianNames`) that no account already has (case and spaces ignored).
  */
-export function technicianChoices(accounts: Accounts, namesOnly: readonly string[] = []): string[] {
-  const names = accounts.list('mechanic', true).map((u) => u.name);
+export async function technicianChoices(q: Q, accounts: Accounts, namesOnly: readonly string[] = []): Promise<string[]> {
+  const names = (await accounts.list(q, 'mechanic', true)).map((u) => u.name);
   for (const n of namesOnly) if (!names.some((m) => same(m, n))) names.push(n);
   return names;
 }
 
-/** The active mechanic account (or names-only technician) `name` names, in its own spelling; undefined if none. */
-const activeMechanic = (
-  accounts: Accounts,
-  name: unknown,
-  namesOnly: readonly string[] = [],
-): string | undefined =>
-  typeof name === 'string'
-    ? technicianChoices(accounts, namesOnly).find((n) => same(n, name))
-    : undefined;
+/**
+ * technicianChoices for the signed-in caller's shop (signedIn found it), for routes whose tickets are still on
+ * SQLite: read before their ticket work starts.
+ */
+export function choicesFor(req: Request, res: Response): Promise<string[]> {
+  const { pg, accounts, config } = depsOf(req);
+  return pg.withShop(shopIn(res), (q) => technicianChoices(q, accounts, config.technicianNames));
+}
+
+/** The technician among `choices` (technicianChoices) that `name` names, in its own spelling; undefined if none. */
+const activeMechanic = (choices: readonly string[], name: unknown): string | undefined =>
+  typeof name === 'string' ? choices.find((n) => same(n, name)) : undefined;
 
 /**
- * The active mechanic account `name` names, in the account's spelling (or `keep`, a ticket's current
+ * The technician among `choices` that `name` names, in its own spelling (or `keep`, a ticket's current
  * mechanic, when it names that); else Invalid({mechanic}).
  */
-export function mechanicNamed(
-  accounts: Accounts,
-  name: unknown,
-  keep = '',
-  namesOnly: readonly string[] = [],
-): string {
+export function mechanicNamed(choices: readonly string[], name: unknown, keep = ''): string {
   if (typeof name === 'string' && keep && same(name, keep)) return keep;
-  const found = activeMechanic(accounts, name, namesOnly);
+  const found = activeMechanic(choices, name);
   if (found === undefined)
     throw new Invalid({ mechanic: 'pick a technician from the list' });
   return found;
 }
 
 /** A status move's checks (shop.py move()): the mechanic only accepts and finishes, as themselves. */
-function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body, namesOnly: readonly string[]): void {
+function moveTicket(choices: readonly string[], s: Session, t: Ticket, d: Body): void {
   const to = d['to'];
   const note = d['note'] as unknown;
   let mechanic: unknown = d['mechanic'];
@@ -110,7 +109,7 @@ function moveTicket(accounts: Accounts, s: Session, t: Ticket, d: Body, namesOnl
     mechanic = s.name; // accepting: always as themselves
   } else if (t.status === 'waiting' && to === 'working') {
     // the desk accepting for a mechanic: an active account
-    mechanic = activeMechanic(accounts, mechanic, namesOnly);
+    mechanic = activeMechanic(choices, mechanic);
     if (mechanic === undefined)
       throw new BadInput('pick a technician from the list');
   }
@@ -139,14 +138,14 @@ function unreachable(res: Response, s: Session, t: Ticket | null, missing: strin
  * Refused. A deleted ticket is the desk's to restore and nothing else (409); a mechanic gets 410 or 404 for one.
  * A mechanic deletes any ticket they may open; edits and moves only their own (or accepts a waiting one).
  */
-function changeTicket(
+async function changeTicket(
   req: Request,
   res: Response,
   id: number,
   change: Change,
-): void {
-  const { store, accounts, ownBills, config } = depsOf(req);
-  const namesOnly = config.technicianNames;
+): Promise<void> {
+  const choices = await choicesFor(req, res); // before the ticket is read: the rest runs without a break
+  const { store, ownBills } = depsOf(req);
   const s = sessionIn(res);
   const role = s.role as keyof typeof WHO;
   const d: Body = { ...(req.body as Body) };
@@ -165,12 +164,12 @@ function changeTicket(
   )
     return void res.status(403).json({ error: 'not allowed' }); // someone else's job (or waiting: only accepting it)
   if (s.role === 'admin' && change === 'edit' && !deleted && Object.hasOwn(d, 'mechanic'))
-    d['mechanic'] = mechanicNamed(accounts, d['mechanic'], t.mechanic, namesOnly); // an active account, or left as it is
+    d['mechanic'] = mechanicNamed(choices, d['mechanic'], t.mechanic); // an active account, or left as it is
   try {
     if (deleted && (change === 'edit' || change === 'move'))
       throw new Refused("can't change a deleted ticket"); // restore it first
     if (t.version !== version) throw new Stale(t); // edit the copy the device saw, or not at all
-    if (change === 'move') moveTicket(accounts, s, t, d, namesOnly);
+    if (change === 'move') moveTicket(choices, s, t, d);
     else if (change === 'edit') edit(t, d, WHO[role]);
     else if (change === 'delete') {
       // our own bill is an issued invoice: deleting its ticket would drop it from Bill history (own billing on or off)
@@ -248,9 +247,9 @@ export function ticketRoutes(): Router {
   );
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
-  r.post('/api/tickets', signedIn('admin', 'mechanic'), jsonBody, validRequest, (req, res) => {
-    const { store, accounts, config } = depsOf(req);
-    const namesOnly = config.technicianNames;
+  r.post('/api/tickets', signedIn('admin', 'mechanic'), jsonBody, validRequest, async (req, res) => {
+    const choices = await choicesFor(req, res); // before any ticket is read: the rest runs without a break
+    const { store } = depsOf(req);
     const s = sessionIn(res);
     const body = req.body as Body;
     let d: Body;
@@ -268,7 +267,7 @@ export function ticketRoutes(): Router {
         d['mechanic'] === ''
       )
         delete d['mechanic']; // not assigned yet
-      else d['mechanic'] = mechanicNamed(accounts, d['mechanic'], '', namesOnly);
+      else d['mechanic'] = mechanicNamed(choices, d['mechanic']);
     }
     // the page sends one per new ticket; the same one again (its reply got lost) is that ticket
     const tok = body['token'];

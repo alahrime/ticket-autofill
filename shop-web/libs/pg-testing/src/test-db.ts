@@ -102,7 +102,19 @@ export async function freshDb(): Promise<TestDb> {
     async drop() {
       await db.close();
       await owner?.end();
-      await withClient(base, (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+      // A closed pool's connections finish closing a moment later: wait for them rather than kill them (a killed
+      // one reports an error nobody handles), and force only connections still open after that.
+      await withClient(base, async (c) => {
+        for (let tries = 1; ; tries++) {
+          try {
+            await c.query(`DROP DATABASE IF EXISTS ${name}${tries > 50 ? ' WITH (FORCE)' : ''}`);
+            return;
+          } catch (e) {
+            if ((e as { code?: string }).code !== '55006' || tries > 50) throw e; // 55006: still in use
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        }
+      });
     },
   };
 }

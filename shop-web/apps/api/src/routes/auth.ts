@@ -3,11 +3,22 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { type Request, type RequestHandler, type Response, Router } from 'express';
 import { Invalid } from '@shop/domain';
-import { type Accounts, clientKey, Locked, LoginFailed, makeAdmin, type Role, type User } from '../accounts';
+import {
+  type Accounts,
+  clientKey,
+  Locked,
+  LoginFailed,
+  makeAdmin,
+  type Role,
+  shopIdBySlug,
+  type User,
+} from '../accounts';
 import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
 import { CHOOSER, redirect, sendHtml, setupPage, signInPage, waitMessage, webPage } from '../http/pages';
 import { clientIp, readForm, sessionCookie, sessionOf, sidOf } from '../http/security';
+import { shopRoute } from '../http/shop-route';
+import type { Q } from '../pg/db';
 
 export const SETUP_LIFE = 86400; // a setup code lasts 24 h
 export const SETUP_WINDOW = 600; // 5 wrong codes per client per 10 min
@@ -31,9 +42,9 @@ export function readSetupCode(path: string): string {
   }
 }
 
-/** At start: no active admin -> a fresh code in the setup file unless a live one is there; an admin -> no file. */
-export function makeSetupCode(accounts: Accounts, path: string): void {
-  if (accounts.list('admin', true).length) rmSync(path, { force: true });
+/** At start: no active admin in q's shop -> a fresh code in the setup file unless a live one is there; an admin -> no file. */
+export async function makeSetupCode(q: Q, accounts: Accounts, path: string): Promise<void> {
+  if ((await accounts.list(q, 'admin', true)).length) rmSync(path, { force: true });
   else if (!readSetupCode(path)) writeFileSync(path, `${randomBytes(9).toString('base64url')}\n`, 'utf8');
 }
 
@@ -43,16 +54,29 @@ function sameCode(typed: string, code: string): boolean {
   return timingSafeEqual(h(typed), h(code));
 }
 
-/** The caller's session, recorded for the log line. */
-function signedIn(req: Request, res: Response) {
-  const s = sessionOf(req);
-  noteActor(res, s);
-  return s;
+/** The caller's signed-in user, recorded for the log line. */
+async function signedIn(req: Request, res: Response): Promise<User | null> {
+  const found = await sessionOf(req, res);
+  const user = found?.user ?? null;
+  noteActor(res, user);
+  return user;
+}
+
+/** The shop the sign-in pages serve (config.shopSlug), or null when the database has no such shop. */
+const signInShop = (req: Request): Promise<number | null> => {
+  const { pg, config } = depsOf(req);
+  return shopIdBySlug(pg, config.shopSlug);
+};
+
+/** True if the shop has an active admin. */
+async function hasAdmin(req: Request, shop: number): Promise<boolean> {
+  const { pg, accounts } = depsOf(req);
+  return (await pg.withShop(shop, (q) => accounts.list(q, 'admin', true))).length > 0;
 }
 
 /** 303 to `where` with a new session cookie, signing out whatever this device was before. */
-function startSession(req: Request, res: Response, role: Role, token: string, where: string): void {
-  depsOf(req).accounts.logout(sidOf(req));
+async function startSession(req: Request, res: Response, role: Role, token: string, where: string): Promise<void> {
+  await depsOf(req).accounts.logout(sidOf(req));
   redirect(res, 303, where, { 'Set-Cookie': sessionCookie(token, role, req) });
 }
 
@@ -61,9 +85,11 @@ const login =
   async (req, res) => {
     const f = await readForm(req);
     const name = first(f.get('name') ?? '', 80);
+    const shop = await signInShop(req);
     let token: string;
     try {
-      ({ token } = await depsOf(req).accounts.login(name, f.get('secret') ?? '', role, clientIp(req)));
+      if (shop === null) throw new LoginFailed(`wrong name or ${role === 'admin' ? 'password' : 'PIN'}`); // no shop yet: no accounts
+      token = await depsOf(req).accounts.login(shop, name, f.get('secret') ?? '', role, clientIp(req));
     } catch (e) {
       if (e instanceof LoginFailed) {
         const msg = `${e.message.slice(0, 1).toUpperCase()}${e.message.slice(1)}.`;
@@ -73,7 +99,7 @@ const login =
         return sendHtml(res, 429, signInPage(role, waitMessage(e), name), { 'Retry-After': String(e.retryAfter) });
       throw e;
     }
-    startSession(req, res, role, token, HOME[role] as string);
+    await startSession(req, res, role, token, HOME[role] as string);
   };
 
 /** The routes; the setup lockout and lock live in this router. */
@@ -93,29 +119,29 @@ export function authRoutes(): Router {
   r.get('/checkin', (_req, res) => redirect(res, 303, '/')); // the check-in kiosk is retired
   for (const [path, role, file] of PAGES) {
     r.get(path, async (req, res) => {
-      const s = signedIn(req, res);
-      sendHtml(res, 200, s?.role === role ? await webPage(depsOf(req).config.web, file) : signInPage(role));
+      const u = await signedIn(req, res);
+      sendHtml(res, 200, u?.role === role ? await webPage(depsOf(req).config.web, file) : signInPage(role));
     });
   }
-  r.get('/api/me', (req, res) => {
-    const s = signedIn(req, res);
-    if (!s) return void res.status(401).json({ error: 'sign in' });
-    res.json({ role: s.role, name: s.name, id: s.user_id });
-  });
-  r.get('/setup', (req, res) => {
-    // only until there is an admin
-    if (depsOf(req).accounts.list('admin', true).length) return void res.status(404).json({ error: 'not found' });
+  r.get(
+    '/api/me',
+    shopRoute('any', async ({ user }, _req, res) => {
+      res.json({ role: user.role, name: user.name, id: user.id });
+    }),
+  );
+  r.get('/setup', async (req, res) => {
+    // only until there is an admin (and only for a shop that is there)
+    const shop = await signInShop(req);
+    if (shop === null || (await hasAdmin(req, shop))) return void res.status(404).json({ error: 'not found' });
     sendHtml(res, 200, setupPage());
   });
 
   r.post('/login/admin', login('admin'));
   r.post('/login/tech', login('mechanic'));
-  r.post('/logout', (req, res) => {
-    const { accounts } = depsOf(req);
-    const token = sidOf(req);
-    const s = accounts.session(token);
-    accounts.logout(token);
-    redirect(res, 303, HOME[s?.role ?? ''] ?? '/', { 'Set-Cookie': sessionCookie(null, null, req) });
+  r.post('/logout', async (req, res) => {
+    const u = await signedIn(req, res);
+    await depsOf(req).accounts.logout(sidOf(req));
+    redirect(res, 303, HOME[u?.role ?? ''] ?? '/', { 'Set-Cookie': sessionCookie(null, null, req) });
   });
 
   // First run, no admin yet: the one-time code in setup_code.txt makes the admin and signs them in.
@@ -123,9 +149,10 @@ export function authRoutes(): Router {
     const f = await readForm(req); // read before the lock
     const name = first(f.get('name') ?? '', 80);
     const password = f.get('password') ?? '';
-    const { accounts, config } = depsOf(req);
+    const { accounts, config, pg } = depsOf(req);
+    const shop = await signInShop(req);
     const made = await serial(async (): Promise<User | null> => {
-      if (accounts.list('admin', true).length) {
+      if (shop === null || (await hasAdmin(req, shop))) {
         res.status(404).json({ error: 'not found' });
         return null;
       }
@@ -151,7 +178,7 @@ export function authRoutes(): Router {
       }
       let user: User;
       try {
-        user = await makeAdmin(accounts, name, password);
+        user = await pg.withShop(shop, (q) => makeAdmin(q, accounts, name, password));
       } catch (e) {
         if (!(e instanceof Invalid)) throw e;
         sendHtml(res, 400, setupPage(Object.values(e.errors).join(' '), name));
@@ -164,15 +191,15 @@ export function authRoutes(): Router {
       }
       return user;
     });
-    if (!made) return;
+    if (!made || shop === null) return;
     let token: string;
     try {
-      ({ token } = await accounts.login(made.name, password, 'admin', clientIp(req)));
+      token = await accounts.login(shop, made.name, password, 'admin', clientIp(req));
     } catch (e) {
       if (e instanceof Locked || e instanceof LoginFailed) return redirect(res, 303, '/admin'); // just sign in on /admin
       throw e;
     }
-    startSession(req, res, 'admin', token, '/admin');
+    await startSession(req, res, 'admin', token, '/admin');
   });
   return r;
 }

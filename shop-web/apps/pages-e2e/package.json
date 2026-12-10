@@ -6,7 +6,8 @@
     "name": "pages-e2e",
     "implicitDependencies": [
       "api",
-      "admin-app"
+      "admin-app",
+      "pg-testing"
     ],
     "targets": {
       "e2e": {
@@ -14,7 +15,8 @@
         "dependsOn": [
           {
             "projects": [
-              "api"
+              "api",
+              "pg-testing"
             ],
             "target": "build"
           }

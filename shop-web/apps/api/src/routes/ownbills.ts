@@ -11,7 +11,7 @@ import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { asJson, queryValues, sessionIn, signedIn } from '../view';
-import { mechanicNamed } from './tickets';
+import { choicesFor, mechanicNamed } from './tickets';
 
 type Body = Record<string, unknown>;
 
@@ -105,8 +105,9 @@ export function ownBillRoutes(): Router {
     res.json({ ...got, bill: inDollars(got.bill) });
   });
 
-  r.post('/api/own-bills/:no/fix', admin, validNo, jsonBody, validRequest, (req, res) => {
-    const { ownBills, store, accounts, config } = depsOf(req);
+  r.post('/api/own-bills/:no/fix', admin, validNo, jsonBody, validRequest, async (req, res) => {
+    const choices = await choicesFor(req, res); // before the bill is read: the rest runs without a break
+    const { ownBills, store } = depsOf(req);
     const no = String(req.params['no']);
     const d = req.body as Body;
     const v = version(d['version']);
@@ -116,7 +117,7 @@ export function ownBillRoutes(): Router {
     const got = ownBills.latest(no);
     if (!got) throw new NotFound('no such bill');
     if (Object.hasOwn(f, 'mechanic'))
-      f['mechanic'] = mechanicNamed(accounts, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? '', config.technicianNames); // as the edit route
+      f['mechanic'] = mechanicNamed(choices, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? ''); // as the edit route
     try {
       res.json(inDollars(ownBills.fix(no, f, v, byOf(res), new Date())));
     } catch (e) {

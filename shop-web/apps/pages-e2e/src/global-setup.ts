@@ -1,4 +1,6 @@
-// Starts the built shop server (apps/api/dist/main.js) on a fresh temp SHOP_ROOT: a copy of web/, parts.csv and
+// Starts the built shop server (apps/api/dist/main.js) on a fresh Postgres database (from TEST_DATABASE_URL, as the api
+// tests do; DATABASE_URL then points every server this run starts at it, each serving its own shop: SHOPS) and a
+// fresh temp SHOP_ROOT: a copy of web/, parts.csv and
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
 // looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
 // through the API, and Bill history's made-up data (two old InvoMax bills seeded into invomax.db before the server
@@ -9,8 +11,9 @@ import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { freshDb, prepareTemplate, type TestDb } from '@shop/pg-testing';
 import { seedLegacy } from './legacy-seed';
-import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
+import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
@@ -92,13 +95,31 @@ async function waitUp(server: ChildProcess, output: () => string): Promise<void>
   throw new Error(`the shop server didn't start on ${BASE}: ${output()}`);
 }
 
+/** A new database copied from a freshly migrated template, with the run's shops in it. */
+async function shopsDb(): Promise<TestDb> {
+  const url = process.env['TEST_DATABASE_URL'];
+  if (!url) throw new Error('Set TEST_DATABASE_URL (see shop-web/tools/pg-local.sh)');
+  await prepareTemplate(url);
+  const pg = await freshDb();
+  try {
+    for (const slug of Object.values(SHOPS)) await pg.shop(slug);
+  } catch (e) {
+    await pg.drop();
+    throw e;
+  }
+  return pg;
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
   if (!existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npx nx run api:build`);
+  const pg = await shopsDb();
+  process.env['DATABASE_URL'] = pg.url; // the workers see it too: every server this run starts uses this database
   const root = mkdtempSync(join(tmpdir(), 'shop-pages-e2e-'));
   try {
     buildAdminApp(root);
   } catch (e) {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
     throw e;
   }
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
@@ -120,7 +141,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   ]);
   // Two names-only technicians: one new, one an account already has (listed once).
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ technicianNames: ['TEST TECH ONE', ' al fixit '] }));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT) };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), MYOPIC_SHOP: SHOPS.main };
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
     env,
@@ -170,6 +191,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     server.kill();
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
     throw e;
   }
 
@@ -177,5 +199,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     server.kill();
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
   };
 }

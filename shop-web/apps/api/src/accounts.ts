@@ -1,10 +1,12 @@
-// Shop accounts in tickets.db (accounts.py): admin and mechanic users, hashed secrets, sessions and a login
+// Shop accounts on Postgres (accounts.py): admin and mechanic users per shop, hashed secrets, sessions and a login
 // lockout per name and per client. The server maps Invalid -> 400, LoginFailed -> 401, Locked -> 429.
-// The kiosk role is not ported: kiosk session rows are never valid here and are deleted on read.
+// Users are a shop table (row-level security: every call takes the shop's q); sessions are a platform table that
+// says which shop a token signs in to. The kiosk role is not ported: kiosk session rows are never valid here and
+// are deleted on read.
 import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { DatabaseSync } from 'node:sqlite';
 import { Invalid, nowIso, squash } from '@shop/domain';
+import type { Db, Q } from './pg/db';
 import { NotFound } from './errors';
 
 export const ITERATIONS = 200_000;
@@ -32,12 +34,15 @@ export type User = {
   active: boolean;
   created: string;
 };
+/** Who is signed in, as routes and the log line read it. */
 export type Session = {
   role: string;
   user_id: number | null;
   name: string;
-  expires: number;
 };
+
+/** A signed-in user as a Session. */
+export const asSession = (u: User): Session => ({ role: u.role, user_id: u.id, name: u.name });
 
 /** Wrong name, secret or role, or the account is off; the message never says which. */
 export class LoginFailed extends Error {
@@ -303,8 +308,13 @@ const toUser = (r: UserRow): User => ({
   active: Boolean(r.active),
   created: r.created,
 });
+/** The shop the transaction is for (Db.withShop set it); outside one, any statement using it fails. */
+const SHOP = "current_setting('app.shop_id')::int";
+/** A name that can be looked up: Postgres text can't hold NUL, and a lone surrogate can't be a stored name. */
+const lookable = (n: string): boolean => utf8(n) && !n.includes('\0');
+const UNIQUE_VIOLATION = '23505';
 
-/** Users and sessions in the tickets.db SQLite file (one DatabaseSync on the event loop: no lock needed). */
+/** Users (per shop) and sessions (platform) in Postgres. */
 export class Accounts {
   readonly iterations: number;
   readonly now: () => number;
@@ -318,22 +328,12 @@ export class Accounts {
   hashWaitMs = HASH_WAIT_MS;
 
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Db,
     opts: { iterations?: number; now?: () => number } = {},
   ) {
     this.iterations = opts.iterations ?? ITERATIONS;
     this.now = opts.now ?? (() => Date.now() / 1000);
     this.dummy = hashSecret(randomBytes(16).toString('hex'), this.iterations);
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, ' +
-        'name TEXT NOT NULL UNIQUE COLLATE NOCASE, role TEXT NOT NULL, hash TEXT NOT NULL, ' +
-        'active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)',
-    );
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, ' +
-        'role TEXT NOT NULL, expires REAL NOT NULL, created REAL NOT NULL)',
-    );
-    db.exec('CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)');
   }
 
   /** The secret check login runs (a method so a test can watch or slow it). */
@@ -341,44 +341,42 @@ export class Accounts {
     return checkSecret(secret, stored);
   }
 
-  // users
+  // users (q: a transaction in the user's shop)
 
-  get(id: number): User | null {
-    const row = this.db.prepare(`${USER_COLS} WHERE id = ?`).get(id) as
-      UserRow | undefined;
+  async get(q: Q, id: number): Promise<User | null> {
+    const row = await q.one<UserRow>(`${USER_COLS} WHERE id = $1`, [id]);
     return row ? toUser(row) : null;
   }
 
   /** The user with this name (any case), or null. */
-  find(name: unknown): User | null {
+  async find(q: Q, name: unknown): Promise<User | null> {
     const n = squash(name);
-    if (!utf8(n)) return null;
-    const row = this.db.prepare(`${USER_COLS} WHERE name = ?`).get(n) as
-      UserRow | undefined;
+    if (!lookable(n)) return null;
+    const row = await q.one<UserRow>(`${USER_COLS} WHERE lower(name) = lower($1)`, [n]);
     return row ? toUser(row) : null;
   }
 
   /** Users without hashes, by name; role / active undefined = any. */
-  list(role?: string | null, active?: boolean | null): User[] {
+  async list(q: Q, role?: string | null, active?: boolean | null): Promise<User[]> {
     const where: string[] = [];
     const args: Array<string | number> = [];
     if (role) {
-      where.push('role = ?');
       args.push(role);
+      where.push(`role = $${args.length}`);
     }
     if (active !== undefined && active !== null) {
-      where.push('active = ?');
       args.push(active ? 1 : 0);
+      where.push(`active = $${args.length}`);
     }
     const sql =
       USER_COLS +
       (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
-      ' ORDER BY name COLLATE NOCASE';
-    return (this.db.prepare(sql).all(...args) as UserRow[]).map(toUser);
+      ' ORDER BY lower(name) COLLATE "C"'; // as SQLite's NOCASE ordered
+    return (await q.rows<UserRow>(sql, args)).map(toUser);
   }
 
   /** New active user; throws Invalid ({name|role|secret: message}). */
-  async add(name: unknown, role: unknown, secret: unknown): Promise<User> {
+  async add(q: Q, name: unknown, role: unknown, secret: unknown): Promise<User> {
     const errors: Record<string, string> = {};
     let n = '';
     try {
@@ -403,61 +401,58 @@ export class Accounts {
     if (Object.keys(errors).length) throw new Invalid(errors);
     const h = await hashSecret(secret as string, this.iterations);
     const created = nowIso(new Date(this.now() * 1000));
-    // NOCASE only folds ASCII: Strauss and Strauß are one name too. Synchronous from here to the insert.
+    // The shop's next user id. The counter row stays locked until the transaction ends, so one add at a time per
+    // shop runs the name check below and its insert. A failed add rolls the number back with everything else.
+    const next = (await q.one<{ id: number }>(
+      `INSERT INTO shop_counters (shop_id, next_user) VALUES (${SHOP}, 2) ` +
+        'ON CONFLICT (shop_id) DO UPDATE SET next_user = shop_counters.next_user + 1 RETURNING next_user - 1 AS id',
+    )) as { id: number };
+    // The unique index folds case with lower(); casefold goes further: Strauss and Strauß are one name too.
     const folded = casefold(n);
-    const names = this.db.prepare('SELECT name FROM users').all() as Array<{
-      name: string;
-    }>;
+    const names = await q.rows<{ name: string }>('SELECT name FROM users');
     if (names.some((r) => casefold(r.name) === folded))
       throw new Invalid({ name: `${n} is already taken` });
-    let id: number;
     try {
-      id = Number(
-        this.db
-          .prepare(
-            'INSERT INTO users (name, role, hash, active, created) VALUES (?, ?, ?, 1, ?)',
-          )
-          .run(n, role as string, h, created).lastInsertRowid,
+      await q.run(
+        `INSERT INTO users (shop_id, id, name, role, hash, active, created) VALUES (${SHOP}, $1, $2, $3, $4, 1, $5)`,
+        [next.id, n, role, h, created],
       );
     } catch (e) {
-      if ((e as { errcode?: number }).errcode === 2067)
-        throw new Invalid({ name: `${n} is already taken` }); // UNIQUE
+      if ((e as { code?: string }).code === UNIQUE_VIOLATION)
+        throw new Invalid({ name: `${n} is already taken` });
       throw e;
     }
-    return { id, name: n, role: role as Role, active: true, created };
+    return { id: next.id, name: n, role: role as Role, active: true, created };
   }
 
   /** New PIN/password (NotFound if unknown; Invalid if unsuitable); signs them out everywhere, clears their lockout. */
-  async setSecret(userId: number, secret: unknown): Promise<void> {
-    const user = this.get(userId);
+  async setSecret(q: Q, userId: number, secret: unknown): Promise<void> {
+    const user = await this.get(q, userId);
     if (!user) throw new NotFound(`no user ${userId}`);
     checkNewSecret(user.role, secret);
     const h = await hashSecret(secret as string, this.iterations);
-    // synchronous: no session can be issued between the new hash and the sign-out
-    this.db.prepare('UPDATE users SET hash = ? WHERE id = ?').run(h, userId);
-    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    // the new hash first: a login racing this waits on the row (newSession), then finds the hash changed
+    await q.run('UPDATE users SET hash = $1 WHERE id = $2', [h, userId]);
+    await this.revokeUser(q, userId);
     this.unlock(user.name);
   }
 
   /** Turn an account on or off (NotFound if unknown); off signs them out. Never turns off the last active admin. */
-  setActive(userId: number, active: boolean): void {
-    const row = this.db
-      .prepare('SELECT role, active FROM users WHERE id = ?')
-      .get(userId) as { role: string; active: number } | undefined;
+  async setActive(q: Q, userId: number, active: boolean): Promise<void> {
+    const row = await q.one<{ role: string; active: number }>(
+      'SELECT role, active FROM users WHERE id = $1',
+      [userId],
+    );
     if (!row) throw new NotFound(`no user ${userId}`);
     if (!active && row.role === 'admin' && row.active === 1) {
-      const c = this.db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1",
-        )
-        .get() as { n: number };
+      // the active admins locked: two admins turning each other off at once can't both pass
+      const c = (await q.one<{ n: number }>(
+        "SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM users WHERE role = 'admin' AND active = 1 FOR UPDATE) a",
+      )) as { n: number };
       if (c.n <= 1) throw new Invalid({ active: 'keep at least one admin' });
     }
-    this.db
-      .prepare('UPDATE users SET active = ? WHERE id = ?')
-      .run(active ? 1 : 0, userId);
-    if (!active)
-      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    await q.run('UPDATE users SET active = $1 WHERE id = $2', [active ? 1 : 0, userId]);
+    if (!active) await this.revokeUser(q, userId);
   }
 
   // lockout (in memory; synchronous, so no lock is needed)
@@ -521,44 +516,43 @@ export class Accounts {
 
   // sessions
 
-  /** New session token, only while the user's hash is still `verified` and they are active (a reset or
-   * turn-off racing the login wins); null if not. */
-  private newSession(
-    userId: number,
-    role: string,
-    verified: string,
-  ): string | null {
+  /**
+   * New session token in q's shop for an active user with this role and, given `verified`, this hash still (a reset
+   * or turn-off racing a login wins: the user row is share-locked, so a change in flight is waited for and then
+   * seen); null if not.
+   */
+  private async insertSession(q: Q, userId: number, role: string, verified: string | null): Promise<string | null> {
     const token = randomBytes(32).toString('base64url');
     const t = this.now();
-    this.db.prepare('DELETE FROM sessions WHERE expires <= ?').run(t); // prune on every new session
-    const made = this.db
-      .prepare(
-        'INSERT INTO sessions (token_hash, user_id, role, expires, created) SELECT ?, id, ?, ?, ? ' +
-          'FROM users WHERE id = ? AND hash = ? AND active = 1 AND role = ?',
-      )
-      .run(
-        tokenHash(token),
-        role,
-        t + (LIFETIME[role] ?? 0),
-        t,
-        userId,
-        verified,
-        role,
-      );
-    return made.changes ? token : null;
+    await q.run('DELETE FROM sessions WHERE expires <= $1', [t]); // prune on every new session
+    const made = await q.run(
+      'WITH u AS (SELECT id FROM users WHERE id = $5 AND active = 1 AND role = $2 AND ($6::text IS NULL OR hash = $6) FOR SHARE) ' +
+        `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) SELECT $1, ${SHOP}, id, $2, $3, $4 FROM u`,
+      [tokenHash(token), role, t + (LIFETIME[role] ?? 0), t, userId, verified],
+    );
+    return made ? token : null;
   }
 
   /**
-   * -> {token, user}. Throws Locked (too many wrong tries, even with the right secret, or too many logins
-   * hashing at once) or LoginFailed. client is the caller's IP. Every attempt counts as a failure for name and
-   * client until it succeeds, so parallel guesses can't slip past the limits.
+   * A new session for a user of q's shop who has just shown who they are, signed in (an admin changing their own
+   * password: every session went with it); null if they are off or the role is not theirs.
+   */
+  sessionFor(q: Q, userId: number, role: Role): Promise<string | null> {
+    return this.insertSession(q, userId, role, null);
+  }
+
+  /**
+   * A session token for shop `shopId`. Throws Locked (too many wrong tries, even with the right secret, or too many
+   * logins hashing at once) or LoginFailed. client is the caller's IP. Every attempt counts as a failure for name
+   * and client until it succeeds, so parallel guesses can't slip past the limits.
    */
   async login(
+    shopId: number,
     name: unknown,
     secret: unknown,
-    role: string,
+    role: Role,
     client: string,
-  ): Promise<{ token: string; user: User }> {
+  ): Promise<string> {
     if (typeof client !== 'string') throw new TypeError('client is required');
     const n = cpSlice(squash(typeof name === 'string' ? name : ''), 80);
     const keys = [`name:${casefold(n)}`, `client:${clientKey(client)}`];
@@ -577,13 +571,14 @@ export class Accounts {
         if (times) times.push(t);
         else this.fails.set(k, [t]);
       }
-      // a lone surrogate can't be a stored name: treat as unknown, no query
-      if (utf8(n)) {
-        row = this.db
-          .prepare(
-            'SELECT id, name, role, active, created, hash FROM users WHERE name = ?',
-          )
-          .get(n) as LoginRow | undefined;
+      // a name that can't be stored is unknown: no query
+      if (lookable(n)) {
+        row = await this.db.withShop(shopId, (q) =>
+          q.one<LoginRow>(
+            'SELECT id, name, role, active, created, hash FROM users WHERE lower(name) = lower($1)',
+            [n],
+          ),
+        );
       }
       const usable =
         typeof secret === 'string' &&
@@ -598,8 +593,10 @@ export class Accounts {
       this.hashing.release();
     }
     let token: string | null = null;
-    if (ok && row && row.active && row.role === role)
-      token = this.newSession(row.id, role, row.hash);
+    if (ok && row && row.active && row.role === role) {
+      const { id, hash } = row;
+      token = await this.db.withShop(shopId, (q) => this.insertSession(q, id, role, hash));
+    }
     if (token === null || !row) {
       this.fail(t, keys);
       throw new LoginFailed(
@@ -612,88 +609,81 @@ export class Accounts {
     const ct = this.fails.get(clientK);
     const at = ct ? ct.indexOf(t) : -1;
     if (ct && at >= 0) ct.splice(at, 1); // this attempt was right: not a client failure
-    return { token, user: toUser(row) };
+    return token;
   }
 
-  /** {role, user_id, name, expires} for a live session, else null (expired, account off, or kiosk: deleted). */
-  session(token: unknown): Session | null {
+  /**
+   * The user and shop of a live session, else null. The token is looked up without a shop (sessions is a platform
+   * table); the user is then checked in that shop. Expired, account off or role changed, or kiosk: deleted.
+   */
+  async session(token: unknown): Promise<{ user: User; shopId: number } | null> {
     if (typeof token !== 'string' || token.length > 400 || !utf8(token))
       return null;
     const len = cpLen(token, 200);
     if (len < 20 || len > 200) return null;
     const th = tokenHash(token);
-    const row = this.db
-      .prepare(
-        'SELECT s.role, s.user_id, s.expires, u.name, u.active, u.role AS urole FROM sessions s ' +
-          'LEFT JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
-      )
-      .get(th) as
-      | {
-          role: string;
-          user_id: number | null;
-          expires: number;
-          name: string | null;
-          active: number | null;
-          urole: string | null;
-        }
-      | undefined;
-    if (!row) return null;
-    const good =
-      row.expires > this.now() &&
-      row.user_id !== null &&
-      Boolean(row.active) &&
-      row.urole === row.role;
-    if (!good) {
-      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(th);
+    const found = await this.db.platform(async (q) => {
+      const r = await q.one<{ shop_id: number; user_id: number; role: string }>(
+        'SELECT shop_id, user_id, role FROM sessions WHERE token_hash = $1 AND expires > $2',
+        [th, this.now()],
+      );
+      if (!r) await q.run('DELETE FROM sessions WHERE token_hash = $1', [th]); // expired (or never was)
+      return r;
+    });
+    if (!found) return null;
+    const user = await this.db.withShop(found.shop_id, async (q) => {
+      const u = await this.get(q, found.user_id);
+      if (u?.active && u.role === found.role) return u;
+      await q.run('DELETE FROM sessions WHERE token_hash = $1', [th]);
       return null;
-    }
-    return {
-      role: row.role,
-      user_id: row.user_id,
-      name: row.name ?? '',
-      expires: row.expires,
-    };
+    });
+    return user ? { user, shopId: found.shop_id } : null;
   }
 
-  logout(token: unknown): void {
+  async logout(token: unknown): Promise<void> {
     if (utf8(token))
-      this.db
-        .prepare('DELETE FROM sessions WHERE token_hash = ?')
-        .run(tokenHash(token));
+      await this.db.platform((q) =>
+        q.run('DELETE FROM sessions WHERE token_hash = $1', [tokenHash(token)]),
+      );
   }
 
-  revokeUser(userId: number): void {
-    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  /** Signs a user of q's shop out everywhere. */
+  async revokeUser(q: Q, userId: number): Promise<void> {
+    await q.run(`DELETE FROM sessions WHERE shop_id = ${SHOP} AND user_id = $1`, [userId]);
   }
 
-  /** Deletes the kiosk sessions Python made (the kiosk isn't ported); -> how many. */
-  deleteKioskSessions(): number {
-    return Number(
-      this.db.prepare("DELETE FROM sessions WHERE role = 'kiosk'").run()
-        .changes,
-    );
+  /** Deletes q's shop's kiosk sessions Python made (the kiosk isn't ported); -> how many. */
+  deleteKioskSessions(q: Q): Promise<number> {
+    return q.run(`DELETE FROM sessions WHERE shop_id = ${SHOP} AND role = 'kiosk'`);
   }
 }
 
+/** The shop with this slug (the sign-in pages' and the CLI's shop), or null. */
+export async function shopIdBySlug(db: Db, slug: string): Promise<number | null> {
+  const row = await db.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [slug]));
+  return row?.id ?? null;
+}
+
 /**
- * Create the admin, or reset their password, turn them on, sign them out everywhere and clear their lockout in
- * this process (from the command line, a running server keeps its own lockout until restarted).
+ * Create the admin in q's shop, or reset their password, turn them on, sign them out everywhere and clear their
+ * lockout in this process (from the command line, a running server keeps its own lockout until restarted).
  * Throws Invalid (bad name/password, or the name belongs to a mechanic).
  */
 export async function makeAdmin(
+  q: Q,
   accounts: Accounts,
   name: unknown,
   password: unknown,
 ): Promise<User> {
-  let user = accounts.find(cleanName(name));
+  let user = await accounts.find(q, cleanName(name));
   if (!user) {
-    user = await accounts.add(name, 'admin', password);
+    user = await accounts.add(q, name, 'admin', password);
   } else if (user.role !== 'admin') {
     throw new Invalid({ name: `${user.name} is a technician` });
   } else {
-    await accounts.setSecret(user.id, password); // validates, revokes sessions, unlocks
-    accounts.setActive(user.id, true);
+    await accounts.setSecret(q, user.id, password); // validates, revokes sessions, unlocks
+    await accounts.setActive(q, user.id, true);
   }
   accounts.unlock(user.name);
-  return accounts.get(user.id) as User;
+  return (await accounts.get(q, user.id)) as User;
 }

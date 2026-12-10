@@ -1,39 +1,60 @@
-// `admin <name>`: makes or resets an admin from the shop PC's command line (shop.py main()).
+// `admin <name> [--shop <slug>]`: makes or resets a shop's admin from the command line (shop.py main()). The shop
+// is MYOPIC_SHOP's (config.shopSlug) unless --shop names another.
 import { createInterface } from 'node:readline';
 import { Invalid } from '@shop/domain';
-import { Accounts, makeAdmin } from './accounts';
-import { openDb } from './db';
+import { Accounts, makeAdmin, shopIdBySlug } from './accounts';
+import { NO_DATABASE } from './config';
+import { Db } from './pg/db';
 
 export type CliIo = {
   prompt(q: string, hidden: boolean): Promise<string>;
   out(s: string): void;
 };
 
-/** Runs `admin <name>` on the tickets.db at dbPath (loadConfig().db) -> exit code. Never echoes the password. */
+/** The Postgres database (DATABASE_URL) and the shop when no --shop is given (MYOPIC_SHOP): loadConfig() has both. */
+export type CliWhere = { databaseUrl: string; shopSlug: string };
+
+/** `args` without `--shop <slug>` -> [the rest, the slug or undefined]; null when --shop has no slug. */
+function shopArg(args: string[]): [string[], string | undefined] | null {
+  const at = args.indexOf('--shop');
+  if (at < 0) return [args, undefined];
+  const slug = args[at + 1];
+  return slug === undefined ? null : [[...args.slice(0, at), ...args.slice(at + 2)], slug];
+}
+
+/** Runs `admin <name> [--shop <slug>]` on the database in `where` -> exit code. Never echoes the password. */
 export async function runAdminCommand(
   args: string[],
   io: CliIo,
-  dbPath: string,
+  where: CliWhere,
 ): Promise<number> {
-  if (args.length !== 2 || args[0] !== 'admin') {
+  const parsed = shopArg(args);
+  if (!parsed || parsed[0].length !== 2 || parsed[0][0] !== 'admin') {
     io.out('usage: node shop-web/apps/api/dist/main.js admin <name>');
     return 1;
   }
-  const password = await io.prompt('New password (10+ characters): ', true);
-  if (password !== (await io.prompt('Same password again: ', true))) {
-    io.out("The passwords don't match; nothing changed.");
-    return 1;
-  }
-  const db = openDb(dbPath);
+  const [[, who], slug = where.shopSlug] = parsed;
+  if (!where.databaseUrl) throw new Error(NO_DATABASE);
+  const db = Db.open(where.databaseUrl, { max: 1 });
   let name: string;
   try {
-    name = (await makeAdmin(new Accounts(db), args[1], password)).name;
+    const shop = await shopIdBySlug(db, slug);
+    if (shop === null) {
+      io.out(`No shop ${slug}; nothing changed.`);
+      return 1;
+    }
+    const password = await io.prompt('New password (10+ characters): ', true);
+    if (password !== (await io.prompt('Same password again: ', true))) {
+      io.out("The passwords don't match; nothing changed.");
+      return 1;
+    }
+    name = (await db.withShop(shop, (q) => makeAdmin(q, new Accounts(db), who, password))).name;
   } catch (e) {
     if (!(e instanceof Invalid)) throw e;
     io.out(Object.values(e.errors).join('; '));
     return 1;
   } finally {
-    db.close();
+    await db.close();
   }
   io.out(
     `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.`,

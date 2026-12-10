@@ -82,7 +82,7 @@ const asset: RequestHandler = async (req: Request, res: Response) => {
 
 /** /bills, /jobs and /bills/<no>/print: the app's index.html, read fresh, to an admin; anyone else goes to /admin (its sign-in). */
 const appPage: RequestHandler = async (req, res) => {
-  const s = sessionOf(req);
+  const s = (await sessionOf(req, res))?.user ?? null;
   noteActor(res, s);
   if (s?.role !== 'admin') return redirect(res, 303, '/admin');
   let html: Buffer | string;
@@ -104,7 +104,7 @@ const LOGOS: ReadonlyArray<[string, string]> = [
 
 /** /shop-logo: the logo for the bill's print page, to an admin; 404 when the shop has none. An SVG never runs script. */
 const shopLogo: RequestHandler = async (req, res) => {
-  const s = sessionOf(req);
+  const s = (await sessionOf(req, res))?.user ?? null;
   noteActor(res, s);
   if (s?.role !== 'admin') return redirect(res, 303, '/admin');
   for (const [name, type] of LOGOS) {

@@ -12,6 +12,10 @@ export type Config = {
   web: string;
   setup: string;
   log: string;
+  /** The Postgres database, as the app role (`DATABASE_URL`); '' when unset. */
+  databaseUrl: string;
+  /** The shop the sign-in pages and the `admin` command serve (`MYOPIC_SHOP`, a slug; default shop-1). */
+  shopSlug: string;
   /** The old InvoMax bills, read only (nothing writes it any more). */
   invomaxDb: string;
   app: string;
@@ -105,6 +109,8 @@ function settings(file: string): Settings {
 
 export const HOST = '127.0.0.1'; // loopback only: a reverse proxy in front takes outside requests
 export const PORT = 8081;
+export const DEFAULT_SHOP = 'shop-1';
+export const NO_DATABASE = 'Set DATABASE_URL to the Postgres database (as the app role).';
 
 /** SHOP_ROOT, else the nearest folder at or above `start` holding web/admin.html (the repo root). */
 function shopRoot(env: NodeJS.ProcessEnv, start: string): string {
@@ -138,6 +144,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string =
     web: at('web'),
     setup: at('setup_code.txt'),
     log: at('shop.log'),
+    databaseUrl: env['DATABASE_URL'] ?? '',
+    shopSlug: env['MYOPIC_SHOP'] || DEFAULT_SHOP,
     invomaxDb: at('invomax.db'),
     app: join(root, 'shop-web', 'apps', 'admin-app', 'dist'),
     shopInfo: set.shopInfo,

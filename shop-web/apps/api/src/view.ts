@@ -1,5 +1,5 @@
 // What a signed-in caller may see of a ticket (shop.py: as_json, sees, mine) and the guard that finds them.
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import {
   type Deposit,
   type Line,
@@ -7,9 +7,9 @@ import {
   totals,
   vinWarning,
 } from '@shop/domain';
-import type { Session } from './accounts';
+import { asSession, type Session } from './accounts';
 import { noteActor } from './http/log';
-import { sessionOf } from './http/security';
+import { sessionOf, type SignedIn } from './http/security';
 
 // tickets.Ticket / Line / Deposit fields in dataclass order: asdict() shows these and nothing else
 const TICKET_FIELDS = [
@@ -102,19 +102,35 @@ export function reach(s: Session, t: Ticket): 'ok' | 'gone' | 'hidden' {
 export const sessionIn = (res: Response): Session =>
   res.locals['session'] as Session;
 
+/** The shop of the session signedIn found. */
+export const shopIn = (res: Response): number => res.locals['shopId'] as number;
+
 /**
- * 401 without a live session; 403 when its role isn't one of `roles` (none given: any signed-in role).
- * Otherwise the session goes on res.locals for the route and the log line.
+ * The caller's live session, noted for the log line; null once it has answered 401 (no live session) or 403 (its
+ * role isn't one of `roles`; none given: any signed-in role).
  */
+export async function admit(req: Request, res: Response, roles: readonly string[]): Promise<SignedIn | null> {
+  const found = await sessionOf(req, res);
+  noteActor(res, found?.user ?? null);
+  if (!found) {
+    res.status(401).json({ error: 'sign in' });
+    return null;
+  }
+  if (roles.length && !roles.includes(found.user.role)) {
+    res.status(403).json({ error: 'not allowed' });
+    return null;
+  }
+  return found;
+}
+
+/** admit() as a guard: the session and its shop go on res.locals for the route. */
 export const signedIn =
   (...roles: string[]): RequestHandler =>
-  (req, res, next) => {
-    const s = sessionOf(req);
-    noteActor(res, s);
-    if (!s) return void res.status(401).json({ error: 'sign in' });
-    if (roles.length && !roles.includes(s.role))
-      return void res.status(403).json({ error: 'not allowed' });
-    res.locals['session'] = s;
+  async (req, res, next) => {
+    const found = await admit(req, res, roles);
+    if (!found) return;
+    res.locals['session'] = asSession(found.user);
+    res.locals['shopId'] = found.shopId;
     next();
   };
 
