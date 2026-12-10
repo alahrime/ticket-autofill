@@ -5,7 +5,7 @@
 // Money out is dollars; Sample.unit is cents.
 import { statSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { GENERIC_CODES } from '@shop/invomax';
+import { GENERIC_CODES } from '@shop/domain';
 import { loadParts, type Part } from '../routes/catalog';
 import { IGNORE, type JobMap, matchPrepared, normalDesc, type Prepared, prepareRules } from './jobmap';
 import { propose, type Proposal } from './propose';
@@ -91,11 +91,6 @@ export class JobIndex {
     private readonly im: DatabaseSync,
     private readonly catalog: string,
   ) {}
-
-  /** Brings the index and its proposals up to date now (the nightly run calls it after an import). */
-  refresh(): void {
-    this.proposals(this.current().l);
-  }
 
   private current(): { l: Lines; m: Mapped } {
     const r = this.im.prepare('SELECT MAX(id) AS id FROM im_imports WHERE ok = 1').get() as { id: number | null };

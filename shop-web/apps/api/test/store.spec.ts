@@ -5,7 +5,7 @@ import { edit, Invalid, move, normalize, Stale, type Line, type Ticket } from '@
 import { openDb } from '../src/db';
 import { NotFound } from '../src/errors';
 import { TicketStore } from '../src/store';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 const DESK = {
   first: ' jane ',

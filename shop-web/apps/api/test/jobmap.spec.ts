@@ -1,16 +1,18 @@
 // Job mapping: rules that map InvoMax bill lines (invomax.db) to parts.csv job codes, the in-memory index over
 // all lines, the proposals and the admin routes. Made-up bills only (9000001+).
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
-import { GENERIC_CODES } from '@shop/invomax';
+import { DatabaseSync } from 'node:sqlite';
+import { GENERIC_CODES } from '@shop/domain';
 import { openDb } from '../src/db';
 import { JobIndex } from '../src/jobs/index';
 import { JobMap, matchRule, normalDesc, type Rule } from '../src/jobs/jobmap';
 import { propose } from '../src/jobs/propose';
-import { openImDb } from '../src/invomax/imdb';
+import { openImDb } from '../src/legacy/imdb';
 import { loadParts } from '../src/routes/catalog';
 import { makeServer, type TestServer } from './helpers';
-import { REPO_ROOT, tempDir } from './py';
+import { type SeedInvoice, type SeedLine, seedLegacy } from './legacy-seed';
+import { REPO_ROOT, tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 
@@ -25,30 +27,42 @@ const rule = (im_code: string, words: string[], job: string, made_at = '2026-11-
   made_at,
 });
 
-type L = { inv: string; no: number; code: string; desc: string; kind?: 'part' | 'labor' | 'other'; unit?: number; qty?: number };
+type L = { code: string; desc: string; kind?: 'part' | 'labor' | 'other'; unit?: number; qty?: number };
 
-function putBill(im: DatabaseSync, inv: string, date: string, gone = false): void {
-  im.prepare(
-    `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-       supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-     VALUES (?, ?, '', 'JANE DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', ?, 'XKS4827')`,
-  ).run(inv, date, gone ? '2026-11-21T01:00:00' : '');
+/** A seed line: labor, 1 x $100 unless given. */
+const line = (l: L): SeedLine => ({ code: l.code, desc: l.desc, kind: l.kind ?? 'labor', qty: l.qty ?? 1, unit: l.unit ?? 10000 });
+
+/** JANE DOE's bill on a 2019 Cadillac XT5 (gone: one a v1 import found gone from InvoMax). */
+const bill = (no: string, date: string, lines: L[], gone = false): SeedInvoice => ({
+  no, date, name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '2019 Cadillac XT5', total: 0, parts: 0, labor: 0,
+  lines: lines.map(line), gone_at: gone ? '2026-11-21T01:00:00' : '',
+});
+
+/** Straight into invomax.db, no import row: a line the job index must not see until an import row says so. */
+function rawLine(path: string, no: string, lineNo: number, l: L): void {
+  const db = new DatabaseSync(path);
+  try {
+    const x = line(l);
+    db.prepare(
+      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2019 Cadillac XT5', 2019, 'Cadillac', 'XT5', '')`,
+    ).run(no, lineNo, x.code, x.desc, x.kind ?? 'labor', x.qty, x.unit, Math.round(x.qty * x.unit));
+  } finally {
+    db.close();
+  }
 }
 
-function putLine(im: DatabaseSync, l: L): void {
-  const qty = l.qty ?? 1;
-  const unit = l.unit ?? 10000;
-  im.prepare(
-    `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2019 Cadillac XT5', 2019, 'Cadillac', 'XT5', '')`,
-  ).run(l.inv, l.no, l.code, l.desc, l.kind ?? 'labor', qty, unit, Math.round(qty * unit));
-}
-
-function putImport(im: DatabaseSync, ok = 1): void {
-  im.prepare(
-    `INSERT INTO im_imports (started, finished, ok, tries, invoices, lines, added, changed, gone)
-     VALUES ('2026-11-21T01:00:00', '2026-11-21T01:00:05', ?, 1, 0, 0, 0, 0, 0)`,
-  ).run(ok);
+/** An import row alone (ok = 0: a v1 import that failed). */
+function rawImport(path: string, ok = 1): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.prepare(
+      `INSERT INTO im_imports (started, finished, ok, tries, invoices, lines, added, changed, gone)
+       VALUES ('2026-11-21T01:00:00', '2026-11-21T01:00:05', ?, 1, 0, 0, 0, 0, 0)`,
+    ).run(ok);
+  } finally {
+    db.close();
+  }
 }
 
 describe('normalDesc', () => {
@@ -60,7 +74,7 @@ describe('normalDesc', () => {
 });
 
 describe('GENERIC_CODES', () => {
-  it('is LABOR and INSTALL- (LAYOUT.md)', () => {
+  it('is LABOR and INSTALL-', () => {
     expect([...GENERIC_CODES]).toEqual(['LABOR', 'INSTALL-']);
   });
 });
@@ -125,20 +139,25 @@ describe('JobIndex', () => {
   beforeEach(() => {
     tmp = tempDir();
     db = openDb(join(tmp.dir, 'tickets.db'));
+    // the shop's vehicles.json, as the import read the lines' vehicle text against it
+    writeFileSync(join(tmp.dir, 'vehicles.json'), JSON.stringify({ Cadillac: { XT5: [2017, 2027] } }));
+    seedLegacy(join(tmp.dir, 'invomax.db'), [
+      bill('9000001', '2026-11-01', [
+        { code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 },
+        { code: 'FBP', desc: 'PADS CERAMIC', kind: 'part', unit: 5000 },
+        { code: 'NOTE', desc: 'THANK YOU', kind: 'other', unit: 0 },
+      ]),
+      bill('9000002', '2026-11-10', [
+        { code: 'LABOR', desc: 'replace front brake pads!', unit: 13000 },
+        { code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 },
+        { code: 'FBP', desc: 'PADS 2', kind: 'part', unit: 6000, qty: 2 },
+        { code: 'FBP', desc: 'NO CHARGE', kind: 'part', unit: 0 },
+      ]),
+      bill('9000003', '2026-11-12', [{ code: 'FBP', desc: 'PADS', kind: 'part', unit: 9900 }], true), // gone
+    ]);
     im = openImDb(join(tmp.dir, 'invomax.db'));
     map = new JobMap(db);
     jobs = new JobIndex(map, im, join(REPO_ROOT, 'parts.csv'));
-    putBill(im, '9000001', '2026-11-01');
-    putBill(im, '9000002', '2026-11-10');
-    putBill(im, '9000003', '2026-11-12', true); // gone
-    putLine(im, { inv: '9000001', no: 1, code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 });
-    putLine(im, { inv: '9000001', no: 2, code: 'FBP', desc: 'PADS CERAMIC', kind: 'part', unit: 5000 });
-    putLine(im, { inv: '9000001', no: 3, code: 'NOTE', desc: 'THANK YOU', kind: 'other', unit: 0 });
-    putLine(im, { inv: '9000002', no: 1, code: 'LABOR', desc: 'replace front brake pads!', unit: 13000 });
-    putLine(im, { inv: '9000002', no: 2, code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 });
-    putLine(im, { inv: '9000002', no: 3, code: 'FBP', desc: 'PADS 2', kind: 'part', unit: 6000, qty: 2 });
-    putLine(im, { inv: '9000002', no: 4, code: 'FBP', desc: 'NO CHARGE', kind: 'part', unit: 0 });
-    putLine(im, { inv: '9000003', no: 1, code: 'FBP', desc: 'PADS', kind: 'part', unit: 9900 });
   });
 
   afterEach(() => {
@@ -216,19 +235,19 @@ describe('JobIndex', () => {
     map.put({ im_code: 'LABOR', words: ['MISC'], job: 'FBP' }, 'admin#1'); // same key, same second
     expect(jobs.job('9000002', 2)).toBe('FBP');
     expect(jobs.applies).toBe(applied + 1);
-    putLine(im, { inv: '9000002', no: 5, code: 'LABOR', desc: 'MISC SHOP WORK' });
+    rawLine(join(tmp.dir, 'invomax.db'), '9000002', 5, { code: 'LABOR', desc: 'MISC SHOP WORK' });
     expect(jobs.job('9000002', 5)).toBeNull(); // not yet: no new import row
-    putImport(im);
+    rawImport(join(tmp.dir, 'invomax.db'));
     expect(jobs.job('9000002', 5)).toBe('FBP');
   });
 
   it('a failed import (ok = 0) does not read the lines again; a good one does', () => {
     jobs.coverage();
     const built = jobs.builds;
-    putImport(im, 0);
+    rawImport(join(tmp.dir, 'invomax.db'), 0);
     jobs.coverage();
     expect(jobs.builds).toBe(built);
-    putImport(im, 1);
+    rawImport(join(tmp.dir, 'invomax.db'), 1);
     jobs.coverage();
     expect(jobs.builds).toBe(built + 1);
   });
@@ -266,10 +285,14 @@ describe('JobIndex', () => {
 describe('job-map routes', () => {
   let s: TestServer;
   beforeEach(async () => {
-    s = await makeServer();
-    putBill(s.im, '9000001', '2026-11-01');
-    putLine(s.im, { inv: '9000001', no: 1, code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 });
-    putLine(s.im, { inv: '9000001', no: 2, code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 });
+    s = await makeServer({
+      legacy: [
+        bill('9000001', '2026-11-01', [
+          { code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 },
+          { code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 },
+        ]),
+      ],
+    });
   });
   afterEach(() => s.close());
 

@@ -30,37 +30,30 @@ import type {
   Bill,
   BillDelete,
   BillFix,
-  BillNowResponse,
   BillSnapshot,
   ChangedResponse,
   CheckIn,
   Conflict,
   ConflictResponse,
-  CopyBackups200,
   Customer,
   DeleteJobRule200,
   DeleteOwnBill200,
   Edit,
   Error,
-  FinalIn,
   FirstNumber,
   FirstNumberIn,
   GetCatalogParams,
   GetOwnBillParams,
   GoneResponse,
   Hint,
-  ImportFailedResponse,
   JobRuleIn,
   JobRuleKey,
-  LinkIn,
-  LinkVersioned,
   ListInvoices200,
   ListInvoicesParams,
   ListJobMap200,
   ListJobMapParams,
   ListJobRules200,
   ListMechanics200,
-  ListNeedsBill200,
   ListTickets200,
   ListTicketsParams,
   ListUsers200,
@@ -71,17 +64,14 @@ import type {
   NewUser,
   NotAllowedResponse,
   NotFoundResponse,
-  Nothing,
   OwnBill,
   OwnBillDeletions,
   PutJobRule200,
   SignInResponse,
-  StartImport202,
   SuggestPrices200,
   SuggestPricesParams,
   Ticket,
   TicketOwnBill,
-  Upkeep,
   User,
   UserChange,
   Vehicles,
@@ -1926,389 +1916,6 @@ export const useChangeUser = <TError = ErrorType<BadRequestResponse | SignInResp
       return useMutation(getChangeUserMutationOptions(options), queryClient);
     }
 
-export type upkeepStatusResponse200 = {
-  data: Upkeep
-  status: 200
-}
-
-export type upkeepStatusResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type upkeepStatusResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type upkeepStatusResponseSuccess = (upkeepStatusResponse200) & {
-  headers: Headers;
-};
-export type upkeepStatusResponseError = (upkeepStatusResponse401 | upkeepStatusResponse403) & {
-  headers: Headers;
-};
-
-export type upkeepStatusResponse = (upkeepStatusResponseSuccess | upkeepStatusResponseError)
-
-export const getUpkeepStatusUrl = () => {
-
-
-
-
-  return `/api/upkeep/status`
-}
-
-/**
- * `backup.last` is the newest tickets backup's date and `backup.invomax` the newest invomax one; `stale` when
- * either has none from the last 2 days. `offsite` is when the backups were last copied off this PC (null:
- * never); `offsite_stale` when that is more than 7 days ago or the last copy failed (`offsite_failed`, its
- * error class). `import.last` is the newest InvoMax import (null before any); `import.off` when
- * shop-settings.json turns the import off (`"invomaxDir": null`). `needs_bill` counts the filled tickets with
- * no bill linked, typed or marked none. `ownBilling` is true when shop-settings.json turns the app's own
- * billing on (`"ownBilling": true`).
- * @summary How the backups and the InvoMax import stand (admin)
- */
-export const upkeepStatus = async ( options?: Parameters<typeof shopFetch>[1]): Promise<upkeepStatusResponse> => {
-
-  return shopFetch<upkeepStatusResponse>(getUpkeepStatusUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getUpkeepStatusQueryKey = () => {
-    return [
-    `/api/upkeep/status`
-    ] as const;
-    }
-
-
-export const getUpkeepStatusQueryOptions = <TData = Awaited<ReturnType<typeof upkeepStatus>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getUpkeepStatusQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof upkeepStatus>>> = ({ signal }) => upkeepStatus({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type UpkeepStatusQueryResult = NonNullable<Awaited<ReturnType<typeof upkeepStatus>>>
-export type UpkeepStatusQueryError = ErrorType<SignInResponse | NotAllowedResponse>
-
-
-export function useUpkeepStatus<TData = Awaited<ReturnType<typeof upkeepStatus>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof upkeepStatus>>,
-          TError,
-          Awaited<ReturnType<typeof upkeepStatus>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useUpkeepStatus<TData = Awaited<ReturnType<typeof upkeepStatus>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof upkeepStatus>>,
-          TError,
-          Awaited<ReturnType<typeof upkeepStatus>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useUpkeepStatus<TData = Awaited<ReturnType<typeof upkeepStatus>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary How the backups and the InvoMax import stand (admin)
- */
-
-export function useUpkeepStatus<TData = Awaited<ReturnType<typeof upkeepStatus>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof upkeepStatus>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getUpkeepStatusQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export type startImportResponse202 = {
-  data: StartImport202
-  status: 202
-}
-
-export type startImportResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type startImportResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type startImportResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type startImportResponse409 = {
-  data: Error
-  status: 409
-}
-
-export type startImportResponseSuccess = (startImportResponse202) & {
-  headers: Headers;
-};
-export type startImportResponseError = (startImportResponse400 | startImportResponse401 | startImportResponse403 | startImportResponse409) & {
-  headers: Headers;
-};
-
-export type startImportResponse = (startImportResponseSuccess | startImportResponseError)
-
-export const getStartImportUrl = () => {
-
-
-
-
-  return `/api/upkeep/import`
-}
-
-/**
- * Starts an import of InvoMax's bills in the background and replies at once; GET /api/upkeep/status says
- * when it is done. A good import then links the bills it can to their tickets. It runs even while the
- * automatic import is backing off after a failure. 409 while one is running; 400 when shop-settings.json
- * turns the import off.
- * @summary Check InvoMax now (admin)
- */
-export const startImport = async (nothing: Nothing, options?: Parameters<typeof shopFetch>[1]): Promise<startImportResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<startImportResponse>(getStartImportUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nothing)
-  }
-);}
-
-
-
-
-
-export const getStartImportMutationKey = () => ['startImport'] as const;
-
-export const getStartImportMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startImport>>, TError,StartImportMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof startImport>>, TError,StartImportMutationVariables, TContext> => {
-
-const mutationKey = getStartImportMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startImport>>, StartImportMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  startImport(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type StartImportMutationResult = NonNullable<Awaited<ReturnType<typeof startImport>>>
-    export type StartImportMutationBody = BodyType<Nothing>
-    export type StartImportMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>
-    export type StartImportMutationVariables = {data: BodyType<Nothing>}
-
-    /**
- * @summary Check InvoMax now (admin)
- */
-export const useStartImport = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startImport>>, TError,StartImportMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof startImport>>,
-        TError,
-        StartImportMutationVariables,
-        TContext
-      > => {
-      return useMutation(getStartImportMutationOptions(options), queryClient);
-    }
-
-export type copyBackupsResponse200 = {
-  data: CopyBackups200
-  status: 200
-}
-
-export type copyBackupsResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type copyBackupsResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type copyBackupsResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type copyBackupsResponse409 = {
-  data: Error
-  status: 409
-}
-
-export type copyBackupsResponseSuccess = (copyBackupsResponse200) & {
-  headers: Headers;
-};
-export type copyBackupsResponseError = (copyBackupsResponse400 | copyBackupsResponse401 | copyBackupsResponse403 | copyBackupsResponse409) & {
-  headers: Headers;
-};
-
-export type copyBackupsResponse = (copyBackupsResponseSuccess | copyBackupsResponseError)
-
-export const getCopyBackupsUrl = () => {
-
-
-
-
-  return `/api/upkeep/copy-backups`
-}
-
-/**
- * Copies the dated backups to each of shop-settings.json's `backupTargets` whose drive is in (a bare drive
- * letter means `<drive>\shop-backups`), skipping files already there. 400 `no USB drive set up` with no
- * target, `drive not found` when none of them is in; 409 while a copy is running.
- * @summary Copy the backups to the USB drive (admin)
- */
-export const copyBackups = async (nothing: Nothing, options?: Parameters<typeof shopFetch>[1]): Promise<copyBackupsResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<copyBackupsResponse>(getCopyBackupsUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(nothing)
-  }
-);}
-
-
-
-
-
-export const getCopyBackupsMutationKey = () => ['copyBackups'] as const;
-
-export const getCopyBackupsMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyBackups>>, TError,CopyBackupsMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof copyBackups>>, TError,CopyBackupsMutationVariables, TContext> => {
-
-const mutationKey = getCopyBackupsMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof copyBackups>>, CopyBackupsMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  copyBackups(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CopyBackupsMutationResult = NonNullable<Awaited<ReturnType<typeof copyBackups>>>
-    export type CopyBackupsMutationBody = BodyType<Nothing>
-    export type CopyBackupsMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>
-    export type CopyBackupsMutationVariables = {data: BodyType<Nothing>}
-
-    /**
- * @summary Copy the backups to the USB drive (admin)
- */
-export const useCopyBackups = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyBackups>>, TError,CopyBackupsMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof copyBackups>>,
-        TError,
-        CopyBackupsMutationVariables,
-        TContext
-      > => {
-      return useMutation(getCopyBackupsMutationOptions(options), queryClient);
-    }
-
 export type listInvoicesResponse200 = {
   data: ListInvoices200
   status: 200
@@ -2841,653 +2448,6 @@ export function useGetCustomer<TData = Awaited<ReturnType<typeof getCustomer>>, 
 
 
 
-
-export type listNeedsBillResponse200 = {
-  data: ListNeedsBill200
-  status: 200
-}
-
-export type listNeedsBillResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type listNeedsBillResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type listNeedsBillResponseSuccess = (listNeedsBillResponse200) & {
-  headers: Headers;
-};
-export type listNeedsBillResponseError = (listNeedsBillResponse401 | listNeedsBillResponse403) & {
-  headers: Headers;
-};
-
-export type listNeedsBillResponse = (listNeedsBillResponseSuccess | listNeedsBillResponseError)
-
-export const getListNeedsBillUrl = () => {
-
-
-
-
-  return `/api/needs-bill`
-}
-
-/**
- * The newest 200, newest filled first, each with up to 5 InvoMax bills that might be theirs.
- * @summary Filled tickets with no bill yet (admin)
- */
-export const listNeedsBill = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listNeedsBillResponse> => {
-
-  return shopFetch<listNeedsBillResponse>(getListNeedsBillUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListNeedsBillQueryKey = () => {
-    return [
-    `/api/needs-bill`
-    ] as const;
-    }
-
-
-export const getListNeedsBillQueryOptions = <TData = Awaited<ReturnType<typeof listNeedsBill>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListNeedsBillQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listNeedsBill>>> = ({ signal }) => listNeedsBill({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListNeedsBillQueryResult = NonNullable<Awaited<ReturnType<typeof listNeedsBill>>>
-export type ListNeedsBillQueryError = ErrorType<SignInResponse | NotAllowedResponse>
-
-
-export function useListNeedsBill<TData = Awaited<ReturnType<typeof listNeedsBill>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listNeedsBill>>,
-          TError,
-          Awaited<ReturnType<typeof listNeedsBill>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListNeedsBill<TData = Awaited<ReturnType<typeof listNeedsBill>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listNeedsBill>>,
-          TError,
-          Awaited<ReturnType<typeof listNeedsBill>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListNeedsBill<TData = Awaited<ReturnType<typeof listNeedsBill>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Filled tickets with no bill yet (admin)
- */
-
-export function useListNeedsBill<TData = Awaited<ReturnType<typeof listNeedsBill>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listNeedsBill>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListNeedsBillQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export type linkInvoiceResponse200 = {
-  data: BillNowResponse
-  status: 200
-}
-
-export type linkInvoiceResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type linkInvoiceResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type linkInvoiceResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type linkInvoiceResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type linkInvoiceResponse409 = {
-  data: ChangedResponse
-  status: 409
-}
-
-export type linkInvoiceResponseSuccess = (linkInvoiceResponse200) & {
-  headers: Headers;
-};
-export type linkInvoiceResponseError = (linkInvoiceResponse400 | linkInvoiceResponse401 | linkInvoiceResponse403 | linkInvoiceResponse404 | linkInvoiceResponse409) & {
-  headers: Headers;
-};
-
-export type linkInvoiceResponse = (linkInvoiceResponseSuccess | linkInvoiceResponseError)
-
-export const getLinkInvoiceUrl = (key: string,) => {
-
-
-
-
-  return `/api/invoices/${key}/link`
-}
-
-/**
- * Any bill InvoMax still has, typed by number or picked from the candidates. `version` is the link's as
- * GET /api/invoices/{key} gave it (`link.version`; null when there was none): another is 409, as is a bill
- * another ticket has. A `t<id>` key only; an `im` key is 404.
- * @summary Link a filled ticket to an InvoMax bill (admin)
- */
-export const linkInvoice = async (key: string,
-    linkIn: LinkIn, options?: Parameters<typeof shopFetch>[1]): Promise<linkInvoiceResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<linkInvoiceResponse>(getLinkInvoiceUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(linkIn)
-  }
-);}
-
-
-
-
-
-export const getLinkInvoiceMutationKey = () => ['linkInvoice'] as const;
-
-export const getLinkInvoiceMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkInvoice>>, TError,LinkInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof linkInvoice>>, TError,LinkInvoiceMutationVariables, TContext> => {
-
-const mutationKey = getLinkInvoiceMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkInvoice>>, LinkInvoiceMutationVariables> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  linkInvoice(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type LinkInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof linkInvoice>>>
-    export type LinkInvoiceMutationBody = BodyType<LinkIn>
-    export type LinkInvoiceMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>
-    export type LinkInvoiceMutationVariables = {key: string;data: BodyType<LinkIn>}
-
-    /**
- * @summary Link a filled ticket to an InvoMax bill (admin)
- */
-export const useLinkInvoice = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkInvoice>>, TError,LinkInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof linkInvoice>>,
-        TError,
-        LinkInvoiceMutationVariables,
-        TContext
-      > => {
-      return useMutation(getLinkInvoiceMutationOptions(options), queryClient);
-    }
-
-export type unlinkInvoiceResponse200 = {
-  data: BillNowResponse
-  status: 200
-}
-
-export type unlinkInvoiceResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type unlinkInvoiceResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type unlinkInvoiceResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type unlinkInvoiceResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type unlinkInvoiceResponse409 = {
-  data: ChangedResponse
-  status: 409
-}
-
-export type unlinkInvoiceResponseSuccess = (unlinkInvoiceResponse200) & {
-  headers: Headers;
-};
-export type unlinkInvoiceResponseError = (unlinkInvoiceResponse400 | unlinkInvoiceResponse401 | unlinkInvoiceResponse403 | unlinkInvoiceResponse404 | unlinkInvoiceResponse409) & {
-  headers: Headers;
-};
-
-export type unlinkInvoiceResponse = (unlinkInvoiceResponseSuccess | unlinkInvoiceResponseError)
-
-export const getUnlinkInvoiceUrl = (key: string,) => {
-
-
-
-
-  return `/api/invoices/${key}/unlink`
-}
-
-/**
- * An unlinked pair is never linked again by itself. 404 when there is nothing to undo.
- * @summary Undo a ticket's link, typed bill or none (admin)
- */
-export const unlinkInvoice = async (key: string,
-    linkVersioned: LinkVersioned, options?: Parameters<typeof shopFetch>[1]): Promise<unlinkInvoiceResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<unlinkInvoiceResponse>(getUnlinkInvoiceUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(linkVersioned)
-  }
-);}
-
-
-
-
-
-export const getUnlinkInvoiceMutationKey = () => ['unlinkInvoice'] as const;
-
-export const getUnlinkInvoiceMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkInvoice>>, TError,UnlinkInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof unlinkInvoice>>, TError,UnlinkInvoiceMutationVariables, TContext> => {
-
-const mutationKey = getUnlinkInvoiceMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unlinkInvoice>>, UnlinkInvoiceMutationVariables> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  unlinkInvoice(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UnlinkInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof unlinkInvoice>>>
-    export type UnlinkInvoiceMutationBody = BodyType<LinkVersioned>
-    export type UnlinkInvoiceMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>
-    export type UnlinkInvoiceMutationVariables = {key: string;data: BodyType<LinkVersioned>}
-
-    /**
- * @summary Undo a ticket's link, typed bill or none (admin)
- */
-export const useUnlinkInvoice = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlinkInvoice>>, TError,UnlinkInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof unlinkInvoice>>,
-        TError,
-        UnlinkInvoiceMutationVariables,
-        TContext
-      > => {
-      return useMutation(getUnlinkInvoiceMutationOptions(options), queryClient);
-    }
-
-export type markNoInvoiceResponse200 = {
-  data: BillNowResponse
-  status: 200
-}
-
-export type markNoInvoiceResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type markNoInvoiceResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type markNoInvoiceResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type markNoInvoiceResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type markNoInvoiceResponse409 = {
-  data: ChangedResponse
-  status: 409
-}
-
-export type markNoInvoiceResponseSuccess = (markNoInvoiceResponse200) & {
-  headers: Headers;
-};
-export type markNoInvoiceResponseError = (markNoInvoiceResponse400 | markNoInvoiceResponse401 | markNoInvoiceResponse403 | markNoInvoiceResponse404 | markNoInvoiceResponse409) & {
-  headers: Headers;
-};
-
-export type markNoInvoiceResponse = (markNoInvoiceResponseSuccess | markNoInvoiceResponseError)
-
-export const getMarkNoInvoiceUrl = (key: string,) => {
-
-
-
-
-  return `/api/invoices/${key}/none`
-}
-
-/**
- * @summary Mark a filled ticket as having no InvoMax bill (admin)
- */
-export const markNoInvoice = async (key: string,
-    linkVersioned: LinkVersioned, options?: Parameters<typeof shopFetch>[1]): Promise<markNoInvoiceResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<markNoInvoiceResponse>(getMarkNoInvoiceUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(linkVersioned)
-  }
-);}
-
-
-
-
-
-export const getMarkNoInvoiceMutationKey = () => ['markNoInvoice'] as const;
-
-export const getMarkNoInvoiceMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markNoInvoice>>, TError,MarkNoInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof markNoInvoice>>, TError,MarkNoInvoiceMutationVariables, TContext> => {
-
-const mutationKey = getMarkNoInvoiceMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markNoInvoice>>, MarkNoInvoiceMutationVariables> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  markNoInvoice(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type MarkNoInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof markNoInvoice>>>
-    export type MarkNoInvoiceMutationBody = BodyType<LinkVersioned>
-    export type MarkNoInvoiceMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>
-    export type MarkNoInvoiceMutationVariables = {key: string;data: BodyType<LinkVersioned>}
-
-    /**
- * @summary Mark a filled ticket as having no InvoMax bill (admin)
- */
-export const useMarkNoInvoice = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markNoInvoice>>, TError,MarkNoInvoiceMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof markNoInvoice>>,
-        TError,
-        MarkNoInvoiceMutationVariables,
-        TContext
-      > => {
-      return useMutation(getMarkNoInvoiceMutationOptions(options), queryClient);
-    }
-
-export type typeFinalResponse200 = {
-  data: BillNowResponse
-  status: 200
-}
-
-export type typeFinalResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type typeFinalResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type typeFinalResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type typeFinalResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type typeFinalResponse409 = {
-  data: ChangedResponse
-  status: 409
-}
-
-export type typeFinalResponseSuccess = (typeFinalResponse200) & {
-  headers: Headers;
-};
-export type typeFinalResponseError = (typeFinalResponse400 | typeFinalResponse401 | typeFinalResponse403 | typeFinalResponse404 | typeFinalResponse409) & {
-  headers: Headers;
-};
-
-export type typeFinalResponse = (typeFinalResponseSuccess | typeFinalResponseError)
-
-export const getTypeFinalUrl = (key: string,) => {
-
-
-
-
-  return `/api/invoices/${key}/final`
-}
-
-/**
- * For a bill InvoMax doesn't have. Dollars, to the cent, 0 to 1,000,000 each; `total` must be parts +
- * labor + supplies + tax (no discount). The invoice number, if given, must be no other ticket's. Once our
- * own first invoice number is confirmed, an all-digit number at or above our next one is 409: InvoMax makes
- * no new bills then, so it is a typo that would drive our numbers. The number of a bill of ours that was
- * deleted is 409 too: it is never used again.
- * @summary Type a ticket's final bill by hand (admin)
- */
-export const typeFinal = async (key: string,
-    finalIn: FinalIn, options?: Parameters<typeof shopFetch>[1]): Promise<typeFinalResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<typeFinalResponse>(getTypeFinalUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(finalIn)
-  }
-);}
-
-
-
-
-
-export const getTypeFinalMutationKey = () => ['typeFinal'] as const;
-
-export const getTypeFinalMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof typeFinal>>, TError,TypeFinalMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof typeFinal>>, TError,TypeFinalMutationVariables, TContext> => {
-
-const mutationKey = getTypeFinalMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof typeFinal>>, TypeFinalMutationVariables> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  typeFinal(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type TypeFinalMutationResult = NonNullable<Awaited<ReturnType<typeof typeFinal>>>
-    export type TypeFinalMutationBody = BodyType<FinalIn>
-    export type TypeFinalMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>
-    export type TypeFinalMutationVariables = {key: string;data: BodyType<FinalIn>}
-
-    /**
- * @summary Type a ticket's final bill by hand (admin)
- */
-export const useTypeFinal = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof typeFinal>>, TError,TypeFinalMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof typeFinal>>,
-        TError,
-        TypeFinalMutationVariables,
-        TContext
-      > => {
-      return useMutation(getTypeFinalMutationOptions(options), queryClient);
-    }
 
 export type listJobMapResponse200 = {
   data: ListJobMap200
@@ -4150,20 +3110,10 @@ export type getFirstInvoiceNumberResponse403 = {
   status: 403
 }
 
-export type getFirstInvoiceNumberResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type getFirstInvoiceNumberResponse503 = {
-  data: ImportFailedResponse
-  status: 503
-}
-
 export type getFirstInvoiceNumberResponseSuccess = (getFirstInvoiceNumberResponse200) & {
   headers: Headers;
 };
-export type getFirstInvoiceNumberResponseError = (getFirstInvoiceNumberResponse401 | getFirstInvoiceNumberResponse403 | getFirstInvoiceNumberResponse404 | getFirstInvoiceNumberResponse503) & {
+export type getFirstInvoiceNumberResponseError = (getFirstInvoiceNumberResponse401 | getFirstInvoiceNumberResponse403) & {
   headers: Headers;
 };
 
@@ -4178,9 +3128,7 @@ export const getGetFirstInvoiceNumberUrl = () => {
 }
 
 /**
- * Own billing (404 while `ownBilling` is off in shop-settings.json). Until the first number is confirmed,
- * it runs the InvoMax import first (when the import is on) and waits for it, so InvoMax's bills from this
- * morning count: a failed import is 503 and proposes nothing. `proposed` is the highest number used + 1:
+ * `proposed` is the highest number used + 1:
  * InvoMax's 7-digit numbers on bills of the last 400 days (none more than 10000 above their median),
  * typed finals' and our own numbers, and the counter; `from` says which. Once confirmed, it only reports
  * (`proposed` is the number the next bill gets).
@@ -4208,7 +3156,7 @@ export const getGetFirstInvoiceNumberQueryKey = () => {
     }
 
 
-export const getGetFirstInvoiceNumberQueryOptions = <TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+export const getGetFirstInvoiceNumberQueryOptions = <TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -4227,10 +3175,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetFirstInvoiceNumberQueryResult = NonNullable<Awaited<ReturnType<typeof getFirstInvoiceNumber>>>
-export type GetFirstInvoiceNumberQueryError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>
+export type GetFirstInvoiceNumberQueryError = ErrorType<SignInResponse | NotAllowedResponse>
 
 
-export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>>(
+export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getFirstInvoiceNumber>>,
@@ -4240,7 +3188,7 @@ export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFi
       >, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>>(
+export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getFirstInvoiceNumber>>,
@@ -4250,7 +3198,7 @@ export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFi
       >, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>>(
+export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -4258,7 +3206,7 @@ export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFi
  * @summary Whether our first invoice number is confirmed, and the number to propose (admin)
  */
 
-export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse | ImportFailedResponse>>(
+export function useGetFirstInvoiceNumber<TData = Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstInvoiceNumber>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -4296,25 +3244,15 @@ export type confirmFirstInvoiceNumberResponse403 = {
   status: 403
 }
 
-export type confirmFirstInvoiceNumberResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
 export type confirmFirstInvoiceNumberResponse409 = {
   data: ChangedResponse
   status: 409
 }
 
-export type confirmFirstInvoiceNumberResponse503 = {
-  data: ImportFailedResponse
-  status: 503
-}
-
 export type confirmFirstInvoiceNumberResponseSuccess = (confirmFirstInvoiceNumberResponse204) & {
   headers: Headers;
 };
-export type confirmFirstInvoiceNumberResponseError = (confirmFirstInvoiceNumberResponse400 | confirmFirstInvoiceNumberResponse401 | confirmFirstInvoiceNumberResponse403 | confirmFirstInvoiceNumberResponse404 | confirmFirstInvoiceNumberResponse409 | confirmFirstInvoiceNumberResponse503) & {
+export type confirmFirstInvoiceNumberResponseError = (confirmFirstInvoiceNumberResponse400 | confirmFirstInvoiceNumberResponse401 | confirmFirstInvoiceNumberResponse403 | confirmFirstInvoiceNumberResponse409) & {
   headers: Headers;
 };
 
@@ -4329,8 +3267,7 @@ export const getConfirmFirstInvoiceNumberUrl = () => {
 }
 
 /**
- * Runs the InvoMax import first (when on), then refuses a number at or below the highest used (400).
- * Already confirmed: 409. A failed import: 503, nothing confirmed.
+ * Refuses a number at or below the highest used (400). Already confirmed: 409.
  * @summary Confirm our first invoice number, once (admin)
  */
 export const confirmFirstInvoiceNumber = async (firstNumberIn: FirstNumberIn, options?: Parameters<typeof shopFetch>[1]): Promise<confirmFirstInvoiceNumberResponse> => {
@@ -4364,7 +3301,7 @@ return shopFetch<confirmFirstInvoiceNumberResponse>(getConfirmFirstInvoiceNumber
 
 export const getConfirmFirstInvoiceNumberMutationKey = () => ['confirmFirstInvoiceNumber'] as const;
 
-export const getConfirmFirstInvoiceNumberMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse | ImportFailedResponse>,
+export const getConfirmFirstInvoiceNumberMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | ChangedResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmFirstInvoiceNumber>>, TError,ConfirmFirstInvoiceNumberMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof confirmFirstInvoiceNumber>>, TError,ConfirmFirstInvoiceNumberMutationVariables, TContext> => {
 
@@ -4393,13 +3330,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ConfirmFirstInvoiceNumberMutationResult = NonNullable<Awaited<ReturnType<typeof confirmFirstInvoiceNumber>>>
     export type ConfirmFirstInvoiceNumberMutationBody = BodyType<FirstNumberIn>
-    export type ConfirmFirstInvoiceNumberMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse | ImportFailedResponse>
+    export type ConfirmFirstInvoiceNumberMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | ChangedResponse>
     export type ConfirmFirstInvoiceNumberMutationVariables = {data: BodyType<FirstNumberIn>}
 
     /**
  * @summary Confirm our first invoice number, once (admin)
  */
-export const useConfirmFirstInvoiceNumber = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ChangedResponse | ImportFailedResponse>,
+export const useConfirmFirstInvoiceNumber = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | ChangedResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmFirstInvoiceNumber>>, TError,ConfirmFirstInvoiceNumberMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof confirmFirstInvoiceNumber>>,
@@ -4463,7 +3400,7 @@ export const getApproveBillUrl = (id: number,) => {
 }
 
 /**
- * Own billing (404 while off). In one transaction: checks the version, takes the next number, saves the
+ * In one transaction: checks the version, takes the next number, saves the
  * ticket as filled, stores the bill (its invoice_finals row, source `ours`, and revision 1's snapshot) and
  * moves the counter. Before the first number is confirmed: 428. The ticket already has our bill: 409 with
  * its `invoice_no`. Another version: 409 with the stored ticket, as the ticket routes. No mechanic, no
@@ -4586,7 +3523,7 @@ export const getGetOwnBillOfTicketUrl = (id: number,) => {
 }
 
 /**
- * Own billing (404 while off). The desk page asks this for a filled ticket, to offer Reprint and Fix bill.
+ * The desk page asks this for a filled ticket, to offer Reprint and Fix bill.
  * No bill of ours for the ticket (none, one InvoMax made, or no such ticket): 404.
  * @summary The ticket's own bill number, if we billed it (admin)
  */
@@ -4718,7 +3655,7 @@ export const getGetDeletedOwnBillsUrl = () => {
 }
 
 /**
- * Own billing (404 while off). A deleted bill's number is never issued again; its note keeps the number,
+ * A deleted bill's number is never issued again; its note keeps the number,
  * when and who, the total (dollars) and the reason.
  * @summary The notes our deleted bills left, newest first (admin)
  */
@@ -4860,7 +3797,7 @@ export const getDeleteOwnBillUrl = (no: string,) => {
 }
 
 /**
- * Own billing (404 while off). Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
+ * Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
  * already): 404. In one transaction: checks the version (the ticket's), puts the ticket back to approved
  * with its lines and deposits, removes the bill and all its revisions, and keeps a note (GET
  * /api/own-bills/deleted). The number is never issued again. Another version: 409 with the stored ticket.
@@ -4996,7 +3933,7 @@ export const getGetOwnBillUrl = (no: string,
 }
 
 /**
- * Own billing (404 while off). Not one of our bills, or no such revision: 404. Money in dollars. With
+ * Not one of our bills, or no such revision: 404. Money in dollars. With
  * `rev`, that revision's snapshot as it was stored (read-only: what that print showed); else the latest.
  * @summary Our bill's latest revision (or an earlier one), its revisions and its ticket (admin)
  */
@@ -5145,7 +4082,7 @@ export const getFixOwnBillUrl = (no: string,) => {
 }
 
 /**
- * Own billing (404 while off). `fields` are the ticket's, as POST /api/tickets/{id} takes them (the desk's
+ * `fields` are the ticket's, as POST /api/tickets/{id} takes them (the desk's
  * rules; the filled ticket may change; it keeps a mechanic and a line); `version` is the ticket's. The new
  * revision keeps revision 1's date and time; earlier revisions are never changed. Another version: 409
  * with the stored ticket.

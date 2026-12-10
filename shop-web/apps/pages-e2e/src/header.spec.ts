@@ -9,7 +9,7 @@ const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu' });
 async function desk(page: Page, hash = ''): Promise<void> {
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.goto(`/admin${hash}`);
-  if (!hash) await expect(page.locator('#linkBills')).toBeVisible(); // the upkeep status has loaded
+  if (!hash) await expect(page.locator('#linkBills')).toBeVisible();
 }
 
 test('desk: New ticket and Bill history are big and visible; the rest is in the menu', async ({ page }) => {

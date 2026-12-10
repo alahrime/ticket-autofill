@@ -1,8 +1,7 @@
 // Job mapping rules: which parts.csv job (or 'ignore') an InvoMax bill line is, by its code and the words of its
 // description. Accepted rules live in tickets.db's job_map (made here, if missing; Python never touches it).
 import type { DatabaseSync } from 'node:sqlite';
-import { nowIso } from '@shop/domain';
-import { GENERIC_CODES } from '@shop/invomax';
+import { GENERIC_CODES, nowIso } from '@shop/domain';
 import { BadInput } from '../errors';
 
 const SCHEMA = `

@@ -1,11 +1,9 @@
-// Bill history (/api/invoices, /api/customers, /api/needs-bill and the link routes) and the upkeep buttons'
-// API, over a real server with a temp InvoMax folder. Every name, phone and plate here is made up.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Refused } from '@shop/domain';
-import { normalPlate } from '@shop/invomax';
+// Bill history (/api/invoices and /api/customers) over a real server.
+// Every name, phone and plate here is made up.
+import { existsSync } from 'node:fs';
 import { splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
+import { type SeedInvoice, seedLegacy } from './legacy-seed';
 
 jest.setTimeout(60_000);
 
@@ -35,25 +33,20 @@ function filled(day: string, extra: Record<string, unknown> = {}): number {
   return t.id;
 }
 
-type BillIn = { first?: string; last?: string; name?: string; phone?: string; plate?: string; parts?: number; labor?: number; total?: number; gone_at?: string };
-function bill(no: string, date: string, b: BillIn = {}): void {
-  const v = { first: 'JANE', last: 'DOE', name: 'DOE', phone: '5550100000', plate: 'XKS-4827', parts: 12000, labor: 9000, total: 22833, gone_at: '', ...b };
-  s.im
-    .prepare(
-      `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-         supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-       VALUES (?, ?, '', ?, ?, ?, ?, ?, '', ?, ?, 1050, 0, 25000, 783, ?, 0, 0.0375, '', '', '', '', ?, ?)`,
-    )
-    .run(no, date, v.name, v.first, v.last, v.phone, v.plate, v.parts, v.labor, v.total, v.gone_at, normalPlate(v.plate));
+/**
+ * An old bill: JANE DOE's XKS-4827, $228.33 (parts 120, labor 90, supplies 10.50, deposit 250, tax 7.83), with
+ * `lines` lines ITEM n (part P<n>, 2 x $12.50) on `vehicle`.
+ */
+function oldBill(no: string, date: string | null, b: Partial<SeedInvoice> = {}, lines = 0, vehicle = '2019 Cadillac XT5'): SeedInvoice {
+  return {
+    no, date, name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle, total: 22833,
+    parts: 12000, labor: 9000, supplies: 1050, deposit: 25000, tax: 783, tax_rate: 0.0375,
+    lines: Array.from({ length: lines }, (_, k) => ({ code: `P${k + 1}`, desc: `ITEM ${k + 1}`, kind: 'part' as const, qty: 2, unit: 1250 })),
+    ...b,
+  };
 }
-function imLine(no: string, n: number, vehicle = '2019 Cadillac XT5'): void {
-  s.im
-    .prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES (?, ?, ?, ?, 'part', 2, 1250, 2500, ?, 2019, 'Cadillac', 'XT5', '')`,
-    )
-    .run(no, n, `P${n}`, `ITEM ${n}`, vehicle);
-}
+/** Old bills added while the server runs (its invomax.db was there when it started). */
+const bill = (...list: SeedInvoice[]): void => seedLegacy(s.config.invomaxDb, list);
 const link = (ticket: number, no: string): void => {
   s.db
     .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', '2026-11-21T09:00:00', 'auto')")
@@ -61,10 +54,6 @@ const link = (ticket: number, no: string): void => {
 };
 const get = async (path: string, cookie: string | undefined = a): Promise<[number, J]> => {
   const r = await s.call(path, undefined, cookie);
-  return [r.status, r.body];
-};
-const post = async (path: string, body: unknown, cookie: string | undefined = a): Promise<[number, J]> => {
-  const r = await s.call(path, body, cookie);
   return [r.status, r.body];
 };
 const keys = async (query: string): Promise<string[]> => {
@@ -77,15 +66,15 @@ describe('Bill history', () => {
   let t1: number;
   let t2: number;
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({
+      legacy: [
+        oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 2),
+        oldBill('9000002', '2026-10-01', { name: 'JOHN ROE', phone: '5550100002' }, 1, '2015 Honda Civic LX'),
+      ],
+    });
     a = await s.admin();
     t1 = filled('2026-11-20', { vin: '1TESTVIN000000001' });
-    bill('9000001', '2026-11-20', { plate: 'TST-0001' });
-    imLine('9000001', 1);
-    imLine('9000001', 2);
     link(t1, '9000001');
-    bill('9000002', '2026-10-01', { first: 'JOHN', last: 'ROE', name: 'ROE', phone: '5550100002' });
-    imLine('9000002', 1, '2015 Honda Civic LX');
     t2 = filled('2026-11-15', { first: 'Ann', last: 'Sample', phone: '(555) 010-0003', plate: 'qqq-111' });
   });
   afterEach(() => s.close());
@@ -150,7 +139,7 @@ describe('Bill history', () => {
       { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
     ]);
     expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
-    bill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' });
+    bill(oldBill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' }));
     expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
       first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
     });
@@ -181,7 +170,7 @@ describe('Bill history', () => {
   });
 
   it('pages 50 at a time, newest first', async () => {
-    for (let i = 0; i < 120; i++) bill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { first: 'PAGE', last: `TEST${i}` });
+    bill(...Array.from({ length: 120 }, (_, i) => oldBill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { name: `PAGE TEST${i}` })));
     const [, p1] = await get('/api/invoices?name=page');
     expect([p1.total, p1.rows.length, p1.page, p1.per_page]).toEqual([120, 50, 1, 50]);
     const [, p3] = await get('/api/invoices?name=page&page=3');
@@ -192,7 +181,7 @@ describe('Bill history', () => {
   });
 
   it('order=oldest lists oldest first, a bill with no date last; newest is the default', async () => {
-    bill('9000050', '', { first: 'NODATE', last: 'TEST' });
+    bill(oldBill('9000050', null, { name: 'NODATE TEST' }));
     const keys = async (q: string) => (await get(`/api/invoices${q}`))[1].rows.map((r: J) => r.key);
     expect(await keys('?order=oldest')).toEqual(['im9000002', `t${t2}`, 'im9000001', 'im9000050']);
     expect(await keys('?order=newest')).toEqual(await keys(''));
@@ -232,7 +221,7 @@ describe('Bill history', () => {
   });
 
   it('a bill InvoMax no longer has is still shown, marked gone', async () => {
-    bill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' });
+    bill(oldBill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' }));
     expect((await get('/api/invoices/im9000003'))[1].after.gone).toBe(true);
   });
 
@@ -243,14 +232,12 @@ describe('Bill history', () => {
       ['90000050', 'im90000050'],
       ['9000 06', 'im9000%2006'],
     ]) {
-      bill(no, '2026-08-01', { first: 'ODD', last: 'NUMBER' });
-      imLine(no, 1);
+      bill(oldBill(no, '2026-08-01', { name: 'ODD NUMBER' }, 1));
       expect(await keys(`?name=odd&from=2026-08-01&to=2026-08-01`)).toContain(key);
       const [code, b] = await get(`/api/invoices/${key}`);
       expect([no, code, b.key, b.after?.invoice_no, b.after?.lines.length]).toEqual([no, 200, key, no, 1]);
     }
     expect((await get('/api/invoices/im9000001B'))[0]).toBe(404); // only the exact number
-    expect((await post(`/api/invoices/im9000001A/link`, { invoice_no: '9000001', version: null }))[0]).toBe(404);
   });
 
   it('a bad or unknown key is 404', async () => {
@@ -312,212 +299,41 @@ describe('Bill history', () => {
     for (const p of logged.filter((x) => x !== logged[1])) expect(p).not.toMatch(/\d/); // no phone digit at all
     expect(s.log()).not.toMatch(/0100000|555/);
   });
-
-  it('links by typing any bill number, checking the version; unlink, none and a typed final', async () => {
-    const t3 = filled('2026-11-18', { plate: 'zzz-999', phone: '5550100009' });
-    // 9000002 is far from t3's day and plate: never a candidate, but the admin can type it
-    expect((await get('/api/needs-bill'))[1].tickets.find((x: J) => x.ticket_id === t3).candidates).toEqual([]);
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000002', version: 1 })).toEqual([409, { error: 'changed on another device' }]);
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000002', version: null })).toMatchObject([200, { key: 'im9000002' }]);
-    const [, b] = await get('/api/invoices/im9000002');
-    expect(b.before.ticket_id).toBe(t3);
-    expect(b.link).toMatchObject({ source: 'invomax', linked_by: `admin#${s.ids['Owner Test']}`, version: 1 });
-    expect(await post(`/api/invoices/t${t3}/link`, { invoice_no: '9000009', version: 1 })).toEqual([404, { error: 'not found' }]);
-    expect((await post(`/api/invoices/t${t2}/link`, { invoice_no: '9000002', version: null }))[0]).toBe(409); // taken
-    expect(await post(`/api/invoices/t${t3}/unlink`, { version: 1 })).toMatchObject([200, { key: `t${t3}`, link: null }]);
-    expect(await post(`/api/invoices/t${t3}/none`, { version: null })).toMatchObject([200, { link: { source: 'none', version: 1 } }]);
-    const final = { invoice_no: '9000555', parts: 120, labor: 90.5, supplies: 10.25, tax: 7.83, total: 228.58, version: 1 };
-    const [code, f] = await post(`/api/invoices/t${t3}/final`, final);
-    expect(code).toBe(200);
-    expect(f.after).toMatchObject({ invoice_no: '9000555', parts: 120, labor: 90.5, supplies: 10.25, tax: 7.83, total: 228.58, source: 'typed' });
-    expect(f.link).toMatchObject({ source: 'typed', version: 2 });
-    expect(f.difference).toBe(-60.5);
-    const stored = s.db.prepare('SELECT parts, labor, supplies, tax, total FROM invoice_finals WHERE ticket_id = ?').get(t3);
-    expect(stored).toEqual({ parts: 12000, labor: 9050, supplies: 1025, tax: 783, total: 22858 }); // cents
-    expect((await get(`/api/invoices?name=jane&from=2026-11-18&to=2026-11-18`))[1].rows).toMatchObject([
-      { key: `t${t3}`, invoice_no: '9000555', total: 228.58 },
-    ]);
-    expect((await post(`/api/invoices/t${t3}/final`, { parts: 1, labor: 0, supplies: 0, tax: 0, total: 1, version: 2 }))[0]).toBe(200); // no number
-  });
-
-  it('refuses bad link and final input with 400', async () => {
-    const bad: Array<[string, unknown]> = [
-      ['link', { invoice_no: 'abc', version: null }],
-      ['link', { invoice_no: '12345678', version: null }],
-      ['link', { invoice_no: '', version: null }],
-      ['link', { invoice_no: 9000002, version: null }],
-      ['link', { invoice_no: '9000002' }],
-      ['link', { invoice_no: '9000002', version: -1 }],
-      ['link', { invoice_no: '9000002', version: 1.5 }],
-      ['link', { invoice_no: '9000002', version: '1' }],
-      ['unlink', {}],
-      ['none', { version: 2 ** 53 }],
-      ['final', { parts: 1, labor: 1, supplies: 1, tax: 1, total: 5, version: null }],
-      ['final', { parts: 1.005, labor: 0, supplies: 0, tax: 0, total: 1.005, version: null }],
-      ['final', { parts: -1, labor: 0, supplies: 0, tax: 0, total: -1, version: null }],
-      ['final', { parts: 1000001, labor: 0, supplies: 0, tax: 0, total: 1000001, version: null }],
-      ['final', { parts: '1', labor: 0, supplies: 0, tax: 0, total: 1, version: null }],
-      ['final', { labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-      ['final', { invoice_no: 'x1', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-    ];
-    for (const [op, body] of bad) {
-      const [code, r] = await post(`/api/invoices/t${t2}/${op}`, body);
-      expect([op, body, code, Object.keys(r)]).toEqual([op, body, 400, ['error']]);
-    }
-    expect((await post('/api/invoices/im9000002/link', { invoice_no: '9000002', version: null }))[0]).toBe(404);
-    expect((await post('/api/invoices/t0/none', { version: null }))[0]).toBe(404);
-    expect((await post('/api/invoices/t999/none', { version: null }))[0]).toBe(404);
-  });
-
-  it('needs-bill lists filled tickets with no final, money in dollars', async () => {
-    bill('9000004', '2026-11-16', { first: 'ANN', last: 'SAMPLE', phone: '5550100003', plate: 'QQQ-111', total: 15000 });
-    const [code, r] = await get('/api/needs-bill');
-    expect(code).toBe(200);
-    expect(r.tickets).toEqual([
-      expect.objectContaining({
-        ticket_id: t2, plate: 'QQQ-111', filled: '2026-11-15', subtotal: 150,
-        candidates: [expect.objectContaining({ invoice_no: '9000004', total: 150, why: 'plate' })],
-      }),
-    ]);
-  });
-});
-
-describe('upkeep', () => {
-  beforeEach(async () => {
-    s = await makeServer();
-    a = await s.admin();
-  });
-  afterEach(() => s.close());
-
-  it('status: backups, the import and how many need a bill', async () => {
-    filled('2026-11-15');
-    const [code, r] = await get('/api/upkeep/status');
-    expect(code).toBe(200);
-    expect(r).toEqual({
-      backup: { last: null, stale: true, invomax: null, offsite: null, offsite_stale: false, offsite_failed: null },
-      import: { running: false, last: null, off: false },
-      needs_bill: 1,
-      ownBilling: false,
-    });
-  });
-
-  it('status: the invomax backup counts toward stale, and a failed copy off this PC shows', async () => {
-    const p = (x: number): string => String(x).padStart(2, '0');
-    const d = new Date();
-    const today = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-    mkdirSync(s.config.backups, { recursive: true });
-    writeFileSync(join(s.config.backups, `tickets-${today}.db`), '');
-    writeFileSync(join(s.config.backups, 'offsite-attempt.json'), JSON.stringify({ at: d.toISOString(), ok: false, error: 'Error ENOSPC' }));
-    const [, r] = await get('/api/upkeep/status');
-    expect(r.backup).toEqual({ last: today, stale: true, invomax: null, offsite: null, offsite_stale: true, offsite_failed: 'Error ENOSPC' });
-    writeFileSync(join(s.config.backups, `invomax-${today}.db`), '');
-    expect((await get('/api/upkeep/status'))[1].backup).toMatchObject({ stale: false, invomax: today });
-  });
-
-  it('with the import turned off, status says so and the button is 400', async () => {
-    s.config.importInvomax = false;
-    expect((await get('/api/upkeep/status'))[1].import).toEqual({ running: false, last: null, off: true });
-    expect(await post('/api/upkeep/import', {})).toEqual([400, { error: 'the old bills import is turned off in shop-settings.json' }]);
-  });
-
-  it('import: 202 started, then 409 while it runs', async () => {
-    writeFileSync(join(s.config.invomaxDir, 'INVOICE.btv'), Buffer.alloc(100, 7)); // junk: it retries after a sleep
-    writeFileSync(join(s.config.invomaxDir, 'DETAIL.btv'), Buffer.alloc(100, 7));
-    expect(await post('/api/upkeep/import', {})).toEqual([202, { started: true }]);
-    expect(await post('/api/upkeep/import', {})).toEqual([409, { error: 'an import is already running' }]);
-    expect((await get('/api/upkeep/status'))[1].import.running).toBe(true);
-    s.openSleep();
-    await s.nightly.settled();
-    const [, st] = await get('/api/upkeep/status');
-    expect(st.import).toMatchObject({ running: false, last: { ok: false, invoices: 0 } });
-    expect(s.log()).toMatch(/invomax import failed/);
-  });
-
-  it('copy-backups: no drive set up, or the drive missing, is 400', async () => {
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([400, { error: 'no USB drive set up' }]);
-    let free = '';
-    for (const l of 'ZYXWVUTSRQ') if (!free && !existsSync(`${l}:\\`)) free = `${l}:`;
-    s.config.backupTargets = [free];
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([400, { error: 'drive not found' }]);
-  });
-
-  it('copy-backups: 409 while a copy is running, and the server answers meanwhile', async () => {
-    // the one-at-a-time guard itself is nightly.spec's; here a copy held open stands in for a long USB copy
-    let release!: () => void;
-    const hold = new Promise<void>((ok) => (release = ok));
-    let running = false;
-    s.nightly.copyNow = async () => {
-      if (running) throw new Refused('a copy is already running');
-      running = true;
-      await hold;
-      running = false;
-      return [{ copied: 1, skipped: 0, target: 'D:\\shop-backups' }];
-    };
-    const first = post('/api/upkeep/copy-backups', {});
-    await new Promise((ok) => setTimeout(ok, 50));
-    expect(await post('/api/upkeep/copy-backups', {})).toEqual([409, { error: 'a copy is already running' }]);
-    expect((await get('/api/upkeep/status'))[0]).toBe(200); // not frozen while it copies
-    release();
-    expect(await first).toEqual([200, { copies: [{ copied: 1, skipped: 0, target: 'D:\\shop-backups' }] }]);
-  });
 });
 
 describe('who may', () => {
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({ legacy: [oldBill('9000001', '2026-11-20')] });
     a = await s.admin();
     filled('2026-11-15');
-    bill('9000001', '2026-11-20');
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
-  const POSTS: Array<[string, unknown]> = [
-    ['/api/upkeep/import', {}],
-    ['/api/upkeep/copy-backups', {}],
-    ['/api/invoices/t1/link', { invoice_no: '9000001', version: null }],
-    ['/api/invoices/t1/unlink', { version: 1 }],
-    ['/api/invoices/t1/none', { version: null }],
-    ['/api/invoices/t1/final', { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null }],
-  ];
-
+  const GETS = ['/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000'];
   it('a mechanic gets 403 on every route; no session gets 401', async () => {
     const m = await s.tech('Al Fixit');
     for (const p of GETS) {
       expect([p, (await get(p, m))[0]]).toEqual([p, 403]);
       expect([p, (await get(p, ''))[0]]).toEqual([p, 401]);
     }
-    for (const [p, body] of POSTS) {
-      expect([p, (await post(p, body, m))[0]]).toEqual([p, 403]);
-      expect([p, (await post(p, body, ''))[0]]).toEqual([p, 401]);
-    }
-    expect(s.nightly.running()).toBe(false); // nothing was started
   });
 });
 
 describe('search speed', () => {
   beforeAll(async () => {
-    s = await makeServer();
-    a = await s.admin();
-    const insInv = s.im.prepare(
-      `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-         supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-       VALUES (?, ?, '', ?, ?, ?, ?, ?, '', 1000, 2000, 150, 0, 0, 120, 3270, 0, 0.0375, '', '', '', '', '', ?)`,
-    );
-    const insLine = s.im.prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES (?, ?, 'P1', 'TEST PART', 'part', 1, 1000, 1000, '2019 Honda HR-V EX', 2019, 'Honda', 'HR-V', 'EX')`,
-    );
-    s.im.exec('BEGIN');
+    const legacy: SeedInvoice[] = [];
     for (let i = 0; i < 50_000; i++) {
-      const no = String(9000001 + i);
       const d = new Date(2015, 0, 1 + Math.floor(i / 12));
       const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const plate = `T${String(i % 20_000).padStart(5, '0')}-X`;
-      insInv.run(no, date, `TESTCASE${i % 7000}`, `JANE${i % 300}`, `TESTCASE${i % 7000}`, `555${String(i % 9_000_000).padStart(7, '0')}`, plate, normalPlate(plate));
-      for (let k = 1; k <= 5; k++) insLine.run(no, k);
+      legacy.push({
+        no: String(9000001 + i), date, name: `JANE${i % 300} TESTCASE${i % 7000}`, phone: `555${String(i % 9_000_000).padStart(7, '0')}`,
+        plate: `T${String(i % 20_000).padStart(5, '0')}-X`, vehicle: '2019 Honda HR-V EX', total: 3270,
+        parts: 1000, labor: 2000, supplies: 150, tax: 120, tax_rate: 0.0375,
+        lines: Array.from({ length: 5 }, () => ({ code: 'P1', desc: 'TEST PART', kind: 'part' as const, qty: 1, unit: 1000 })),
+      });
     }
-    s.im.exec('COMMIT');
+    s = await makeServer({ legacy });
+    a = await s.admin();
     for (let i = 0; i < 200; i++) filled('2026-11-15', { plate: `tst-${i}`, vin: `1TESTVIN00000${String(i).padStart(4, '0')}` });
   });
   afterAll(() => s.close());
@@ -672,5 +488,236 @@ describe('our own bills in Bill history', () => {
   it('other bills have own: null', async () => {
     const other = filled('2026-11-15', { first: 'Ann', last: 'Sample', plate: 'qqq-111', phone: '(555) 010-0003' });
     expect((await get(`/api/invoices/t${other}`))[1].own).toBeNull();
+  });
+});
+
+describe('v1 links (rows from InvoMax linking stay visible)', () => {
+  beforeEach(async () => {
+    s = await makeServer({ legacy: [] });
+    a = await s.admin();
+  });
+  afterEach(() => s.close());
+
+  it('v1 links still show', async () => {
+    const t1 = filled('2026-11-20');
+    bill(oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 1));
+    const t2 = filled('2026-11-19', { first: 'Ann', last: 'Sample', phone: '5550100003', plate: 'qqq-111' });
+    const t3 = filled('2026-11-18', { first: 'Bob', last: 'Sample', phone: '5550100004', plate: 'rrr-222' });
+    const ins = s.db.prepare(
+      'INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    ins.run(t1, '9000001', 'invomax', '2026-11-21T09:00:00', 'auto', null, null, null, null, null, 1);
+    ins.run(t2, '9000555', 'typed', '2026-11-21T10:00:00', 'admin#7', 12000, 9050, 1025, 783, 22858, 2);
+    ins.run(t3, null, 'none', '2026-11-21T11:00:00', 'admin#7', null, null, null, null, null, 1);
+    const out: Record<string, unknown> = { list: (await get('/api/invoices?from=2026-11-18&to=2026-11-20'))[1] };
+    for (const k of ['im9000001', `t${t2}`, `t${t3}`]) out[k] = (await get(`/api/invoices/${k}`))[1];
+    // captured from a run on 047637e, before linking was removed
+    expect(out).toEqual({
+      "list": {
+        "rows": [
+          {
+            "key": "im9000001",
+            "date": "2026-11-20",
+            "invoice_no": "9000001",
+            "ticket_id": 1,
+            "name": "JANE TESTCASE",
+            "phone": "5550100000",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "TST-0001",
+            "total": 228.33
+          },
+          {
+            "key": "t2",
+            "date": "2026-11-19",
+            "invoice_no": "9000555",
+            "ticket_id": 2,
+            "name": "ANN SAMPLE",
+            "phone": "5550100003",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "QQQ-111",
+            "total": 228.58
+          },
+          {
+            "key": "t3",
+            "date": "2026-11-18",
+            "invoice_no": null,
+            "ticket_id": 3,
+            "name": "BOB SAMPLE",
+            "phone": "5550100004",
+            "vehicle": "2019 CADILLAC XT5",
+            "plate": "RRR-222",
+            "total": null
+          }
+        ],
+        "total": 3,
+        "page": 1,
+        "per_page": 50
+      },
+      "im9000001": {
+        "key": "im9000001",
+        "customer": {
+          "name": "JANE TESTCASE",
+          "phone": "5550100000",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "TST-0001"
+        },
+        "before": {
+          "ticket_id": 1,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": {
+          "invoice_no": "9000001",
+          "date": "2026-11-20",
+          "parts": 120,
+          "labor": 90,
+          "supplies": 10.5,
+          "discount": 0,
+          "deposit": 250,
+          "tax": 7.83,
+          "total": 228.33,
+          "balance": 0,
+          "lines": [
+            {
+              "code": "P1",
+              "description": "ITEM 1",
+              "kind": "part",
+              "qty": 2,
+              "unit": 12.5,
+              "amount": 25
+            }
+          ],
+          "source": "invomax",
+          "gone": false
+        },
+        "link": {
+          "source": "invomax",
+          "linked_by": "auto",
+          "linked_at": "2026-11-21T09:00:00",
+          "version": 1
+        },
+        "difference": -60,
+        "own": null
+      },
+      "t2": {
+        "key": "t2",
+        "customer": {
+          "name": "ANN SAMPLE",
+          "phone": "5550100003",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "QQQ-111"
+        },
+        "before": {
+          "ticket_id": 2,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": {
+          "invoice_no": "9000555",
+          "date": "2026-11-21",
+          "parts": 120,
+          "labor": 90.5,
+          "supplies": 10.25,
+          "discount": 0,
+          "deposit": 0,
+          "tax": 7.83,
+          "total": 228.58,
+          "balance": 228.58,
+          "lines": [],
+          "source": "typed",
+          "gone": false
+        },
+        "link": {
+          "source": "typed",
+          "linked_by": "admin#7",
+          "linked_at": "2026-11-21T10:00:00",
+          "version": 2
+        },
+        "difference": -60.5,
+        "own": null
+      },
+      "t3": {
+        "key": "t3",
+        "customer": {
+          "name": "BOB SAMPLE",
+          "phone": "5550100004",
+          "vehicle": "2019 CADILLAC XT5",
+          "plate": "RRR-222"
+        },
+        "before": {
+          "ticket_id": 3,
+          "lines": [
+            {
+              "desc": "BRAKE PADS",
+              "qty": 1,
+              "price": 100,
+              "labor": 50,
+              "code": "",
+              "id": 1
+            }
+          ],
+          "parts": 100,
+          "labor": 50,
+          "subtotal": 150
+        },
+        "after": null,
+        "link": {
+          "source": "none",
+          "linked_by": "admin#7",
+          "linked_at": "2026-11-21T11:00:00",
+          "version": 1
+        },
+        "difference": null,
+        "own": null
+      }
+    });
+  });
+});
+
+describe('no invomax.db', () => {
+  beforeEach(async () => {
+    s = await makeServer(); // no old bills seeded: the shop has no invomax.db
+    a = await s.admin();
+  });
+  afterEach(() => s.close());
+
+  it('no invomax.db: history, suggestions, job map and first number answer with no old bills', async () => {
+    const t = filled('2026-11-15');
+    expect(existsSync(s.config.invomaxDb)).toBe(false);
+    const [code, list] = await get('/api/invoices');
+    expect([code, list.rows.map((r: J) => r.key), list.total]).toEqual([200, [`t${t}`], 1]);
+    expect((await get(`/api/invoices/t${t}`))[0]).toBe(200);
+    expect((await get('/api/invoices/im9000001'))[0]).toBe(404);
+    const [sc, sug] = await get('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1');
+    expect([sc, sug.part.count, sug.part.basis.level, sug.labor.count]).toEqual([200, 0, 'catalog', 0]);
+    const [jc, jobs] = await get('/api/job-map');
+    expect([jc, jobs.groups, jobs.coverage]).toEqual([200, [], { lines: 0, mapped_lines: 0, dollars: 0, mapped_dollars: 0 }]);
+    expect(await get('/api/own-bills/first-number')).toEqual([
+      200,
+      { confirmed: false, proposed: '1000000', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
+    ]);
+    expect(existsSync(s.config.invomaxDb)).toBe(false); // nothing made it
   });
 });

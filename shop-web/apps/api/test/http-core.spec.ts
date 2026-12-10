@@ -1,8 +1,8 @@
 // Ports the HTTP-core cases of tests/test_shop.py: one server per port, bad requests, a stalled body,
 // security headers, 500s that say nothing, cross-site posts, the client address and the request log.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect, type AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import express from 'express';
 import { Invalid, Refused } from '@shop/domain';
 import { Locked, LoginFailed, tokenHash } from '../src/accounts';
@@ -14,7 +14,7 @@ import { crashExit, processGuard } from '../src/http/log';
 import { clientIp, jsonBody } from '../src/http/security';
 import { listen, startServer } from '../src/server';
 import { CAR, makeServer, PINS, send, ADMIN, PASSWORD, type TestServer } from './helpers';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 
@@ -38,8 +38,7 @@ describe('one server per port', () => {
   it('a second copy fails with EADDRINUSE; the first deletes kiosk sessions and makes a setup code', async () => {
     const { dir, done } = tempDir();
     try {
-      // the nightly run reads a temp InvoMax folder, never the real one
-      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', INVOMAX_DIR: join(dir, 'InvoMax') });
+      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
       const db = openDb(config.db);
       db.exec(
         'CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, role TEXT NOT NULL, ' +
@@ -364,30 +363,25 @@ describe('http core', () => {
 
 describe('config', () => {
   it('SHOP_ROOT and SHOP_PORT; host is this PC only', () => {
-    const c = loadConfig({ SHOP_ROOT: 'C:\\shop', SHOP_PORT: '9090' });
+    const R = resolve('/srv/shop');
+    const c = loadConfig({ SHOP_ROOT: R, SHOP_PORT: '9090' });
     expect(c).toEqual({
       host: '127.0.0.1',
       port: 9090,
-      root: 'C:\\shop',
-      db: join('C:\\shop', 'tickets.db'),
-      catalog: join('C:\\shop', 'parts.csv'),
-      vehicles: join('C:\\shop', 'vehicles.json'),
-      web: join('C:\\shop', 'web'),
-      setup: join('C:\\shop', 'setup_code.txt'),
-      log: join('C:\\shop', 'shop.log'),
-      invomaxDir: String.raw`C:\hunni\files`,
-      importInvomax: true,
-      invomaxDb: join('C:\\shop', 'invomax.db'),
-      importDir: join('C:\\shop', 'invomax-import'),
-      backups: join('C:\\shop', 'backups'),
-      backupTargets: [],
-      app: join('C:\\shop', 'shop-web', 'apps', 'admin-app', 'dist'),
-      ownBilling: false,
+      root: R,
+      db: join(R, 'tickets.db'),
+      catalog: join(R, 'parts.csv'),
+      vehicles: join(R, 'vehicles.json'),
+      web: join(R, 'web'),
+      setup: join(R, 'setup_code.txt'),
+      log: join(R, 'shop.log'),
+      invomaxDb: join(R, 'invomax.db'),
+      app: join(R, 'shop-web', 'apps', 'admin-app', 'dist'),
       shopInfo: { name: '', address: [], phone: '', hours: '' },
       technicianNames: [],
     });
     expect(loadConfig({}).port).toBe(8081);
-    expect(readFileSync(join(loadConfig({}).root, 'shop.py'), 'utf8')).toContain('HOST, PORT');
+    expect(existsSync(join(loadConfig({}).root, 'web', 'admin.html'))).toBe(true);
     for (const bad of ['x', '-1', '65536', '80.5']) expect(() => loadConfig({ SHOP_PORT: bad })).toThrow();
   });
 });

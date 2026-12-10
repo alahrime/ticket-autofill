@@ -17,7 +17,7 @@ function api(bill: Bill, post: (url: string, body: unknown) => [number, unknown]
   });
 }
 
-const show = (bill: Bill, onKeyChange = vi.fn()) => renderWithClient(<BillDetail billKey={bill.key} onKeyChange={onKeyChange} />);
+const show = (bill: Bill) => renderWithClient(<BillDetail billKey={bill.key} />);
 
 const TICKET_ONLY: Bill = {
   ...BILL,
@@ -164,21 +164,17 @@ describe('BillDetail', () => {
       del?: () => [number, unknown] | Promise<[number, unknown]>;
       /** GET /api/tickets/12's answer, likewise. */
       ticket?: () => [number, unknown] | Promise<[number, unknown]>;
-      /** The upkeep status's ownBilling, asked on each GET. */
-      own?: () => boolean;
       bill?: Bill;
     };
-    /** `bill` (OURS) in the API, its ticket (#12) at version 5, own billing on, and the DELETE answered with `del`. */
+    /** `bill` (OURS) in the API, its ticket (#12) at version 5, and the DELETE answered with `del`. */
     function oursApi({
       del = () => [200, { ticket: { id: 12, status: 'approved', version: 6 } }],
       ticket = () => [200, { id: 12, status: 'filled', version: 5 }],
-      own = () => true,
       bill = OURS,
     }: Opts = {}): Call[] {
       return mockFetch((method, url) => {
         if (method === 'GET' && url === '/api/invoices/t12') return [200, bill];
         if (method === 'GET' && url === '/api/tickets/12') return ticket();
-        if (method === 'GET' && url === '/api/upkeep/status') return [200, { ownBilling: own() }];
         if (method === 'DELETE' && url === '/api/own-bills/9000010') return del();
         return undefined;
       });
@@ -206,14 +202,6 @@ describe('BillDetail', () => {
       api(BILL);
       show(BILL);
       await screen.findByRole('region', { name: 'Our ticket' });
-      expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
-    });
-
-    it('no Delete bill while own billing is off', async () => {
-      const calls = oursApi({ own: () => false });
-      show(OURS);
-      await screen.findByRole('link', { name: 'Reprint' });
-      await waitFor(() => expect(callsTo(calls, 'GET', '/api/upkeep/status')).toHaveLength(1));
       expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument();
     });
 
@@ -335,18 +323,6 @@ describe('BillDetail', () => {
       expect(onDeleted).not.toHaveBeenCalled();
     });
 
-    it('a 404 because own billing went off: not "deleted", and Delete bill goes', async () => {
-      const user = userEvent.setup();
-      let on = true;
-      oursApi({ del: () => ((on = false), [404, { error: 'not found' }]), own: () => on });
-      show(OURS);
-      const box = await openBox(user);
-      await user.click(within(box).getByRole('button', { name: 'Delete' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument());
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-      expect(screen.queryByText('This bill was deleted.')).not.toBeInTheDocument();
-    });
-
     it('a stale version (409) says so in the box', async () => {
       const user = userEvent.setup();
       oursApi({ del: () => [409, { error: 'changed on another device', ticket: { id: 12, version: 7 } }] });
@@ -364,82 +340,13 @@ describe('BillDetail', () => {
     expect(await screen.findByText('Removed from the old bills')).toBeInTheDocument();
   });
 
-  it('Unlink sends the link version and shows the bill that comes back', async () => {
-    const user = userEvent.setup();
-    const onKeyChange = vi.fn();
-    const calls = api(BILL, () => [200, TICKET_ONLY]);
-    show(BILL, onKeyChange);
-    await user.click(await screen.findByRole('button', { name: 'Unlink' }));
-    await waitFor(() => expect(callsTo(calls, 'POST', '/api/invoices/t12/unlink')).toHaveLength(1));
-    expect(callsTo(calls, 'POST', '/api/invoices/t12/unlink')[0]?.body).toEqual({ version: 3 });
-    await waitFor(() => expect(onKeyChange).toHaveBeenCalledWith('t14'));
-  });
-
-  it('a 409 shows "changed on another device" and fetches the bill again', async () => {
-    const user = userEvent.setup();
-    const calls = api(BILL, () => [409, { error: 'changed on another device' }]);
+  it('no link or unlink buttons', async () => {
+    api(BILL);
     show(BILL);
-    await user.click(await screen.findByRole('button', { name: 'Unlink' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('changed on another device');
-    await waitFor(() => expect(callsTo(calls, 'GET', '/api/invoices/im9000001').length).toBeGreaterThan(1));
-  });
-
-  it('links a ticket by bill number, with null for no link yet', async () => {
-    const user = userEvent.setup();
-    const calls = api(TICKET_ONLY);
-    show(TICKET_ONLY);
-    const box = await screen.findByLabelText('Link by bill number');
-    await user.type(box, '9000009');
-    await user.click(screen.getByRole('button', { name: 'Link bill' }));
-    await waitFor(() => expect(callsTo(calls, 'POST', '/api/invoices/t14/link')).toHaveLength(1));
-    expect(callsTo(calls, 'POST', '/api/invoices/t14/link')[0]?.body).toEqual({ invoice_no: '9000009', version: null });
-  });
-
-  it('refuses a bill number that is not 1 to 7 digits, without asking the server', async () => {
-    const user = userEvent.setup();
-    const calls = api(TICKET_ONLY);
-    show(TICKET_ONLY);
-    await user.type(await screen.findByLabelText('Link by bill number'), '12a');
-    await user.click(screen.getByRole('button', { name: 'Link bill' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('1 to 7 digits');
-    expect(callsTo(calls, 'POST', '/api/invoices/t14/link')).toHaveLength(0);
-  });
-
-  it('types the final bill and posts it to /final', async () => {
-    const user = userEvent.setup();
-    const calls = api(TICKET_ONLY);
-    show(TICKET_ONLY);
-    await user.click(await screen.findByRole('button', { name: 'Type the final bill' }));
-    const form = screen.getByRole('form', { name: 'Type the final bill' });
-    await user.type(within(form).getByLabelText(/Bill number/), '9000010');
-    await user.type(within(form).getByLabelText('Parts'), '120');
-    await user.type(within(form).getByLabelText('Labor'), '90');
-    await user.type(within(form).getByLabelText('Supplies'), '10.50');
-    await user.type(within(form).getByLabelText('Tax'), '7.83');
-    await user.type(within(form).getByLabelText('Total'), '228.33');
-    await user.click(within(form).getByRole('button', { name: 'Save final bill' }));
-    await waitFor(() => expect(callsTo(calls, 'POST', '/api/invoices/t14/final')).toHaveLength(1));
-    expect(callsTo(calls, 'POST', '/api/invoices/t14/final')[0]?.body).toEqual({
-      invoice_no: '9000010',
-      parts: 120,
-      labor: 90,
-      supplies: 10.5,
-      tax: 7.83,
-      total: 228.33,
-      version: null,
-    });
-  });
-
-  it('a typed total that is not the sum is refused before posting', async () => {
-    const user = userEvent.setup();
-    const calls = api(TICKET_ONLY);
-    show(TICKET_ONLY);
-    await user.click(await screen.findByRole('button', { name: 'Type the final bill' }));
-    const form = screen.getByRole('form', { name: 'Type the final bill' });
-    for (const [label, v] of [['Parts', '1'], ['Labor', '2'], ['Supplies', '0'], ['Tax', '0'], ['Total', '4']])
-      await user.type(within(form).getByLabelText(label as string), v as string);
-    await user.click(within(form).getByRole('button', { name: 'Save final bill' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('Total must be parts + labor + supplies + tax ($3.00)');
-    expect(callsTo(calls, 'POST', '/api/invoices/t14/final')).toHaveLength(0);
+    await screen.findByRole('region', { name: 'Our ticket' });
+    expect(screen.getByText(/Linked automatically/)).toBeInTheDocument(); // the old link still shows
+    expect(screen.queryByRole('button', { name: /link/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Link by bill number')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Type the final bill' })).not.toBeInTheDocument();
   });
 });

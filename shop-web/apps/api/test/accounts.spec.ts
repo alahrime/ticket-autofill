@@ -18,7 +18,7 @@ import { runAdminCommand } from '../src/cli';
 import { openDb } from '../src/db';
 import { NotFound } from '../src/errors';
 import { TicketStore } from '../src/store';
-import { tempDir } from './py';
+import { tempDir } from './tmp';
 
 jest.setTimeout(30_000);
 
@@ -703,7 +703,7 @@ describe('admin command', () => {
       };
       expect(await runAdminCommand(['admin', 'Test Boss'], io, path)).toBe(0);
       expect(out.pop()).toBe(
-        'Admin Test Boss is ready; sign in at /admin. A running server keeps its lockout until start-shop.bat restarts it.',
+        'Admin Test Boss is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.',
       );
       expect(await runAdminCommand(['admin', 'Test Boss'], io, path)).toBe(1); // typed twice, not the same
       expect(out.pop()).toMatch(/match/);
@@ -715,7 +715,7 @@ describe('admin command', () => {
       ]);
       expect(out.join('\n')).not.toContain('made-up-pass');
       expect(await runAdminCommand(['admin'], io, path)).toBe(1);
-      expect(out.pop()).toBe('usage: node shop-web/apps/api/dist/main.js [admin <name> | import-invomax]');
+      expect(out.pop()).toBe('usage: node shop-web/apps/api/dist/main.js admin <name>');
       typed.push('short', 'short');
       expect(await runAdminCommand(['admin', 'Test Boss'], io, path)).toBe(1);
       expect(out.pop()).toBe('password must be 10 to 200 characters');

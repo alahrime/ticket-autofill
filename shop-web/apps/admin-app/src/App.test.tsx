@@ -8,7 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('App', () => {
   it('routes /bills to Bill history, with Back to board, New ticket and Bill history in the header', async () => {
-    mockFetch((_m, url) => (url === '/api/needs-bill' ? [200, { tickets: [] }] : [200, { rows: [], total: 0, page: 1, per_page: 50 }]));
+    mockFetch(() => [200, { rows: [], total: 0, page: 1, per_page: 50 }]);
     window.history.replaceState(null, '', '/bills');
     renderWithClient(<App />);
     expect(screen.getByRole('heading', { level: 1, name: 'Bill history' })).toBeInTheDocument();
@@ -20,7 +20,7 @@ describe('App', () => {
 
   it('the menu holds the rest: opens and closes with its button, Escape or a click outside', async () => {
     const user = userEvent.setup();
-    mockFetch((_m, url) => (url === '/api/needs-bill' ? [200, { tickets: [] }] : [200, { rows: [], total: 0, page: 1, per_page: 50 }]));
+    mockFetch(() => [200, { rows: [], total: 0, page: 1, per_page: 50 }]);
     window.history.replaceState(null, '', '/bills');
     renderWithClient(<App />);
     const button = screen.getByRole('button', { name: 'Menu' });

@@ -10,7 +10,7 @@
   "exclude": ["out-tsc", "test-output"],
   "references": [
     {
-      "path": "../../libs/invomax"
+      "path": "../../libs/domain"
     }
   ]
 }

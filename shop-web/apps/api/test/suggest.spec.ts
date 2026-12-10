@@ -5,11 +5,20 @@ import type { DatabaseSync } from 'node:sqlite';
 import { MAX_QTY } from '@shop/domain';
 import { ourSamples, suggest } from '../src/jobs/suggest';
 import { CAR, makeServer, type TestServer } from './helpers';
+import { seedLegacy } from './legacy-seed';
 
 jest.setTimeout(30_000);
 
 const s = (unit: number, date: string, year: number | null, make = 'HONDA', model = 'HR-V') => ({ unit, date, year, make, model });
 const NOW = new Date('2026-11-21T12:00:00');
+/** A v1 link row, straight into the table (no code makes one now): what the suggestions still skip. */
+const finalRow = (db: DatabaseSync, ticket: number, no: string | null, source: 'invomax' | 'none'): void => {
+  db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, ?, '2026-11-21T09:00:00', 'admin#1')").run(
+    ticket,
+    no,
+    source,
+  );
+};
 const HRV = { year: 2019, make: 'HONDA', model: 'HR-V' };
 
 describe('suggest', () => {
@@ -100,9 +109,15 @@ function fill(db: DatabaseSync, id: number, updated: string): void {
 describe('ourSamples and the route', () => {
   let srv: TestServer;
   beforeEach(async () => {
-    srv = await makeServer();
+    srv = await makeServer({ legacy: [] });
   });
   afterEach(() => srv.close());
+
+  /** InvoMax bill 9000001, JANE DOE's, no lines. */
+  const oldBill = (): void =>
+    seedLegacy(srv.config.invomaxDb, [
+      { no: '9000001', date: '2026-10-05', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '', total: 0, lines: [] },
+    ]);
 
   const make = (lines: object[], car: object = {}): number => srv.store.create({ ...CAR, ...car, lines } as never).id;
 
@@ -113,15 +128,9 @@ describe('ourSamples and the route', () => {
     const d = make([{ desc: 'OIL', code: 'OIL', qty: 1, price: 5, labor: 5 }]);
     make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 70, labor: 120 }]); // not filled
     for (const id of [a, b, c, d]) fill(srv.db, id, '2026-10-05T09:00:00');
-    srv.im
-      .prepare(
-        `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-           supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-         VALUES ('9000001', '2026-10-05', '', 'DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', 'XKS4827')`,
-      )
-      .run();
-    srv.deps.links.link(b, '9000001', null, 'admin#1');
-    srv.deps.links.markNone(c, null, 'admin#1');
+    oldBill();
+    finalRow(srv.db, b, '9000001', 'invomax');
+    finalRow(srv.db, c, null, 'none');
     const part = ourSamples(srv.store, srv.deps.links, 'FBP', 'part');
     expect(part.map((x) => x.unit).sort((p, q) => p - q)).toEqual([4000, 6000]);
     const labor = ourSamples(srv.store, srv.deps.links, 'FBP', 'labor');
@@ -181,14 +190,8 @@ describe('ourSamples and the route', () => {
     const id = fillNew(70); // another filled ticket
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(4);
     expect(list).toHaveBeenCalledTimes(2);
-    srv.im
-      .prepare(
-        `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-           supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-         VALUES ('9000001', '2026-10-05', '', 'DOE', 'JANE', 'DOE', '5550100000', 'XKS-4827', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', 'XKS4827')`,
-      )
-      .run();
-    srv.deps.links.link(id, '9000001', null, 'admin#1'); // now its bill carries it
+    oldBill();
+    finalRow(srv.db, id, '9000001', 'invomax'); // now its bill carries it
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(3);
     expect(list).toHaveBeenCalledTimes(3);
     list.mockRestore();

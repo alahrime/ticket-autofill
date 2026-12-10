@@ -15,7 +15,6 @@ import {
 import { errorText, money, when } from '../lib/format';
 import { useQueryState } from '../lib/useQueryState';
 import { BillDetail } from './BillDetail';
-import { NeedsBill } from './NeedsBill';
 
 type Filter = Exclude<keyof ListInvoicesParams, 'page' | 'invoice' | 'order'>;
 
@@ -294,7 +293,6 @@ export function BillHistory() {
       <p className="notice" role="status">
         {flash}
       </p>
-      <NeedsBill onOpen={(key) => open(key)} />
       <section className="search" aria-label="Search">
         <InvoiceSearch query={query} onFind={find} />
         <details className="more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
@@ -343,7 +341,6 @@ export function BillHistory() {
             key={openKey} // another bill: a fresh detail (no open form, typed values or alert from the last one)
             billKey={openKey}
             focus={focusDetail}
-            onKeyChange={(k) => open(k, false)}
             onClose={() => open(null, false)}
             onDeleted={(no) => {
               setFlash(`Bill #${no} deleted. Its ticket is back in Approved.`);

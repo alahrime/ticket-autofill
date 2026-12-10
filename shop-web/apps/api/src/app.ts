@@ -17,7 +17,6 @@ import { ownBillRoutes } from './routes/ownbills';
 import { jobMapRoutes } from './routes/jobmap';
 import { suggestRoutes } from './routes/suggest';
 import { ticketRoutes } from './routes/tickets';
-import { upkeepRoutes } from './routes/upkeep';
 import { userRoutes } from './routes/users';
 
 type Mapped = { status: number; body: Record<string, unknown>; headers?: Record<string, string> } | 'drop';
@@ -90,7 +89,6 @@ export function createApp(deps: Deps): Express {
   app.use(ticketRoutes());
   app.use(catalogRoutes());
   app.use(userRoutes());
-  app.use(upkeepRoutes());
   app.use(billRoutes());
   app.use(ownBillRoutes());
   app.use(jobMapRoutes());

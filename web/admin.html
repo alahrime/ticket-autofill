@@ -61,11 +61,6 @@ a.btn.hero2{min-height:52px;padding:12px 22px;font-size:18px;font-weight:700;bac
 #net{font-size:14px;color:var(--muted)}
 #net.bad{color:var(--danger-text);font-weight:600}
 a.btn{display:inline-flex;align-items:center;box-sizing:border-box;min-height:48px;padding:10px 18px;border-radius:10px;background:var(--raised);border:1px solid var(--border-strong);color:var(--text);text-decoration:none}
-#upkeep{margin-top:24px;padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);font-size:15px;color:var(--muted)}
-#upkeep .bad{color:var(--danger-text);font-weight:600}
-#upkeep .row{display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
-#upkeep .row.btns{gap:12px;margin:0}
-#upkeep a{color:var(--link)}
 main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 .msg{padding:12px 14px;border-radius:10px;margin:0 0 12px;border:1px solid transparent}
 .msg.err{background:var(--danger-bg);color:var(--danger-text);border-color:#6e2b2b}
@@ -201,7 +196,8 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   header{padding:8px 12px;gap:6px 10px}
   header h1{font-size:19px}
   header .tools{flex-basis:100%;flex-wrap:nowrap}
-  header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap}
+  header .tools{gap:6px}
+  header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap;min-width:0;padding:12px 6px;gap:6px}
   header .tools>.menu{flex:none}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
@@ -254,7 +250,6 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 
  <section id="viewBoard">
   <div id="board"></div>
-  <footer id="upkeep" aria-label="Backups and old bills" hidden></footer>
  </section>
 
  <section id="viewTicket" hidden></section>
@@ -359,13 +354,11 @@ const FIELDS = [  // [key, label, extra attributes], in the order the desk types
   ["model", "Model", NAMEISH],
   ["odometer", "Odometer", {inputMode: "numeric"}],
 ];
-const SENDABLE = ["new", "waiting", "working", "review"];  // Send to InvoMax (own billing: Approve & print) is offered from these
-const IMPORT_MS = 300000;  // the first invoice number waits for a full InvoMax import
+const SENDABLE = ["new", "waiting", "working", "review"];  // Approve & print is offered from these
 const TEXTS = [["request", "What the customer wants done"], ["notes", "Notes"]];
 const LABELS = Object.fromEntries([...FIELDS, ...TEXTS, ["mechanic", "Technician"]].map(([k, l]) => [k, l]));
 
 const S = {
-  upkeepBusy: new Set(),
   tickets: [], etag: "", view: "board",
   cur: null,        // the open ticket as the server last sent it
   dirty: false,     // the desk changed something on the open ticket and hasn't saved
@@ -378,7 +371,6 @@ const S = {
   me: null,         // {role, name, id} from /api/me
   users: [],        // from /api/users
   resetting: null,  // the user whose PIN/password the reset box is for
-  ownBilling: false, // /api/upkeep/status says this shop prints its own bills (never on shop.py)
   firstOk: false,   // the first invoice number is confirmed (learned from the server, never assumed)
   bills: new Map(), // ticket id -> our bill's number (made here, or asked of the server)
   billAsked: new Set(), // filled tickets whose bill number was asked (or is being asked) of the server
@@ -681,8 +673,8 @@ function show(view) {
   $("btnUsers").hidden = view !== "board";
   $("btnDeleted").hidden = view !== "board";
   $("btnBoard").hidden = view === "board";
-  $("linkBills").hidden = view !== "board" || !S.upkeepOk;
-  $("linkJobs").hidden = view !== "board" || !S.upkeepOk;
+  $("linkBills").hidden = view !== "board";
+  $("linkJobs").hidden = view !== "board";
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
@@ -866,7 +858,7 @@ function loadTicket(t) {
       el("span", {class: "status " + t.status, text: t.status})) : el("h2", {class: "title", text: "New ticket"}),
     el("div", {class: "meta", text: t.id ? "#" + t.id + (t.created ? " · opened " + age(t.created) + " ago" : "")
       : "Type the customer, the car, the technician and every part and labor charge. " +
-        (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")})));
+        "The bill adds shop supplies and tax."})));
 
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
@@ -924,8 +916,7 @@ function loadTicket(t) {
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
       el("span", {}, "Total (before tax) ", el("b", {id: "tTotal", text: money(tot.total)})),
       el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(tot.deposits)}))),
-    el("div", {class: "meta", text: S.ownBilling || own ? "The bill adds shop supplies and tax, and takes off the deposits."
-                                                        : "The shop PC adds tax; take deposits off its total."})));
+    el("div", {class: "meta", text: "The bill adds shop supplies and tax, and takes off the deposits."})));
 
   if (t.id && (editable(t) || (t.deposits || []).length)) parts.push(depositsBox(t));  // a deposit needs a saved ticket
 
@@ -941,17 +932,15 @@ function loadTicket(t) {
     if (SENDABLE.includes(t.status)) {
       act.append(el("span", {class: "spacer"}),
         t.status === "review" ? el("button", {type: "button", class: "warn", text: "Send back", onclick: sendBack}) : "",
-        S.ownBilling ? el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint})
-                     : el("button", {type: "button", class: "go", text: "Send to billing", onclick: approve}));
+        el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint}));
     }
     if (t.status === "approved") {
-      if (S.ownBilling) act.append(el("span", {class: "spacer"}),
+      act.append(el("span", {class: "spacer"}),
         el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint}));
-      act.append(el("button", {type: "button", class: "go", text: "Mark filled", onclick: markFilled}));
     }
     if (own) act.append(el("button", {type: "button", class: "light", text: "Reprint", onclick: () => reprint(own)}),
                         el("button", {type: "button", class: "warn", text: "Fix bill", onclick: () => openFix(own)}),
-                        S.ownBilling ? el("button", {type: "button", class: "danger", text: "Delete bill", onclick: ev => deleteBillOpen(own, ev)}) : "");
+                        el("button", {type: "button", class: "danger", text: "Delete bill", onclick: ev => deleteBillOpen(own, ev)}));
     // a ticket with our bill is an issued invoice: never deleted (the server refuses it too); Fix bill changes it,
     // and Delete bill removes the bill (the ticket goes back to approved)
     if (t.id && t.status !== "deleted" && !own) act.append(el("button", {type: "button", class: "danger", id: "btnDelete", text: "Delete", onclick: deleteOpen}));
@@ -963,7 +952,7 @@ function loadTicket(t) {
   v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox")) markDirty(); }) : null;  // deposits save on their own
   $("title").textContent = fix ? "Fix bill #" + S.fix.no : t.id ? "Ticket #" + t.id : "New ticket";
   if (ed) recalc();
-  if (S.ownBilling && t.status === "filled" && t.id && !own && !S.billAsked.has(t.id)) askBillOf(t);
+  if (t.status === "filled" && t.id && !own && !S.billAsked.has(t.id)) askBillOf(t);
 }
 
 function fmtCell(v, money2) {
@@ -1623,22 +1612,7 @@ function readyToBill() {
   return true;
 }
 
-async function approve() {  // Send to InvoMax: onto the shop PC's Ready for InvoMax list
-  if (!readyToBill()) return;
-  const t = await move("approved");
-  if (t) { loadTicket(t); flash("Sent to billing. The shop PC adds the tax.", "ok"); }
-}
-
-async function markFilled() {
-  clearTicketErrors();
-  if (entryInTheWay()) return;
-  if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure the bill on the shop PC has the same prices."
-                        : "Mark this ticket as billed on the shop PC?") + " It leaves the board.")) return;
-  const t = await move("filled");
-  if (t) { S.dirty = false; leaveTicket(); flash("Marked filled: " + fullName(t) + ".", "ok"); }
-}
-
-/* ---------- our own bills: Approve & print, the first number, Reprint, Fix bill (own billing on only) ---------- */
+/* ---------- our own bills: Approve & print, the first number, Reprint, Fix bill ---------- */
 
 function printUrl(no) { return "/bills/" + encodeURIComponent(no) + "/print"; }
 
@@ -1701,7 +1675,7 @@ async function reprint(no) {
   if (!showPrint(tab, no)) billFlash("Bill #" + no + ".", no, false);
 }
 
-// The bill the desk shows for ticket t is gone (404: deleted on another device, or own billing turned off)
+// The bill the desk shows for ticket t is gone (404: deleted on another device)
 function billGoneFor(e, t, no) { return e.status === 404 && !!t && !!t.id && S.bills.get(t.id) === no && onTicket(t.id); }
 
 // ... so its buttons go, and the ticket shows as the server has it now (approved, after a delete)
@@ -1774,8 +1748,6 @@ async function deleteBillOpen(no, ev) {
   poll();
 }
 
-function billNote(text) { const s = $("saved"); if (s) s.textContent = text; }
-
 // "First invoice number: N. Use it?" -> the number to use (N or higher), or null. "Use it" opens the print tab.
 let numMin = 0, numTab = null;
 // Where the highest number used came from (GET first-number's `from`), so an odd one is caught before it's used
@@ -1813,24 +1785,18 @@ $("numYes").addEventListener("click", ev => {  // the click (or Enter): the tab 
   numTab = blankTab();
 });
 
-// The first number, confirmed before the first bill: once per click, after the server's InvoMax import (slow).
+// The first number, confirmed before the first bill: once per click.
 // -> {ok, tab}: ok false when it was refused, failed or cancelled (shown); tab: the one "Use it" opened.
-function waiting(on) {  // the slow InvoMax check: buttons off, and the form can't be typed in meanwhile
-  setBusy(on);
-  $("viewTicket").inert = on;
-  billNote(on ? "Checking old bills…" : "");
-}
-
 async function firstNumber(id) {
-  waiting(true);
+  setBusy(true);
   let d;
   try {
-    d = (await api("GET", "/api/own-bills/first-number", undefined, undefined, undefined, IMPORT_MS)).data;
+    d = (await api("GET", "/api/own-bills/first-number")).data;
   } catch (e) {
-    if (onTicket(id) && e.status !== 401) tError(cap(e.message || "Couldn't check the old bills"));
+    if (onTicket(id) && e.status !== 401) tError(cap(e.message || "Couldn't get the first invoice number"));
     return {ok: false};
   } finally {
-    waiting(false);
+    setBusy(false);
   }
   if (!onTicket(id)) return {ok: false};
   if (d.confirmed) { S.firstOk = true; return {ok: true}; }
@@ -1838,9 +1804,9 @@ async function firstNumber(id) {
   const tab = numTab;
   numTab = null;
   if (!no || !onTicket(id)) { closeTab(tab); return {ok: false}; }
-  waiting(true);
+  setBusy(true);
   try {
-    await api("POST", "/api/own-bills/first-number", {invoice_no: no}, undefined, undefined, IMPORT_MS);
+    await api("POST", "/api/own-bills/first-number", {invoice_no: no});
   } catch (e) {
     if (e.status !== 409) {  // 409: confirmed meanwhile on another device; the bill goes on with that
       closeTab(tab);
@@ -1848,7 +1814,7 @@ async function firstNumber(id) {
       return {ok: false};
     }
   } finally {
-    waiting(false);
+    setBusy(false);
   }
   S.firstOk = true;
   if (!onTicket(id)) { closeTab(tab); return {ok: false}; }
@@ -1883,7 +1849,7 @@ async function approvePrint() {
       const f = await firstNumber(id);
       if (!f.ok) return;
       if ("tab" in f) tab = f.tab;
-      if (S.dirty) { tError("The ticket changed while the old bills were checked. Press Approve & print again."); return; }
+      if (S.dirty) { tError("The ticket changed meanwhile. Press Approve & print again."); return; }
     }
     clearTicketErrors();
     let lost = null;  // no reply, or changed meanwhile and now filled: maybe billed after all
@@ -1976,7 +1942,7 @@ async function fixSave() {
 
 function fixFromHash() {  // /admin#fix=<no>: taken once, then the address goes back to /admin
   const m = /^#fix=([0-9]{1,9})$/.exec(location.hash);
-  if (!m || !S.ownBilling) return;
+  if (!m) return;
   history.replaceState(null, "", location.pathname + location.search);
   openFix(m[1]);
 }
@@ -2362,81 +2328,6 @@ async function setActive(u, active) {
   }
 }
 
-/* ---------- backups and InvoMax footer (the TS server only: shop.py has no /api/upkeep) ---------- */
-
-const UPKEEP_MS = 60000;
-const localDay = t => /^\d{4}-\d{2}-\d{2}$/.test(t) ? new Date(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10)) : null;
-function when(t) {  // a date alone shows as a day; a time shows in this browser's local time
-  const day = localDay(t);
-  if (day) return day.toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"});
-  const d = new Date(t);
-  return isNaN(d) ? String(t) : d.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
-}
-
-function renderUpkeep(u) {
-  const b = u.backup || {}, im = u.import || {}, last = im.last;
-  // the bills' own backup, when it is not from the same day as the tickets one (it failed, or is missing)
-  const bills = "invomax" in b && b.invomax !== b.last ? "; old bills backup: " + (b.invomax ? when(b.invomax) : "none yet") : "";
-  const rows = [el("p", {class: "row"},
-    el("span", {class: b.last && !b.stale ? "" : "bad", text: (b.last ? "Last backup: " + when(b.last) : "Last backup: none yet") + bills}),
-    el("span", {class: b.offsite_stale ? "bad" : "",  // red after 7 days, or when the last copy failed
-      text: (b.offsite ? "Copied off this PC: " + when(b.offsite) : "No copy off this PC yet") + (b.offsite_failed ? " (last copy failed)" : "")}),
-    el("span", {text: im.off ? "Old bills import: off" : im.running ? "Old bills: checking…" : last ? "Old bills checked " + when(last.finished) + (last.ok ? "" : " (failed)") : "Old bills not checked yet"}),
-    u.needs_bill > 0 ? el("a", {href: "/bills#needs", text: u.needs_bill + (u.needs_bill === 1 ? " ticket needs a bill" : " tickets need a bill")}) : null)];
-  rows.push(el("p", {class: "row btns"},
-    im.off ? null : el("button", {type: "button", class: "light", id: "btnImport", onclick: e => upkeepPost(e.currentTarget, "/api/upkeep/import", () => "Started: checking old bills now.")}, "Check old bills now"),
-    el("button", {type: "button", class: "light", id: "btnCopy", onclick: e => upkeepPost(e.currentTarget, "/api/upkeep/copy-backups", d => {
-      const c = (d.copies || []).reduce((n, x) => n + (x.copied || 0), 0), k = (d.copies || []).reduce((n, x) => n + (x.skipped || 0), 0);
-      return "Copied " + c + ", skipped " + k + ".";
-    })}, "Copy backups to USB")));
-  $("upkeep").replaceChildren(...rows);
-  for (const id of S.upkeepBusy) if ($(id)) $(id).disabled = true;  // a refresh mid-request keeps its button off
-  $("upkeep").hidden = false;
-}
-
-async function upkeepPost(btn, path, done) {
-  const id = btn.id;
-  S.upkeepBusy.add(id);
-  btn.disabled = true;
-  try {
-    const r = await api("POST", path, {});
-    flash(done(r.data), "ok");
-  } catch (e) {
-    if (e.status !== 401) flash(e.message);
-  } finally {
-    S.upkeepBusy.delete(id);
-    const now = $(id);
-    if (now) now.disabled = false;
-    loadUpkeep();
-  }
-}
-
-async function loadUpkeep() {
-  if (S.upkeepLoading || S.upkeepGone || document.hidden) return;  // a slow request never stacks up another
-  S.upkeepLoading = true;
-  try {
-    const r = await api("GET", "/api/upkeep/status");
-    if (!r.data || !r.data.backup) throw new Http(200, {});
-    S.upkeepOk = true;
-    $("linkBills").hidden = S.view !== "board";
-    $("linkJobs").hidden = S.view !== "board";
-    renderUpkeep(r.data);
-    const own = r.data.ownBilling === true;
-    if (own !== S.ownBilling) {
-      S.ownBilling = own;
-      if (S.view === "ticket" && S.cur && !editingNow()) loadTicket(S.cur);  // its buttons follow the switch
-    }
-    fromHash();
-  } catch (e) {
-    if (e.status === 404) {  // shop.py: no such route; hide it all, say nothing
-      S.upkeepGone = true; S.upkeepOk = false;
-      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true;
-    }  // any other failure: keep what is shown; the next tick tries again
-  } finally {
-    S.upkeepLoading = false;
-  }
-}
-
 /* ---------- start ---------- */
 
 // The ☰ menu: opens under its button; Escape, a click outside it, or picking something closes it
@@ -2460,7 +2351,7 @@ $("resetForm").addEventListener("submit", resetSecret);
 $("btnCancelReset").addEventListener("click", closeReset);
 $("btnDeleted").addEventListener("click", showDeleted);
 for (const e of ["focusin", "input", "change"]) document.addEventListener(e, carField);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); loadUpkeep(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 window.addEventListener("hashchange", fromHash);
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // from the back/forward cache: ask the server again
 
@@ -2471,9 +2362,8 @@ loadMe();
 loadVehicles();
 loadMechanics();
 poll();
-loadUpkeep();
+fromHash();
 setInterval(poll, POLL_MS);
-setInterval(loadUpkeep, UPKEEP_MS);
 setInterval(updateAges, AGE_MS);
 </script>
 </body></html>

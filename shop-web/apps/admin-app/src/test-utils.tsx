@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
-import type { Bill, BillRow, NeedsBill } from '@shop/api-client';
+import type { Bill, BillRow } from '@shop/api-client';
 
 export type Call = { method: string; url: string; body: unknown };
 export type Answer = [number, unknown] | undefined;
@@ -72,19 +72,6 @@ export const BILL: Bill = {
   link: { source: 'invomax', linked_by: 'auto', linked_at: '2026-11-21T09:00:00', version: 3 },
   difference: -60,
   own: null,
-};
-
-export const NEEDS: NeedsBill = {
-  ticket_id: 14,
-  name: 'Jane Testcase',
-  vehicle: '2019 Cadillac XT5',
-  plate: 'XKS-4827',
-  filled: '2026-11-21',
-  subtotal: 150,
-  candidates: [
-    { invoice_no: '9000002', date: '2026-11-19', name: 'JANE DOE', plate: 'XKS-4827', total: 160.5, why: 'plate' },
-    { invoice_no: '9000005', date: '2026-11-10', name: 'JANE DOE', plate: 'XKS-4800', total: 99, why: 'phone' },
-  ],
 };
 
 /** The path and query of a recorded call (fetch gets them relative, as same-origin URLs). */

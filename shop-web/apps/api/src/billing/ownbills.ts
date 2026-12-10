@@ -90,6 +90,8 @@ export const INVOMAX_DAYS = 400;
 export const INVOMAX_OUTLIER = 10_000;
 /** Our numbers continue InvoMax's run: 7 digits, no leading zero. */
 export const OWN_NO = /^[1-9]\d{6}$/;
+/** The first 7-digit number: what a shop with no old bills is proposed. */
+const FIRST_NO = 1_000_000;
 // exactly 7 digits (InvoMax's run; the 8-digit outlier and odd numbers are left out)
 const SEVEN = "'[0-9][0-9][0-9][0-9][0-9][0-9][0-9]'";
 
@@ -233,7 +235,7 @@ export class OwnBills {
    */
   firstNumber(): { confirmed: boolean; proposed: string; from: HighestFrom } {
     const high = this.highestUsed();
-    return { confirmed: this.counter() !== undefined, proposed: String(high.n + 1), from: high.from };
+    return { confirmed: this.counter() !== undefined, proposed: String(Math.max(high.n + 1, FIRST_NO)), from: high.from };
   }
 
   /**

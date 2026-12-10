@@ -12,16 +12,9 @@ export type Config = {
   web: string;
   setup: string;
   log: string;
-  invomaxDir: string; // InvoMax's own folder: only ever read
-  /** false when shop-settings.json has `"invomaxDir": null` (InvoMax retired): no import runs at all. */
-  importInvomax: boolean;
+  /** The old InvoMax bills, read only (nothing writes it any more). */
   invomaxDb: string;
-  importDir: string;
-  backups: string;
-  backupTargets: string[];
   app: string;
-  /** true when shop-settings.json has `"ownBilling": true`: the app prints its own bills (default false). */
-  ownBilling: boolean;
   /** The shop's details for the bill header (`"shop"` in shop-settings.json); all empty until set. */
   shopInfo: ShopInfo;
   /**
@@ -33,10 +26,7 @@ export type Config = {
 
 export type ShopInfo = { name: string; address: string[]; phone: string; hours: string };
 
-/** Where InvoMax keeps its files on the shop PC unless shop-settings.json or INVOMAX_DIR says otherwise. */
-export const DEFAULT_INVOMAX_DIR = String.raw`C:\hunni\files`;
-
-type Settings = { invomaxDir: string | null; backupTargets: string[]; ownBilling: boolean; shopInfo: ShopInfo; technicianNames: string[] };
+type Settings = { shopInfo: ShopInfo; technicianNames: string[] };
 
 /** Shop strings print on every bill: short, one line, no control characters. */
 const SHOP_TEXT_MAX = 80;
@@ -55,20 +45,17 @@ const techName = (x: unknown): string | null => {
 /**
  * shop-settings.json: missing -> defaults; unreadable JSON or not an object -> defaults and one warning (the server
  * still starts). Each key is checked on its own: a bad one falls back to its default and is named in the one
- * warning, the good ones are kept. `"invomaxDir": null` turns the InvoMax import off.
+ * warning, the good ones are kept. Other keys are ignored: a v1 file's `invomaxDir`, `backupTargets` and
+ * `ownBilling` load without a warning (own billing is always on).
  */
 function settings(file: string): Settings {
   const defaults: Settings = {
-    invomaxDir: DEFAULT_INVOMAX_DIR,
-    backupTargets: [],
-    ownBilling: false,
     shopInfo: { name: '', address: [], phone: '', hours: '' },
     technicianNames: [],
   };
   const warn = (bad: string): void =>
     console.warn(
-      `shop-settings.json is not valid (${bad}); using the defaults for it. Expected: invomaxDir: text or null, ` +
-        'backupTargets: list of text, ownBilling: true or false, ' +
+      `shop-settings.json is not valid (${bad}); using the defaults for it. Expected: ` +
         `shop: {name, address (up to ${SHOP_ADDRESS_MAX} lines), phone, hours} (each up to ${SHOP_TEXT_MAX} characters, one line), ` +
         `technicianNames: list of names (each 1-${TECH_NAME_MAX} characters, one line).`,
     );
@@ -84,24 +71,6 @@ function settings(file: string): Settings {
   }
   const bad: string[] = [];
   const out: Settings = { ...defaults };
-
-  const dir = o['invomaxDir'];
-  if (dir === undefined) {
-    // default
-  } else if (dir === null || (typeof dir === 'string' && dir !== '')) out.invomaxDir = dir;
-  else bad.push('invomaxDir');
-
-  const targets = o['backupTargets'];
-  if (targets === undefined) {
-    // default
-  } else if (Array.isArray(targets) && targets.every((x) => typeof x === 'string')) out.backupTargets = targets as string[];
-  else bad.push('backupTargets');
-
-  const own = o['ownBilling'];
-  if (own === undefined) {
-    // default
-  } else if (typeof own === 'boolean') out.ownBilling = own;
-  else bad.push('ownBilling');
 
   const shop = o['shop'];
   if (shop !== undefined) {
@@ -134,17 +103,17 @@ function settings(file: string): Settings {
   return out;
 }
 
-export const HOST = '127.0.0.1'; // this PC only: phones and the iPad come in through the Cloudflare tunnel
+export const HOST = '127.0.0.1'; // loopback only: a reverse proxy in front takes outside requests
 export const PORT = 8081;
 
-/** SHOP_ROOT, else the nearest folder above this file holding shop.py (the repo root). */
-function shopRoot(env: NodeJS.ProcessEnv): string {
+/** SHOP_ROOT, else the nearest folder at or above `start` holding web/admin.html (the repo root). */
+function shopRoot(env: NodeJS.ProcessEnv, start: string): string {
   if (env['SHOP_ROOT']) return resolve(env['SHOP_ROOT']);
-  for (let d = resolve(__dirname); ; d = dirname(d)) {
-    if (existsSync(join(d, 'shop.py'))) return d;
+  for (let d = resolve(start); ; d = dirname(d)) {
+    if (existsSync(join(d, 'web', 'admin.html'))) return d;
     if (dirname(d) === d) break;
   }
-  throw new Error('shop.py not found; set SHOP_ROOT to the folder holding tickets.db');
+  throw new Error('web/admin.html not found; set SHOP_ROOT to the folder holding tickets.db');
 }
 
 function port(text: string | undefined): number {
@@ -155,8 +124,8 @@ function port(text: string | undefined): number {
 }
 
 /** The files in the repo root (tickets.db, parts.csv, vehicles.json, web/, setup_code.txt, shop.log). */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const root = shopRoot(env);
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string = __dirname): Config {
+  const root = shopRoot(env, start);
   const at = (name: string): string => join(root, name);
   const set = settings(at('shop-settings.json'));
   return {
@@ -169,15 +138,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     web: at('web'),
     setup: at('setup_code.txt'),
     log: at('shop.log'),
-    // off (null): the default folder is named but never read, as importOnce refuses first
-    invomaxDir: env['INVOMAX_DIR'] ? resolve(env['INVOMAX_DIR']) : resolve(root, set.invomaxDir ?? DEFAULT_INVOMAX_DIR),
-    importInvomax: Boolean(env['INVOMAX_DIR']) || set.invomaxDir !== null,
     invomaxDb: at('invomax.db'),
-    importDir: at('invomax-import'),
-    backups: at('backups'),
-    backupTargets: set.backupTargets,
     app: join(root, 'shop-web', 'apps', 'admin-app', 'dist'),
-    ownBilling: set.ownBilling,
     shopInfo: set.shopInfo,
     technicianNames: set.technicianNames,
   };

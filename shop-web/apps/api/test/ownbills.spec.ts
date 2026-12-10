@@ -1,17 +1,20 @@
 // Our own bills: the first number, approve, fix and read (billing/ownbills.ts), the invoice_finals CHECK
 // migration, and the /api/own-bills routes. Made-up data only: JANE DOE, (555)010-0000, XKS-4827, 9000001+.
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { billAmounts, Refused, Stale, type Ticket } from '@shop/domain';
 import { OwnBills } from '../src/billing/ownbills';
+import { loadConfig } from '../src/config';
 import { openDb } from '../src/db';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../src/errors';
 import { History } from '../src/history/bills';
 import { LinkStore } from '../src/history/links';
-import { openImDb } from '../src/invomax/imdb';
+import { emptyImDb, openImDb } from '../src/legacy/imdb';
 import { TicketStore } from '../src/store';
 import { ADMIN, makeServer, send, type TestServer } from './helpers';
-import { tempDir } from './py';
+import { seedLegacy } from './legacy-seed';
+import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
 
@@ -44,15 +47,11 @@ let tmp: { dir: string; done: () => void };
 let db: DatabaseSync;
 let im: DatabaseSync;
 let tickets: TicketStore;
-let links: LinkStore;
 let own: OwnBills;
 
+/** An old InvoMax bill of JANE DOE's, $1, into the test's invomax.db (made by the first one). */
 function imBill(no: string, date: string, plate = 'XKS-4827'): void {
-  im.prepare(
-    `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-       supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-     VALUES (?, ?, '', 'JANE DOE', 'JANE', 'DOE', '5550100000', ?, '', 0, 0, 0, 0, 0, 0, 100, 0, 0, '', '', '', '', '', ?)`,
-  ).run(no, date, plate, plate.replace(/[^A-Z0-9]/gi, '').toUpperCase());
+  seedLegacy(join(tmp.dir, 'invomax.db'), [{ no, date, name: 'JANE DOE', phone: '5550100000', plate, vehicle: '', total: 100, lines: [] }]);
 }
 
 const ticket = (extra: Record<string, unknown> = {}): number => tickets.create({ ...JANE, ...extra }).id;
@@ -66,6 +65,12 @@ const stored = (id: number): Ticket => there(tickets.get(id));
 const finals = (): Record<string, unknown>[] => db.prepare('SELECT * FROM invoice_finals ORDER BY ticket_id').all() as never;
 const revisions = (): { invoice_no: string; revision: number; snapshot: string; at: string; by: string }[] =>
   db.prepare('SELECT * FROM own_bill_revisions ORDER BY invoice_no, revision').all() as never;
+/** A v1 typed final (no code writes one now), straight into the table: what OwnBills still has to read. */
+const typed = (ticketId: number, no: string): void => {
+  db.prepare(
+    "INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total) VALUES (?, ?, 'typed', '2026-11-20T10:00:00', 'admin#1', 0, 0, 0, 0, 0)",
+  ).run(ticketId, no);
+};
 const counter = (): { next_no: number } | undefined => db.prepare('SELECT next_no FROM own_bill_counter').get() as never;
 
 /** Writes the ticket's stored JSON as given (damaged data the normal save would never write). */
@@ -79,12 +84,11 @@ function rawData(id: number, change: (d: Record<string, unknown>) => void): void
 beforeEach(() => {
   tmp = tempDir();
   db = openDb(join(tmp.dir, 'tickets.db'));
-  im = openImDb(join(tmp.dir, 'invomax.db'));
-  tickets = new TicketStore(db);
-  links = new LinkStore(db, im);
-  own = new OwnBills(db, im, SHOP, () => NOW);
   for (let n = 9000001; n <= 9000005; n++) imBill(String(n), '2026-11-20');
   imBill('48888884', '2026-11-21'); // the outlier: 8 digits
+  im = openImDb(join(tmp.dir, 'invomax.db'));
+  tickets = new TicketStore(db);
+  own = new OwnBills(db, im, SHOP, () => NOW);
 });
 
 afterEach(() => {
@@ -109,13 +113,17 @@ describe('the first number', () => {
     expect(own.firstNumber()).toMatchObject({ proposed: '9010005', from: { source: 'invomax', invoice_no: '9010004' } });
   });
 
-  it('is 1 with nothing used at all, and says so', () => {
-    im.exec('DELETE FROM im_invoices');
-    expect(own.firstNumber()).toEqual({
-      confirmed: false,
-      proposed: '1',
-      from: { source: 'none', invoice_no: null, date: null, ticket_id: null },
-    });
+  it('is 1000000 (the first 7-digit number) with nothing used at all, and says so', () => {
+    const none = emptyImDb(); // a shop with no invomax.db
+    try {
+      expect(new OwnBills(db, none, SHOP, () => NOW).firstNumber()).toEqual({
+        confirmed: false,
+        proposed: '1000000',
+        from: { source: 'none', invoice_no: null, date: null, ticket_id: null },
+      });
+    } finally {
+      none.close();
+    }
   });
 
   it('is confirmed once, never at or below the highest used', () => {
@@ -132,7 +140,7 @@ describe('the first number', () => {
   it('counts typed finals (and ours), not InvoMax links, among the numbers used', () => {
     const id = ticket();
     tickets.save({ ...stored(id), status: 'filled' }, 1);
-    links.typedFinal(id, { invoice_no: '9000007', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
+    typed(id, '9000007');
     expect(own.firstNumber()).toMatchObject({
       proposed: '9000008',
       from: { source: 'typed', invoice_no: '9000007', date: null, ticket_id: id },
@@ -212,23 +220,11 @@ describe('approve', () => {
     expect(own.approve(id, 2, BY, NOW).invoice_no).toBe('9000010');
   });
 
-  it('after the confirm, a typed final at or above the next number is refused (409): InvoMax makes no new bills', () => {
-    const other = ticket();
-    tickets.save({ ...stored(other), status: 'filled' }, 1);
-    const typed = (no: string): void =>
-      links.typedFinal(other, { invoice_no: no, parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
-    for (const no of ['9000010', '9000020', '9999999']) expect(() => typed(no)).toThrow(Refused);
-    expect(() => typed('9000010')).toThrow(/9000010/);
-    expect(finals()).toEqual([]);
-    typed('9000009'); // below: an old InvoMax bill typed late
-    expect(own.approve(ticket(), 1, BY, NOW).invoice_no).toBe('9000010');
-  });
-
   it('before the confirm, a typed final of any number is taken as it is', () => {
     db.exec('DELETE FROM own_bill_counter');
     const other = ticket();
     tickets.save({ ...stored(other), status: 'filled' }, 1);
-    links.typedFinal(other, { invoice_no: '9000020', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
+    typed(other, '9000020');
     expect(own.firstNumber()).toMatchObject({ proposed: '9000021', from: { source: 'typed', ticket_id: other } });
   });
 
@@ -287,25 +283,6 @@ describe('approve', () => {
     }
   });
 
-  it('autoLink leaves a ticket we billed alone', () => {
-    const id = ticket();
-    own.approve(id, 1, BY, NOW);
-    imBill('9000006', '2026-11-23'); // same plate, same day: would auto-link an InvoMax-billed ticket
-    expect(links.autoLink(NOW)).toBe(0);
-    expect(finals()).toMatchObject([{ ticket_id: id, invoice_no: '9000010', source: 'ours' }]);
-    expect(links.needsBill().map((n) => n.ticket_id)).not.toContain(id);
-  });
-
-  it("Bill history's link, unlink, none and typed final refuse our own bill", () => {
-    const id = ticket();
-    own.approve(id, 1, BY, NOW);
-    const v = there(links.final(id)).version;
-    expect(() => links.unlink(id, v, BY)).toThrow(Refused);
-    expect(() => links.markNone(id, v, BY)).toThrow(Refused);
-    expect(() => links.link(id, '9000001', v, BY)).toThrow(Refused);
-    expect(() => links.typedFinal(id, { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, v, BY)).toThrow(Refused);
-    expect(finals()).toMatchObject([{ ticket_id: id, invoice_no: '9000010', source: 'ours' }]);
-  });
 });
 
 describe('fix', () => {
@@ -457,7 +434,6 @@ describe('delete', () => {
     } finally {
       h.close();
     }
-    expect(links.needsBill().map((n) => n.ticket_id)).not.toContain(id);
   });
 
   it('a deleted newest number is never issued again, even with the counter set back', () => {
@@ -527,21 +503,6 @@ describe('delete', () => {
     expect(own.remove('9000010', 2, ` ${'x'.repeat(200)} `, BY, NOW).status).toBe('approved');
   });
 
-  it("a deleted number can't be typed back as a final (409)", () => {
-    own.approve(ticket(), 1, BY, NOW);
-    own.remove('9000010', 2, '', BY, NOW);
-    own.approve(ticket(), 1, BY, NOW); // 9000011: the counter is past the deleted number now
-    const f = ticket();
-    tickets.save({ ...stored(f), status: 'filled' }, 1);
-    const typed = (no: string): void =>
-      links.typedFinal(f, { invoice_no: no, parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
-    expect(() => typed('9000010')).toThrow(Refused);
-    expect(() => typed(' 9000010 ')).toThrow("#9000010 was one of our bills, deleted; it can't be used again");
-    expect(links.final(f)).toBeNull();
-    typed('9000009'); // any other old number still types in
-    expect(links.final(f)?.invoice_no).toBe('9000009');
-  });
-
   it("refuses (409) unless the bill's ticket is filled, changing nothing", () => {
     const id = ticket();
     own.approve(id, 1, BY, NOW);
@@ -568,7 +529,7 @@ describe('delete', () => {
   it('refuses a number that is not ours: a typed final, an InvoMax bill, an unknown one (404)', () => {
     const f = ticket();
     tickets.save({ ...stored(f), status: 'filled' }, 1);
-    links.typedFinal(f, { invoice_no: '9000009', parts: 0, labor: 0, supplies: 0, tax: 0, total: 0 }, null, BY);
+    typed(f, '9000009');
     expect(() => own.remove('9000009', 2, '', BY, NOW)).toThrow(NotFound);
     expect(() => own.remove('9000001', 1, '', BY, NOW)).toThrow(NotFound);
     expect(() => own.remove('9000099', 1, '', BY, NOW)).toThrow(NotFound);
@@ -596,8 +557,8 @@ describe('the invoice_finals CHECK migration', () => {
     old.close();
     const tdb = openDb(file);
     try {
-      new LinkStore(tdb, im);
-      new LinkStore(tdb, im); // a second open changes nothing
+      new LinkStore(tdb);
+      new LinkStore(tdb); // a second open changes nothing
       expect(tdb.prepare('SELECT * FROM invoice_finals').all()).toEqual([
         {
           ticket_id: 7, invoice_no: '9000003', source: 'typed', linked_at: '2026-11-20T10:00:00', linked_by: 'admin#1',
@@ -622,7 +583,7 @@ describe('the invoice_finals CHECK migration', () => {
 describe('the /api/own-bills routes', () => {
   let s: TestServer;
   beforeEach(async () => {
-    s = await makeServer();
+    s = await makeServer({ legacy: [] });
   });
   afterEach(() => s.close());
 
@@ -633,14 +594,16 @@ describe('the /api/own-bills routes', () => {
     const t = (await s.call('/api/tickets', { ...JANE, ...extra }, a)).body as J;
     return { a, id: t.id as number };
   };
-  const on = (importing = false): void => {
-    s.config.ownBilling = true;
-    s.config.importInvomax = importing;
-  };
+  it('own-bill routes answer with no ownBilling setting', async () => {
+    writeFileSync(join(s.config.root, 'shop-settings.json'), '{}');
+    Object.assign(s.config, loadConfig({ SHOP_ROOT: s.config.root, SHOP_PORT: '0' }));
+    const a = await s.admin();
+    const r = await s.call('/api/own-bills/first-number', undefined, a);
+    expect(r.status).toBe(200);
+  });
 
-  it('are 404 while ownBilling is off (401 signed out)', async () => {
-    const { a, id } = await desk();
-    expect(s.config.ownBilling).toBe(false);
+  it('are 401 signed out', async () => {
+    const { id } = await desk();
     const asked: Array<[string, unknown]> = [
       ['/api/own-bills/first-number', undefined],
       ['/api/own-bills/first-number', { invoice_no: '9000010' }],
@@ -649,14 +612,10 @@ describe('the /api/own-bills routes', () => {
       ['/api/own-bills/9000010/fix', { version: 1, fields: {} }],
       [`/api/own-bills/by-ticket/${id}`, undefined],
     ];
-    for (const [path, body] of asked) {
-      expect([path, (await s.call(path, body, a)).status]).toEqual([path, 404]);
-      expect([path, (await s.call(path, body)).status]).toEqual([path, 401]);
-    }
+    for (const [path, body] of asked) expect([path, (await s.call(path, body)).status]).toEqual([path, 401]);
   });
 
   it('are the admin\'s: 403 for a mechanic', async () => {
-    on();
     const m = await s.tech('Al Fixit');
     expect((await s.call('/api/own-bills/first-number', undefined, m)).status).toBe(403);
     expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, m)).status).toBe(403);
@@ -667,7 +626,6 @@ describe('the /api/own-bills routes', () => {
   });
 
   it("by-ticket: a ticket's own bill number (200), else 404", async () => {
-    on();
     const { a, id } = await desk();
     expect((await s.call(`/api/own-bills/by-ticket/${id}`, undefined, a)).status).toBe(404); // not billed yet
     await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a);
@@ -680,33 +638,19 @@ describe('the /api/own-bills routes', () => {
     const other = await desk();
     await s.call(`/api/tickets/${other.id}/move`, { version: 1, to: 'approved' }, a);
     expect((await s.call(`/api/tickets/${other.id}/move`, { version: 2, to: 'filled' }, a)).status).toBe(200);
-    s.deps.links.markNone(other.id, null, BY);
+    s.db
+      .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, NULL, 'none', '2026-11-21T09:00:00', 'admin#1')")
+      .run(other.id);
     expect((await s.call(`/api/own-bills/by-ticket/${other.id}`, undefined, a)).status).toBe(404);
   });
 
-  it('a failed InvoMax import numbers nothing (503)', async () => {
-    on(true); // the temp InvoMax folder is empty: the import fails
-    const a = await s.admin();
-    const g = await s.call('/api/own-bills/first-number', undefined, a);
-    expect([g.status, (g.body as J).error]).toEqual([503, "couldn't read the old bills; try again in a minute"]); // shown on the desk: no program named
-    const p = await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a);
-    expect(p.status).toBe(503);
-    expect(s.deps.ownBills.firstNumber().confirmed).toBe(false);
-  });
-
-  it('runs the import before proposing and before confirming; once confirmed, GET only reports', async () => {
-    on(true);
-    let imports = 0;
-    let next = 9000007;
-    s.nightly.importWait = async () => {
-      imports++;
-      s.im.prepare(
-        `INSERT INTO im_invoices (invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts, labor,
-           supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at, gone_at, plate_norm)
-         VALUES (?, date('now', 'localtime'), '', 'JANE DOE', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', '', '', '')`,
-      ).run(String(next++)); // a bill InvoMax made this morning
-      return 'ok';
+  it('proposes above the old bills, refuses a number at or below them; once confirmed, GET only reports', async () => {
+    const oldBill = (no: string): void => {
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      seedLegacy(s.config.invomaxDb, [{ no, date: today, name: 'JANE DOE', phone: '', plate: '', vehicle: '', total: 0, lines: [] }]);
     };
+    oldBill('9000007');
     const a = await s.admin();
     const g = await s.call('/api/own-bills/first-number', undefined, a);
     expect([g.status, g.body]).toEqual([
@@ -714,20 +658,26 @@ describe('the /api/own-bills routes', () => {
       { confirmed: false, proposed: '9000008', from: { source: 'invomax', invoice_no: '9000007', date: (g.body as J).from?.date, ticket_id: null } },
     ]);
     expect((g.body as J).from.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    // meanwhile InvoMax made 9000008 too: the POST's own import sees it
+    oldBill('9000008'); // an old bill at the proposed number: the POST sees it
     const low = await s.call('/api/own-bills/first-number', { invoice_no: '9000008' }, a);
     expect(low.status).toBe(400);
     expect((await s.call('/api/own-bills/first-number', { invoice_no: 'abc' }, a)).status).toBe(400);
     const ok = await s.call('/api/own-bills/first-number', { invoice_no: '9000020' }, a);
     expect(ok.status).toBe(204);
-    const done = imports;
     expect((await s.call('/api/own-bills/first-number', undefined, a)).body).toMatchObject({ confirmed: true, proposed: '9000020' });
     expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000030' }, a)).status).toBe(409);
-    expect(imports).toBe(done);
+  });
+
+  it('a new shop (no old bills): the proposed first number is accepted by the confirm route', async () => {
+    const a = await s.admin();
+    const g = await s.call('/api/own-bills/first-number', undefined, a);
+    expect(g.body).toMatchObject({ confirmed: false, proposed: '1000000', from: { source: 'none' } });
+    const ok = await s.call('/api/own-bills/first-number', { invoice_no: (g.body as J).proposed }, a);
+    expect(ok.status).toBe(204);
+    expect((await s.call('/api/own-bills/first-number', undefined, a)).body).toMatchObject({ confirmed: true, proposed: '1000000' });
   });
 
   it('bill: 428 before the confirm, 400 without a mechanic, 201 in dollars, then 409 with its number', async () => {
-    on();
     const { a, id } = await desk();
     const early = await s.call(`/api/tickets/${id}/bill`, { version: 1 }, a);
     expect(early.status).toBe(428);
@@ -764,22 +714,7 @@ describe('the /api/own-bills routes', () => {
     expect([stale.status, (stale.body as J).ticket?.version]).toEqual([409, 2]);
   });
 
-  it('a typed final at or above our next number is 409, with a plain message', async () => {
-    on();
-    const { a, id } = await desk();
-    await s.call(`/api/tickets/${id}/move`, { version: 1, to: 'approved' }, a);
-    await s.call(`/api/tickets/${id}/move`, { version: 2, to: 'filled' }, a);
-    expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a)).status).toBe(204);
-    const money = { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null };
-    const high = await s.call(`/api/invoices/t${id}/final`, { ...money, invoice_no: '9000010' }, a);
-    expect(high.status).toBe(409);
-    expect((high.body as J).error).toMatch(/9000010/);
-    expect((high.body as J).error).toContain("can't be an old bill"); // shown on the page: no program named
-    expect((await s.call(`/api/invoices/t${id}/final`, { ...money, invoice_no: '9000009' }, a)).status).toBe(200);
-  });
-
   it("a ticket with our bill can't be deleted (409), for the admin or its mechanic", async () => {
-    on();
     const { a, id } = await desk();
     await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a);
     expect((await s.call(`/api/tickets/${id}/bill`, { version: 1 }, a)).status).toBe(201);
@@ -787,15 +722,12 @@ describe('the /api/own-bills routes', () => {
     expect(del.status).toBe(409);
     expect((del.body as J).error).toMatch(/#9000010.*Fix bill/);
     expect((del.body as J).ticket).toMatchObject({ id, status: 'filled', version: 2 });
-    s.config.ownBilling = false; // the bill stays an issued invoice even with own billing off
-    expect((await s.call(`/api/tickets/${id}/delete`, { version: 2 }, a)).status).toBe(409);
     expect(s.deps.store.get(id)?.status).toBe('filled');
     const other = await desk(); // a ticket with no bill of ours still deletes
     expect((await s.call(`/api/tickets/${other.id}/delete`, { version: 1 }, a)).status).toBe(200);
   });
 
   it('read and fix: the latest revision in dollars, its list, then a fix under the same number', async () => {
-    on();
     const { a, id } = await desk();
     await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, a);
     const bill = (await s.call(`/api/tickets/${id}/bill`, { version: 1 }, a)).body as J;
@@ -846,7 +778,6 @@ describe('the /api/own-bills routes', () => {
     };
     /** Own billing on, the first number confirmed, one ticket billed as 9000010 (its version now 2). */
     const billed = async (): Promise<{ a: string; id: number }> => {
-      on();
       const d = await desk();
       expect((await s.call('/api/own-bills/first-number', { invoice_no: '9000010' }, d.a)).status).toBe(204);
       expect((await s.call(`/api/tickets/${d.id}/bill`, { version: 1 }, d.a)).status).toBe(201);
@@ -928,17 +859,6 @@ describe('the /api/own-bills routes', () => {
       expect(((await s.call('/api/own-bills/deleted', undefined, a)).body as J).deletions[0].reason).toBe('');
     });
 
-    it("a deleted number can't be typed back as a final (409)", async () => {
-      const { a } = await billed();
-      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(200);
-      const other = await desk();
-      await s.call(`/api/tickets/${other.id}/move`, { version: 1, to: 'approved' }, a);
-      await s.call(`/api/tickets/${other.id}/move`, { version: 2, to: 'filled' }, a);
-      const money = { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null };
-      const r = await s.call(`/api/invoices/t${other.id}/final`, { ...money, invoice_no: '9000010' }, a);
-      expect([r.status, (r.body as J).error]).toEqual([409, "#9000010 was one of our bills, deleted; it can't be used again"]);
-    });
-
     it('a stale version changes nothing (409 with the ticket)', async () => {
       const { a, id } = await billed();
       const r = await del('/api/own-bills/9000010', { version: 1 }, a);
@@ -958,24 +878,20 @@ describe('the /api/own-bills routes', () => {
       expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 1 });
     });
 
-    it('refusals: 404 while off, 401 signed out, 403 for a mechanic, 404 for a number not ours', async () => {
+    it('refusals: 401 signed out, 403 for a mechanic, 404 for a number not ours', async () => {
       const { a, id } = await billed();
       const m = await s.tech('Al Fixit');
       expect((await del('/api/own-bills/9000010', { version: 2 }, m)).status).toBe(403);
       expect((await s.call('/api/own-bills/deleted', undefined, m)).status).toBe(403);
       expect((await del('/api/own-bills/9000010', { version: 2 })).status).toBe(401);
       expect((await s.call('/api/own-bills/deleted')).status).toBe(401);
-      s.config.ownBilling = false;
-      expect((await del('/api/own-bills/9000010', { version: 2 }, a)).status).toBe(404);
-      expect((await s.call('/api/own-bills/deleted', undefined, a)).status).toBe(404);
-      expect((await del('/api/own-bills/9000010', { version: 2 })).status).toBe(401);
-      s.config.ownBilling = true;
       // a typed final's number
       const other = await desk();
       await s.call(`/api/tickets/${other.id}/move`, { version: 1, to: 'approved' }, a);
       await s.call(`/api/tickets/${other.id}/move`, { version: 2, to: 'filled' }, a);
-      const money = { parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, version: null };
-      expect((await s.call(`/api/invoices/t${other.id}/final`, { ...money, invoice_no: '9000009' }, a)).status).toBe(200);
+      s.db
+        .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total) VALUES (?, '9000009', 'typed', '2026-11-20T10:00:00', 'admin#1', 0, 0, 0, 0, 0)")
+        .run(other.id);
       expect((await del('/api/own-bills/9000009', { version: 3 }, a)).status).toBe(404);
       expect((await del('/api/own-bills/9000099', { version: 2 }, a)).status).toBe(404);
       expect((await del('/api/own-bills/abc', { version: 2 }, a)).status).toBe(404);

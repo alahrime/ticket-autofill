@@ -1,14 +1,14 @@
-// Bill history: our filled tickets and InvoMax's bills, side by side. Reads tickets.db on its own read-only
-// connection with invomax.db attached read-only as `im`; each call is one read transaction, so it sees one
-// snapshot of both even while the import rewrites bills (invomax.db is WAL). Money out is in dollars.
+// Bill history: our filled tickets and InvoMax's old bills, side by side. Reads tickets.db on its own read-only
+// connection with invomax.db attached read-only as `im` (with no invomax.db, empty TEMP tables of the same names
+// stand in: no old bills, and no file made). The old-bill tables are named unqualified, so either is found; each
+// call is one read transaction, so it sees one snapshot of both. Money out is in dollars.
 import { existsSync } from 'node:fs';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { type Line, type Ticket, totals } from '@shop/domain';
-import { normalPlate, phoneDigits } from '@shop/invomax';
+import { type Line, normalPlate, phoneDigits, type Ticket, totals } from '@shop/domain';
 import type { BillSnapshot, OwnBills } from '../billing/ownbills';
-import { openImDb } from '../invomax/imdb';
+import { imSchema } from '../legacy/imdb';
 import { TicketStore } from '../store';
 
 export const PER_PAGE = 50;
@@ -203,7 +203,7 @@ function rowsSql(w: Where): string {
       i.total AS total,
       CASE WHEN t.id IS NULL OR t.plate = '' THEN i.plate_norm ELSE plate_norm(t.plate) END AS pn,
       coalesce(t.vin, '') AS vin, i.invoice_no AS im_no
-    FROM im.im_invoices i
+    FROM im_invoices i
     LEFT JOIN main.invoice_finals f ON f.invoice_no = i.invoice_no AND f.source = 'invomax'
     LEFT JOIN t ON t.id = f.ticket_id
     WHERE 1${and(w.im)}
@@ -212,7 +212,7 @@ function rowsSql(w: Where): string {
       CASE WHEN f.source IN ('typed', 'ours') THEN f.total END, plate_norm(t.plate), t.vin, NULL
     FROM t LEFT JOIN main.invoice_finals f ON f.ticket_id = t.id
     WHERE (f.ticket_id IS NULL OR f.source <> 'invomax'
-      OR NOT EXISTS (SELECT 1 FROM im.im_invoices x WHERE x.invoice_no = f.invoice_no))${and(w.t)}
+      OR NOT EXISTS (SELECT 1 FROM im_invoices x WHERE x.invoice_no = f.invoice_no))${and(w.t)}
   )`;
 }
 
@@ -241,7 +241,8 @@ export class History {
   private readonly tickets: TicketStore;
 
   /**
-   * tickets.db must exist (with invoice_finals: LinkStore makes it); an empty invomax.db is made if missing.
+   * tickets.db must exist (with invoice_finals: LinkStore makes it). invomax.db is only read, and never made: a
+   * missing one is no old bills.
    * `own` gives the lines and revisions of our own bills.
    */
   constructor(
@@ -249,11 +250,11 @@ export class History {
     invomaxDb: string,
     private readonly own: OwnBills,
   ) {
-    if (!existsSync(invomaxDb)) openImDb(invomaxDb).close();
     this.db = new DatabaseSync(ticketsDb, { readOnly: true });
     try {
       this.db.exec('PRAGMA busy_timeout = 5000');
-      this.db.prepare('ATTACH DATABASE ? AS im').run(`${pathToFileURL(invomaxDb).href}?mode=ro`);
+      if (existsSync(invomaxDb)) this.db.prepare('ATTACH DATABASE ? AS im').run(`${pathToFileURL(invomaxDb).href}?mode=ro`);
+      else this.db.exec(imSchema('temp')); // TEMP is this connection's own, in memory: tickets.db stays read-only
       this.db.function('digits', { deterministic: true }, (s) => phoneDigits(String(s ?? '')));
       this.db.function('plate_norm', { deterministic: true }, (s) => normalPlate(String(s ?? '')));
     } catch (e) {
@@ -330,20 +331,12 @@ export class History {
     });
   }
 
-  /** The newest import, or null before any. */
-  lastImport(): { finished: string; ok: boolean; invoices: number } | null {
-    const r = this.db.prepare('SELECT finished, ok, invoices FROM im.im_imports ORDER BY id DESC LIMIT 1').get() as
-      | { finished: string; ok: number; invoices: number }
-      | undefined;
-    return r ? { finished: r.finished, ok: r.ok === 1, invoices: r.invoices } : null;
-  }
-
   private invoice(no: string): ImInvoice | null {
     return (
       (this.db
         .prepare(
           `SELECT invoice_no, "date" AS date, name, "first" AS first, "last" AS last, phone, plate, parts, labor, supplies,
-             discount, deposit, tax, total, balance, gone_at FROM im.im_invoices WHERE invoice_no = ?`,
+             discount, deposit, tax, total, balance, gone_at FROM im_invoices WHERE invoice_no = ?`,
         )
         .get(no) as ImInvoice | undefined) ?? null
     );
@@ -363,7 +356,7 @@ export class History {
 
   private lines(no: string): ImLineOut[] {
     const rows = this.db
-      .prepare('SELECT code, description, kind, qty, unit, amount FROM im.im_lines WHERE invoice_no = ? ORDER BY line_no')
+      .prepare('SELECT code, description, kind, qty, unit, amount FROM im_lines WHERE invoice_no = ? ORDER BY line_no')
       .all(no) as ImLineOut[];
     return rows.map((l) => ({ code: l.code, description: l.description, kind: l.kind, qty: l.qty, unit: dollars(l.unit), amount: dollars(l.amount) }));
   }
@@ -490,7 +483,7 @@ export class History {
 
   private firstVehicle(no: string): string {
     const r = this.db
-      .prepare("SELECT vehicle FROM im.im_lines WHERE invoice_no = ? AND vehicle <> '' ORDER BY line_no LIMIT 1")
+      .prepare("SELECT vehicle FROM im_lines WHERE invoice_no = ? AND vehicle <> '' ORDER BY line_no LIMIT 1")
       .get(no) as { vehicle: string } | undefined;
     return (r?.vehicle ?? '').trim();
   }
