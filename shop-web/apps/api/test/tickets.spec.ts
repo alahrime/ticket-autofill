@@ -963,6 +963,24 @@ describe('NUL in ticket text (Postgres text and jsonb cannot hold U+0000)', () =
   });
 });
 
+describe('unpaired surrogates in ticket text (jsonb cannot hold one)', () => {
+  const REFUSED = [400, { error: "text can't hold an unpaired surrogate" }];
+
+  it('a create or a save carrying a lone surrogate is 400 and stores nothing', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    // raw JSON escapes: JSON.parse turns them into lone UTF-16 surrogates
+    expect(await call('/api/tickets', JSON.stringify({ ...CAR }).replace('}', ',"notes":"a\\ud800"}'), a)).toEqual(REFUSED);
+    expect(await call('/api/tickets', JSON.stringify({ ...CAR }).replace('}', ',"lines":[{"desc":"x\\udc00","labor":1}]}'), a)).toEqual(REFUSED);
+    expect(await s.tickets.list()).toEqual([]);
+    const t = (await call('/api/tickets', { ...CAR, notes: 'pair \u{1F697} ok' }, a))[1]; // a well-formed pair is fine
+    expect([t.id, t.notes]).toEqual([1, 'pair \u{1F697} ok']);
+    const before = await s.tickets.data(1);
+    expect(await call('/api/tickets/1', '{"version": 1, "notes": "b\\udfff"}', a)).toEqual(REFUSED);
+    expect(await s.tickets.data(1)).toEqual(before);
+  });
+});
+
 describe('JSON bodies on POST /api/tickets', () => {
   beforeEach(async () => {
     s = await makeServer();

@@ -185,6 +185,16 @@ describe('TicketStore', () => {
     expect(await s.get(1)).toEqual(t);
   });
 
+  it('refuses an unpaired surrogate in any string, keys included, at any depth: BadInput, nothing stored', async () => {
+    const refused = new BadInput("text can't hold an unpaired surrogate");
+    expect(await thrown(() => s.create({ ...DESK, notes: 'a\ud800' }))).toEqual(refused);
+    const t = await s.create(DESK);
+    expect(t.id).toBe(1);
+    for (const bad of [{ zz: { deep: ['ok', 'x\udc00y'] } }, { 'k\ud83d': 1 }, { notes: '\ud83d\ude97 then \ude97' }])
+      expect(await thrown(() => s.save({ ...t, ...bad } as Ticket, 1))).toEqual(refused);
+    expect(await s.get(1)).toEqual(t);
+  });
+
   it('two shops create tickets at once: each gets 1..20 with no gaps or repeats', async () => {
     const other = await pg.shop();
     const t = shopTickets(pg.db, other, store);
