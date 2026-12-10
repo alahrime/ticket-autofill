@@ -44,6 +44,30 @@ test('a throw inside withShop rolls everything back', async () => {
   expect(rows).toEqual([]);
 });
 
+test('a failed statement caught inside withShop or platform still fails the call, and nothing is kept', async () => {
+  const shop = await t.shop();
+  const insert = `INSERT INTO tickets (shop_id, id, status, data, updated) VALUES ($1, 7, 'open', '{}', '2026-12-10T09:00:00')`;
+  await expect(
+    t.db.withShop(shop, async (q) => {
+      await q.run(insert, [shop]);
+      await q.run(insert, [shop]).catch(() => 0); // duplicate key, swallowed: the transaction is aborted
+      return 'ok';
+    }),
+  ).rejects.toThrow(/rolled back/);
+  expect(await t.db.withShop(shop, (q) => q.rows('SELECT id FROM tickets'))).toEqual([]);
+
+  const token = `tok-${shop}`;
+  const session = `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, 'admin', 0, 0)`;
+  await expect(
+    t.db.platform(async (q) => {
+      await q.run(session, [token, shop]);
+      await q.run(session, [token, shop]).catch(() => 0);
+      return 'ok';
+    }),
+  ).rejects.toThrow(/rolled back/);
+  expect(await t.db.platform((q) => q.rows('SELECT token_hash FROM sessions WHERE token_hash = $1', [token]))).toEqual([]);
+});
+
 test('migrate is idempotent', async () => {
   expect(await migrate(t.ownerUrl)).toEqual([]);
 });

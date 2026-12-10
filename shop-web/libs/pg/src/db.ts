@@ -51,7 +51,11 @@ export class Db {
       await client.query('BEGIN');
       if (shop !== null) await client.query("SELECT set_config('app.shop_id', $1, true)", [shop]);
       const out = await fn(executor(client));
-      await client.query('COMMIT');
+      // A statement failed earlier and fn caught it: the transaction is aborted, and Postgres answers COMMIT with
+      // ROLLBACK, raising nothing. Nothing was kept, so the call must not look like it succeeded.
+      if ((await client.query('COMMIT')).command === 'ROLLBACK') {
+        throw new Error('transaction rolled back: a statement in it failed');
+      }
       return out;
     } catch (e) {
       try {
