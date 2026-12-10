@@ -60,12 +60,14 @@ const EXPECT: Record<string, number> = {
 };
 
 /** Ticket 2 filled on 2026-11-20 with Jane Testcase's phone, and InvoMax bill 9000001 of the same day. */
-function seedBillHistory(): void {
-  const t = s.store.create({ ...CAR, phone: '5550100000', lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 }] });
+async function seedBillHistory(): Promise<void> {
+  const t = await s.tickets.create({ ...CAR, phone: '5550100000', lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 }] });
   expect(t.id).toBe(2);
-  const data = JSON.parse((s.db.prepare('SELECT data FROM tickets WHERE id = 2').get() as { data: string }).data) as J;
-  data.updated = '2026-11-20T10:00:00';
-  s.db.prepare("UPDATE tickets SET status = 'filled', data = ? WHERE id = 2").run(JSON.stringify(data));
+  await s.inShop((q) =>
+    q.run(
+      "UPDATE tickets SET status = 'filled', updated = '2026-11-20T10:00:00', data = jsonb_set(data, '{updated}', '\"2026-11-20T10:00:00\"') WHERE id = 2",
+    ),
+  );
   seedLegacy(s.config.invomaxDb, [
     {
       no: '9000001', date: '2026-11-20', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '2019 Cadillac XT5',
@@ -118,7 +120,7 @@ describe('the OpenAPI contract', () => {
   it('every spec path answers', async () => {
     const a = await s.admin();
     expect((await s.call('/api/tickets', CAR, a)).body).toMatchObject({ id: 1 }); // the examples' ticket 1
-    seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
+    await seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
     // the first number is then 9000003, above InvoMax's 9000001, and ticket 1 (working, version 5) is billed
     const check = responseChecker();
     // in file order, the deletes last: a delete removes what the other examples read (ticket 1's bill)

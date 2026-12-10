@@ -15,7 +15,7 @@ let a: string;
 
 /** A filled ticket, filled on `day`, with one $100 part and $50 labor unless lines are given. */
 function filled(day: string, extra: Record<string, unknown> = {}): number {
-  const t = s.store.create({
+  const t = s.sqliteTickets.create({
     first: 'Jane',
     last: 'Testcase',
     phone: '555 010 0000',
@@ -243,7 +243,7 @@ describe('Bill history', () => {
   it('a bad or unknown key is 404', async () => {
     for (const k of ['x1', 'im', 'im12345678', 't', 't0', 't1234567890', 'IM9000001', 'im9000009', 't999', 'im9000001%20'])
       expect([k, (await get(`/api/invoices/${k}`))[0]]).toEqual([k, 404]);
-    const waiting = s.store.create({ first: 'Jane', last: 'Testcase', phone: '5550100000', year: '2019', make: 'Kia', model: 'Rio' });
+    const waiting = s.sqliteTickets.create({ first: 'Jane', last: 'Testcase', phone: '5550100000', year: '2019', make: 'Kia', model: 'Rio' });
     expect((await get(`/api/invoices/t${waiting.id}`))[0]).toBe(404); // not filled
   });
 
@@ -390,7 +390,7 @@ describe('our own bills in Bill history', () => {
     s = await makeServer();
     a = await s.admin();
     s.deps.ownBills.confirmFirst('9000010', BY);
-    id = s.store.create({
+    id = s.sqliteTickets.create({
       first: 'Jane',
       last: 'Doe',
       phone: '(555)010-0000',

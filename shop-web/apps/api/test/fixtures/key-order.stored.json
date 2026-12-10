@@ -1,0 +1,28 @@
+{
+  "zz_future": "kept as is",
+  "version": 3,
+  "deleted_from": "",
+  "updated": "2026-03-04T10:20:30",
+  "created": "2026-03-01T08:00:00",
+  "mech_edit": "",
+  "back_note": "",
+  "deposits": [{ "note": "card on file", "id": 1, "date": "2026-03-02", "method": "card", "amount": 2500, "zz_dep": 1 }],
+  "lines": [
+    { "id": 2, "code": "PADS", "labor": 8000, "price": 4500, "qty": 2, "desc": "BRAKE PADS", "note": "front", "zz_line": true },
+    { "labor": 6000, "desc": "DIAG", "id": 1 }
+  ],
+  "notes": "made up",
+  "vin": "",
+  "odometer": "12345",
+  "mechanic": "Al Fixit",
+  "request": "brakes squeak",
+  "plate": "TST-0001",
+  "model": "XT5",
+  "make": "CADILLAC",
+  "year": "2019",
+  "phone": "(555)010-0000",
+  "last": "TESTCASE",
+  "first": "JANE",
+  "deleted_by": "",
+  "deleted_at": ""
+}

@@ -2,6 +2,7 @@
 // median of the closest group of 3 or more. Samples are cents per unit; the pick is whole cents.
 import type { Ticket } from '@shop/domain';
 import type { LinkStore } from '../history/links';
+import type { Q } from '../pg/db';
 import type { TicketStore } from '../store';
 import type { Sample } from './index';
 
@@ -92,12 +93,18 @@ function yearOf(s: string): number | null {
 }
 
 type Cached = { key: string; byJob: Map<string, Sample[]> };
-const cache = new WeakMap<TicketStore, Cached>();
+/** Per store, per shop: each shop's own scan. */
+const cache = new WeakMap<TicketStore, Map<number, Cached>>();
 
-/** Filled tickets' lines by "job|kind", the InvoMax-linked tickets left out: one scan, kept until a marker changes. */
-function index(store: TicketStore, links: LinkStore): Map<string, Sample[]> {
-  const key = `${store.filledMarker()}#${links.invomaxMarker()}`; // from the database: Python's writes count too
-  const had = cache.get(store);
+/**
+ * The shop's filled tickets' lines by "job|kind", the InvoMax-linked tickets left out: one scan, kept until a
+ * marker changes. `q`: in shop `shopId`.
+ */
+async function index(q: Q, shopId: number, store: TicketStore, links: LinkStore): Promise<Map<string, Sample[]>> {
+  const key = `${await store.filledMarker(q)}#${links.invomaxMarker()}`; // from the database: every writer's changes count
+  let shops = cache.get(store);
+  if (!shops) cache.set(store, (shops = new Map()));
+  const had = shops.get(shopId);
   if (had?.key === key) return had.byJob;
   const billed = links.invomaxLinked();
   const byJob = new Map<string, Sample[]>();
@@ -107,7 +114,7 @@ function index(store: TicketStore, links: LinkStore): Map<string, Sample[]> {
     if (list) list.push(s);
     else byJob.set(k, [s]);
   };
-  for (const t of store.list(['filled'])) {
+  for (const t of await store.list(q, ['filled'])) {
     if (billed.has(t.id)) continue;
     const at = { date: filledDay(t), year: yearOf(t.year), make: t.make, model: t.model };
     for (const line of t.lines) {
@@ -116,15 +123,22 @@ function index(store: TicketStore, links: LinkStore): Map<string, Sample[]> {
       if (line.labor !== null && line.labor > 0) add(line.code, 'labor', { unit: (line.labor / Math.max(line.qty, 1)) * 100, ...at });
     }
   }
-  cache.set(store, { key, byJob });
+  shops.set(shopId, { key, byJob });
   return byJob;
 }
 
 /**
  * What the shop's own filled tickets charged for the job (cents per unit). One scan of the filled tickets feeds
  * every job and both kinds; it is kept until the tickets or the InvoMax links change. Tickets tied to an
- * InvoMax bill are left out: that bill's lines are already in the InvoMax samples.
+ * InvoMax bill are left out: that bill's lines are already in the InvoMax samples. `q`: in shop `shopId`.
  */
-export function ourSamples(store: TicketStore, links: LinkStore, job: string, kind: 'part' | 'labor'): Sample[] {
-  return (index(store, links).get(`${job}|${kind}`) ?? []).map((s) => ({ ...s }));
+export async function ourSamples(
+  q: Q,
+  shopId: number,
+  store: TicketStore,
+  links: LinkStore,
+  job: string,
+  kind: 'part' | 'labor',
+): Promise<Sample[]> {
+  return ((await index(q, shopId, store, links)).get(`${job}|${kind}`) ?? []).map((s) => ({ ...s }));
 }

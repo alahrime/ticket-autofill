@@ -6,6 +6,7 @@ import { MAX_QTY } from '@shop/domain';
 import { BadInput } from '../errors';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
+import { shopRoute } from '../http/shop-route';
 import { type Basis, type Car, ourSamples, type Pick, suggest } from '../jobs/suggest';
 import { queryValues, signedIn } from '../view';
 import { loadParts, type Part } from './catalog';
@@ -78,7 +79,7 @@ function catalogOf(path: string): Map<string, Part> {
 
 export function suggestRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
-  r.get('/api/price-suggestions', signedIn('admin'), validRequest, (req, res) => {
+  r.get('/api/price-suggestions', signedIn('admin'), validRequest, shopRoute('admin', async ({ q, shopId }, req, res) => {
     const { code, car, qty } = parse(req.originalUrl);
     const d = depsOf(req);
     const row = catalogOf(d.config.catalog).get(code);
@@ -87,12 +88,12 @@ export function suggestRoutes(): Router {
       return;
     }
     const now = new Date();
-    const pick = (kind: 'part' | 'labor'): Pick | null =>
-      suggest([...d.jobs.samples(code, kind), ...ourSamples(d.store, d.links, code, kind)], car, now);
+    const pick = async (kind: 'part' | 'labor'): Promise<Pick | null> =>
+      suggest([...d.jobs.samples(code, kind), ...(await ourSamples(q, shopId, d.store, d.links, code, kind))], car, now);
     res.json({
-      part: answer(pick('part'), row.part_price, 1),
-      labor: answer(pick('labor'), row.labor_price, Math.max(qty, 1)), // as the samples count it: never below 1
+      part: answer(await pick('part'), row.part_price, 1),
+      labor: answer(await pick('labor'), row.labor_price, Math.max(qty, 1)), // as the samples count it: never below 1
     });
-  });
+  }));
   return r;
 }

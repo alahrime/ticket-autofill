@@ -99,11 +99,14 @@ describe('suggest', () => {
   });
 });
 
-function fill(db: DatabaseSync, id: number, updated: string): void {
-  const row = db.prepare('SELECT data FROM tickets WHERE id = ?').get(id) as { data: string };
-  const data = JSON.parse(row.data) as Record<string, unknown>;
-  data['updated'] = updated;
-  db.prepare("UPDATE tickets SET status = 'filled', data = ? WHERE id = ?").run(JSON.stringify(data), id);
+/** Ticket `id` filled at `updated`, straight into the table. */
+function fill(srv: TestServer, id: number, updated: string): Promise<number> {
+  return srv.inShop((q) =>
+    q.run("UPDATE tickets SET status = 'filled', updated = $2, data = jsonb_set(data, '{updated}', to_jsonb($2::text)) WHERE id = $1", [
+      id,
+      updated,
+    ]),
+  );
 }
 
 describe('ourSamples and the route', () => {
@@ -119,21 +122,23 @@ describe('ourSamples and the route', () => {
       { no: '9000001', date: '2026-10-05', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '', total: 0, lines: [] },
     ]);
 
-  const make = (lines: object[], car: object = {}): number => srv.store.create({ ...CAR, ...car, lines } as never).id;
+  const make = async (lines: object[], car: object = {}): Promise<number> => (await srv.tickets.create({ ...CAR, ...car, lines })).id;
+  const ours = (job: string, kind: 'part' | 'labor') =>
+    srv.inShop((q) => ourSamples(q, srv.shopId, srv.store, srv.deps.links, job, kind));
 
-  it('takes part price and labor per unit from filled tickets; linked-to-InvoMax ones are left out', () => {
-    const a = make([{ desc: 'PADS', code: 'FBP', qty: 2, price: 40, labor: 90 }]);
-    const b = make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 50, labor: 100 }]);
-    const c = make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 60, labor: 110 }]);
-    const d = make([{ desc: 'OIL', code: 'OIL', qty: 1, price: 5, labor: 5 }]);
-    make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 70, labor: 120 }]); // not filled
-    for (const id of [a, b, c, d]) fill(srv.db, id, '2026-10-05T09:00:00');
+  it('takes part price and labor per unit from filled tickets; linked-to-InvoMax ones are left out', async () => {
+    const a = await make([{ desc: 'PADS', code: 'FBP', qty: 2, price: 40, labor: 90 }]);
+    const b = await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 50, labor: 100 }]);
+    const c = await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 60, labor: 110 }]);
+    const d = await make([{ desc: 'OIL', code: 'OIL', qty: 1, price: 5, labor: 5 }]);
+    await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 70, labor: 120 }]); // not filled
+    for (const id of [a, b, c, d]) await fill(srv, id, '2026-10-05T09:00:00');
     oldBill();
     finalRow(srv.db, b, '9000001', 'invomax');
     finalRow(srv.db, c, null, 'none');
-    const part = ourSamples(srv.store, srv.deps.links, 'FBP', 'part');
+    const part = await ours('FBP', 'part');
     expect(part.map((x) => x.unit).sort((p, q) => p - q)).toEqual([4000, 6000]);
-    const labor = ourSamples(srv.store, srv.deps.links, 'FBP', 'labor');
+    const labor = await ours('FBP', 'labor');
     expect(labor.map((x) => x.unit).sort((p, q) => p - q)).toEqual([4500, 11000]);
     expect(part[0]).toMatchObject({ date: '2026-10-05', year: 2019, make: 'CADILLAC', model: 'XT5' });
   });
@@ -151,10 +156,11 @@ describe('ourSamples and the route', () => {
     ]);
     r = await srv.call('/api/price-suggestions?code=NOPE-0', undefined, a);
     expect([r.status, r.body]).toEqual([200, { part: null, labor: null }]);
-    const ids = [40, 50, 60].map((p) => make([{ desc: 'PADS', code: 'FBP', qty: 1, price: p, labor: p * 2 }]));
+    const ids: number[] = [];
+    for (const p of [40, 50, 60]) ids.push(await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: p, labor: p * 2 }]));
     const today = new Date();
     const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    for (const id of ids) fill(srv.db, id, `${day}T09:00:00`);
+    for (const id of ids) await fill(srv, id, `${day}T09:00:00`);
     r = await srv.call('/api/price-suggestions?code=FBP&year=2019&make=cadillac&model=xt5&qty=3', undefined, a);
     expect(r.body).toMatchObject({
       part: { price: 50, count: 3, low: 45, high: 55, basis: { level: 'model_years', years: [2017, 2021], recent: true } },
@@ -172,22 +178,22 @@ describe('ourSamples and the route', () => {
   });
 
   const Q = '/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1';
-  const fillNew = (price: number): number => {
-    const id = make([{ desc: 'PADS', code: 'FBP', qty: 1, price, labor: price }]);
-    fill(srv.db, id, '2026-10-05T09:00:00');
+  const fillNew = async (price: number): Promise<number> => {
+    const id = await make([{ desc: 'PADS', code: 'FBP', qty: 1, price, labor: price }]);
+    await fill(srv, id, '2026-10-05T09:00:00');
     return id;
   };
 
   it('keeps the scan of filled tickets between requests; a new filled ticket or an InvoMax link starts a new one', async () => {
     const a = await srv.admin();
-    [40, 50, 60].forEach(fillNew);
+    for (const p of [40, 50, 60]) await fillNew(p);
     const list = jest.spyOn(srv.store, 'list');
     const first = (await srv.call(Q, undefined, a)).body as { part: { count: number } };
     expect(first.part.count).toBe(3);
     expect(list).toHaveBeenCalledTimes(1); // one scan feeds both kinds
     await srv.call(Q, undefined, a);
     expect(list).toHaveBeenCalledTimes(1);
-    const id = fillNew(70); // another filled ticket
+    const id = await fillNew(70); // another filled ticket
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(4);
     expect(list).toHaveBeenCalledTimes(2);
     oldBill();
@@ -207,7 +213,7 @@ describe('ourSamples and the route', () => {
 
   it('a code that is not in parts.csv is answered at once, with no scan of the index or the tickets', async () => {
     const a = await srv.admin();
-    fillNew(40);
+    await fillNew(40);
     const list = jest.spyOn(srv.store, 'list');
     const samples = jest.spyOn(srv.deps.jobs, 'samples');
     const r = await srv.call('/api/price-suggestions?code=NOPE-0&make=Cadillac', undefined, a);

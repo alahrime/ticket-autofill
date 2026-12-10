@@ -87,9 +87,10 @@ export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
 }
 
 /**
- * Opens Postgres (config.databaseUrl) and tickets.db and serves; for the sign-in shop (config.shopSlug, when the
- * database has it) the kiosk's old sessions go and, with no admin yet, a setup code is made. Deleted tickets due
- * for the purge go at start and every hour (opts.clock / opts.schedule: tests' own).
+ * Opens Postgres (config.databaseUrl) and tickets.db (the tables not on Postgres yet) and serves; for the sign-in shop (config.shopSlug, when the
+ * database has it) the kiosk's old sessions go and, with no admin yet, a setup code is made. Every active shop's
+ * deleted tickets due for the purge go at start (before this resolves) and every hour (opts.clock / opts.schedule:
+ * tests' own).
  */
 export async function startServer(
   config: Config,
@@ -100,11 +101,11 @@ export async function startServer(
   const pg = Db.open(config.databaseUrl);
   let db: DatabaseSync | undefined;
   let server: Server;
-  let purge: { stop(): void };
+  let purge: ReturnType<typeof startPurge>;
   let parts: HistoryParts | undefined;
   try {
     db = openDb(config.db);
-    const store = new TicketStore(db);
+    const store = new TicketStore();
     const accounts = new Accounts(pg);
     parts = openHistory(config, db);
     const { links, ownBills, history, jobs } = parts;
@@ -118,7 +119,8 @@ export async function startServer(
           await accounts.deleteKioskSessions(q);
           await makeSetupCode(q, accounts, config.setup);
         });
-      purge = startPurge(store, config.log, { clock, schedule });
+      purge = startPurge(pg, store, config.log, { clock, schedule });
+      await purge.started;
     } catch (e) {
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
@@ -136,7 +138,7 @@ export async function startServer(
   return {
     port: typeof address === 'object' && address ? address.port : config.port,
     close: async () => {
-      purge.stop();
+      await purge.stop();
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
       opened.close();

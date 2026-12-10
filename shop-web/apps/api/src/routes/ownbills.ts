@@ -10,7 +10,7 @@ import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
-import { asJson, queryValues, sessionIn, signedIn } from '../view';
+import { asJson, queryValues, sessionIn, shopIn, signedIn } from '../view';
 import { choicesFor, mechanicNamed } from './tickets';
 
 type Body = Record<string, unknown>;
@@ -107,7 +107,7 @@ export function ownBillRoutes(): Router {
 
   r.post('/api/own-bills/:no/fix', admin, validNo, jsonBody, validRequest, async (req, res) => {
     const choices = await choicesFor(req, res); // before the bill is read: the rest runs without a break
-    const { ownBills, store } = depsOf(req);
+    const { ownBills, store, pg } = depsOf(req);
     const no = String(req.params['no']);
     const d = req.body as Body;
     const v = version(d['version']);
@@ -116,8 +116,10 @@ export function ownBillRoutes(): Router {
     const f: Body = { ...(fields as Body) };
     const got = ownBills.latest(no);
     if (!got) throw new NotFound('no such bill');
-    if (Object.hasOwn(f, 'mechanic'))
-      f['mechanic'] = mechanicNamed(choices, f['mechanic'], store.get(got.ticket_id)?.mechanic ?? ''); // as the edit route
+    if (Object.hasOwn(f, 'mechanic')) {
+      const t = await pg.withShop(shopIn(res), (q) => store.get(q, got.ticket_id)); // tickets are on Postgres now
+      f['mechanic'] = mechanicNamed(choices, f['mechanic'], t?.mechanic ?? ''); // as the edit route
+    }
     try {
       res.json(inDollars(ownBills.fix(no, f, v, byOf(res), new Date())));
     } catch (e) {

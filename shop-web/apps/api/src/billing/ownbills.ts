@@ -22,7 +22,7 @@ import {
 import type { Config } from '../config';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../errors';
 import { ensureFinals } from '../history/links';
-import { TicketStore } from '../store';
+import { SqliteTickets } from '../sqlite-tickets';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS own_bill_revisions (
@@ -153,7 +153,7 @@ function billable(
 }
 
 export class OwnBills {
-  private readonly tickets: TicketStore;
+  private readonly tickets: SqliteTickets;
 
   /** `db`: tickets.db (the tables are made here if missing); `im`: invomax.db, only read. */
   constructor(
@@ -164,7 +164,7 @@ export class OwnBills {
   ) {
     ensureFinals(db);
     db.exec(SCHEMA);
-    this.tickets = new TicketStore(db);
+    this.tickets = new SqliteTickets(db);
   }
 
   private transaction<T>(f: () => T): T {

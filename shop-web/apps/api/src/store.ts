@@ -1,5 +1,6 @@
-// Tickets in SQLite, shared with Python's tickets.Store: id, indexed status, the rest as JSON.
-import type { DatabaseSync } from 'node:sqlite';
+// Tickets on Postgres, one shop's at a time: every method takes the request's in-shop q, and row-level security
+// keeps every other shop's rows out. id (the shop's own number), status and updated are columns; the rest is the
+// data jsonb. jsonb keeps no key order, so a ticket's field order is built here (complete), never read back.
 import {
   type Deposit,
   Invalid,
@@ -14,13 +15,15 @@ import {
   type Ticket,
 } from '@shop/domain';
 import { NotFound } from './errors';
-import { pyDumps } from './py-json';
+import type { Q } from './pg/db';
 
-type Row = { id: number; status: string; data: string };
+type Row = { id: number; status: string; data: unknown };
 type Json = Record<string, unknown>;
 
+const SHOP = "current_setting('app.shop_id')::int";
+
 // Dataclass defaults, in field order: spreading stored JSON over them fills what old rows lack (as
-// tickets.from_dict does) and keeps Python's key order, with unknown keys after the known ones.
+// tickets.from_dict does) and gives today's key order, with unknown keys after the known ones.
 const lineDefaults = (): Json => ({ desc: undefined, qty: 1, price: null, labor: null, code: '', id: 0 });
 const depositDefaults = (): Json => ({ amount: undefined, method: 'cash', date: '', note: '', id: 0 });
 
@@ -44,9 +47,8 @@ const rawHolds = (raw: unknown): boolean =>
   typeof raw !== 'object' || raw === null || Array.isArray(raw) || holdsDeposits((raw as Json)['deposits']);
 
 function fromRow(row: Row): Ticket {
-  const raw = JSON.parse(row.data) as unknown;
-  const t = complete({ ...(raw as Json), id: row.id, status: row.status });
-  heldDeposits.set(t, rawHolds(raw));
+  const t = complete({ ...(row.data as Json), id: row.id, status: row.status });
+  heldDeposits.set(t, rawHolds(row.data));
   return t;
 }
 
@@ -54,8 +56,7 @@ function fromRow(row: Row): Ticket {
 const holds = (t: Ticket): boolean => heldDeposits.get(t) ?? true;
 
 /** A stored deposits value this side can't read (present, not a list), to write back as it was; else undefined. */
-function unreadDeposits(data: string): { value: unknown } | undefined {
-  const raw = JSON.parse(data) as unknown;
+function unreadDeposits(raw: unknown): { value: unknown } | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
   if (!Object.hasOwn(raw, 'deposits')) return undefined;
   const value = (raw as Json)['deposits'];
@@ -63,15 +64,15 @@ function unreadDeposits(data: string): { value: unknown } | undefined {
 }
 
 /**
- * The data column: every field but id and status, unknown keys included, as Python's json.dumps. `keep`: a
- * stored deposits value to write back verbatim (R12) in place of t.deposits, which shows it as [].
+ * The data column as JSON text: every field but id and status, unknown keys included. `keep`: a stored deposits
+ * value to write back verbatim (R12) in place of t.deposits, which shows it as [].
  */
 function toData(t: Ticket, keep?: { value: unknown }): string {
   const d: Json = complete(t);
   delete d['id'];
   delete d['status'];
   if (keep) d['deposits'] = keep.value;
-  return pyDumps(d);
+  return JSON.stringify(d);
 }
 
 /** save()'s options. depositsSent: the desk's edit set deposits from a validated list, which replaces any. */
@@ -79,102 +80,82 @@ export type SaveOpts = { depositsSent?: boolean };
 
 const SELECT = 'SELECT id, status, data FROM tickets';
 
-/** What a write stored: the ticket as written and any deposits value kept verbatim (R12). */
-type Written = { saved: Ticket; keep: { value: unknown } | undefined };
-
-/** `t` brought up to what was written: version, updated and created times, and its deposits as stored now. */
-function written(t: Ticket, { saved, keep }: Written): Ticket {
-  t.version = saved.version;
-  t.updated = saved.updated;
-  t.created = saved.created;
-  heldDeposits.set(t, holdsDeposits(keep ? keep.value : t.deposits));
-  return t;
-}
-
 export class TicketStore {
-  constructor(private readonly db: DatabaseSync) {}
-
-  /** New waiting ticket from desk fields; throws Invalid. */
-  create(fields: Record<string, unknown>): Ticket {
+  /**
+   * New waiting ticket from desk fields; throws Invalid. Its number is the shop's next (shop_counters), whose row
+   * stays locked until the transaction ends: one create at a time per shop, and a rolled-back one gives its
+   * number back, so the numbers run on with no gaps. Other shops' counters are other rows: never blocked.
+   */
+  async create(q: Q, fields: Record<string, unknown>): Promise<Ticket> {
     const { clean, errors } = normalize(fields, { create: true });
     if (Object.keys(errors).length) throw new Invalid(errors);
     const t = newTicket(clean, nowIso());
-    const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO tickets (status, data) VALUES (?, ?)')
-      .run(t.status, toData(t));
-    t.id = Number(lastInsertRowid);
+    const next = (await q.one<{ id: number }>(
+      `INSERT INTO shop_counters (shop_id, next_ticket) VALUES (${SHOP}, 2) ` +
+        'ON CONFLICT (shop_id) DO UPDATE SET next_ticket = shop_counters.next_ticket + 1 RETURNING next_ticket - 1 AS id',
+    )) as { id: number };
+    t.id = next.id;
+    await q.run(`INSERT INTO tickets (shop_id, id, status, data, updated) VALUES (${SHOP}, $1, $2, $3::jsonb, $4)`, [
+      t.id,
+      t.status,
+      toData(t),
+      t.updated,
+    ]);
     heldDeposits.set(t, holdsDeposits(t.deposits)); // stored as written: normalize's list
     return t;
   }
 
-  get(id: number): Ticket | null {
-    const row = this.db.prepare(`${SELECT} WHERE id = ?`).get(id) as Row | undefined;
+  async get(q: Q, id: number): Promise<Ticket | null> {
+    const row = await q.one<Row>(`${SELECT} WHERE id = $1`, [id]);
     return row ? fromRow(row) : null;
   }
 
-  /** A cheap stamp of the filled tickets (count, newest update, version total); another process's writes change it too. */
-  filledMarker(): string {
-    const r = this.db
-      .prepare(
-        "SELECT COUNT(*) AS n, MAX(json_extract(data, '$.updated')) AS u, SUM(json_extract(data, '$.version')) AS v FROM tickets WHERE status = 'filled'",
-      )
-      .get() as { n: number; u: string | null; v: number | null };
+  /** A cheap stamp of the filled tickets (count, newest update, version total): any change to them changes it. */
+  async filledMarker(q: Q): Promise<string> {
+    const r = (await q.one<{ n: number; u: string | null; v: string | null }>(
+      "SELECT count(*)::int AS n, max(data->>'updated') AS u, " +
+        "sum(CASE WHEN jsonb_typeof(data->'version') = 'number' THEN (data->>'version')::numeric END)::text AS v " +
+        "FROM tickets WHERE status = 'filled'",
+    )) as { n: number; u: string | null; v: string | null };
     return `${r.n}|${r.u ?? ''}|${r.v ?? 0}`;
   }
 
   /** Newest first; no statuses (or an empty list, as in Python) = all but deleted ones (those only when asked). */
-  list(statuses?: string[]): Ticket[] {
-    const where = statuses?.length
-      ? ` WHERE status IN (${statuses.map(() => '?').join(', ')})`
-      : " WHERE status != 'deleted'";
-    const rows = this.db.prepare(`${SELECT}${where} ORDER BY id DESC`).all(...(statuses ?? [])) as Row[];
+  async list(q: Q, statuses?: string[]): Promise<Ticket[]> {
+    const rows = statuses?.length
+      ? await q.rows<Row>(`${SELECT} WHERE status = ANY($1::text[]) ORDER BY id DESC`, [statuses])
+      : await q.rows<Row>(`${SELECT} WHERE status <> 'deleted' ORDER BY id DESC`);
     return rows.map(fromRow);
   }
 
   /**
-   * Writes `t` if `version` is the stored one, else throws Stale with the stored ticket (NotFound for an
-   * unknown id). Check and write are one transaction, so Python's process can't slip a save in between.
-   * Returns `t` with version + 1, the new updated time and the stored created time.
+   * Writes `t` if `version` is the stored one, else throws Stale with the stored ticket (NotFound for an unknown
+   * id). The row is locked (FOR UPDATE) before the check, so of two saves at one version exactly one gets
+   * through: the other waits for its commit, then reads the new version. Returns `t` with version + 1, the new
+   * updated time and the stored created time; on a throw `t` is left as it was.
    *
    * R12: a stored deposits value that isn't a list (damaged, or written by something else) is written back
-   * verbatim, as read in this transaction, unless opts.depositsSent (the desk sent a validated list, which
-   * replaces it). The reply still shows it as []; the purge keeps such a ticket (R10).
+   * verbatim, as read here, unless opts.depositsSent (the desk sent a validated list, which replaces it). The
+   * reply still shows it as []; the purge keeps such a ticket (R10).
    */
-  save(t: Ticket, version: number, opts: SaveOpts = {}): Ticket {
-    this.db.exec('BEGIN IMMEDIATE'); // takes the write lock first (busy_timeout: waits up to 5 s)
-    let w: Written;
-    try {
-      w = this.write(t, version, opts);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK'); // a failed COMMIT may have ended it already
-      throw e;
-    }
-    return written(t, w);
-  }
-
-  /**
-   * save() inside a transaction the caller opened (BEGIN IMMEDIATE on this connection) and commits or rolls
-   * back: the same check and write, no transaction of its own. `t` gets the new version, updated and created
-   * times at once, so after a rollback the caller must drop it (read the ticket again).
-   */
-  saveTx(t: Ticket, version: number, opts: SaveOpts = {}): Ticket {
-    if (!this.db.isTransaction) throw new Error('saveTx needs an open transaction');
-    return written(t, this.write(t, version, opts));
-  }
-
-  /** The check and the UPDATE, in the caller's transaction; `t` itself is left as it was. */
-  private write(t: Ticket, version: number, opts: SaveOpts): Written {
-    const row = this.db.prepare(`${SELECT} WHERE id = ?`).get(t.id) as Row | undefined;
+  async save(q: Q, t: Ticket, version: number, opts: SaveOpts = {}): Promise<Ticket> {
+    const row = await q.one<Row>(`${SELECT} WHERE id = $1 FOR UPDATE`, [t.id]);
     if (!row) throw new NotFound(`no ticket ${t.id}`);
     const cur = fromRow(row);
     if (cur.version !== version) throw new Stale(cur);
     const keep = opts.depositsSent ? undefined : unreadDeposits(row.data);
     const saved = { ...t, version: version + 1, updated: nowIso(), created: cur.created };
-    this.db
-      .prepare('UPDATE tickets SET status = ?, data = ? WHERE id = ?')
-      .run(saved.status, toData(saved, keep), saved.id);
-    return { saved, keep };
+    await q.run('UPDATE tickets SET status = $2, data = $3::jsonb, updated = $4 WHERE id = $1', [
+      saved.id,
+      saved.status,
+      toData(saved, keep),
+      saved.updated,
+    ]);
+    t.version = saved.version;
+    t.updated = saved.updated;
+    t.created = saved.created;
+    heldDeposits.set(t, holdsDeposits(keep ? keep.value : t.deposits));
+    return t;
   }
 
   /** The day the purge removes `t` (YYYY-MM-DD), or null: judged on its deposits as stored, as purge() does. */
@@ -183,35 +164,14 @@ export class TicketStore {
   }
 
   /**
-   * Removes for good the deleted tickets `purgeable` at `now`, in one transaction; the number removed. Only rows
-   * whose status column is 'deleted' are read or removed; one whose JSON won't parse is left alone. Each row is
-   * judged as parsed inside the transaction, so a deposit added since (R10) keeps it. The row holding MAX(id) is
-   * never removed: SQLite hands out MAX(id) + 1 (no AUTOINCREMENT), so keeping it means no id is ever given to a
-   * second ticket while a phone, the desk or the shop PC still holds the old one. A later run takes it once a
-   * newer ticket exists.
+   * Removes for good this shop's deleted tickets `purgeable` at `now`; the number removed. Only rows whose status
+   * column is 'deleted' are read (and locked, so a deposit saved meanwhile waits and is judged: R10) or removed.
+   * The shop's numbers come from its counter and never repeat, so the newest ticket goes like any other.
    */
-  purge(now: Date): number {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const { top } = this.db.prepare('SELECT MAX(id) AS top FROM tickets').get() as { top: number | null };
-      const rows = this.db.prepare(`${SELECT} WHERE status = 'deleted' AND id < ?`).all(top ?? 0) as Row[];
-      const gone = rows.filter((row) => {
-        let t: Ticket;
-        try {
-          t = fromRow(row);
-        } catch {
-          return false; // not ours to judge
-        }
-        return purgeable(t, now, holds(t)); // the raw stored deposits, read in this transaction (R10)
-      });
-      const del = this.db.prepare("DELETE FROM tickets WHERE id = ? AND status = 'deleted'");
-      let n = 0;
-      for (const row of gone) n += Number(del.run(row.id).changes);
-      this.db.exec('COMMIT');
-      return n;
-    } catch (e) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
-      throw e;
-    }
+  async purge(q: Q, now: Date): Promise<number> {
+    const rows = await q.rows<Row>(`${SELECT} WHERE status = 'deleted' FOR UPDATE`);
+    const gone = rows.map(fromRow).filter((t) => purgeable(t, now, holds(t)));
+    if (!gone.length) return 0;
+    return q.run("DELETE FROM tickets WHERE id = ANY($1::int[]) AND status = 'deleted'", [gone.map((t) => t.id)]);
   }
 }

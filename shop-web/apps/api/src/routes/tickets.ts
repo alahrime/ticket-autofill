@@ -20,14 +20,15 @@ import {
   STATUSES,
   type Ticket,
 } from '@shop/domain';
-import { type Accounts, casefold, type Session } from '../accounts';
+import { type Accounts, asSession, casefold, type Session } from '../accounts';
 import { BadInput } from '../errors';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
+import { type ShopCtx, shopRoute } from '../http/shop-route';
 import type { Q } from '../pg/db';
-import { asJson, mine, queryValues, reach, sees, sessionIn, shopIn, signedIn } from '../view';
+import { asJson, mine, queryValues, reach, sees, shopIn, signedIn } from '../view';
 
 export const MAX_NOTE = 2000;
 export const MAX_MADE = 500; // create tokens remembered
@@ -66,8 +67,8 @@ export async function technicianChoices(q: Q, accounts: Accounts, namesOnly: rea
 }
 
 /**
- * technicianChoices for the signed-in caller's shop (signedIn found it), for routes whose tickets are still on
- * SQLite: read before their ticket work starts.
+ * technicianChoices for the signed-in caller's shop (signedIn found it) in a transaction of its own, for routes
+ * not on the request transaction yet (own bills): read before their SQLite work starts.
  */
 export function choicesFor(req: Request, res: Response): Promise<string[]> {
   const { pg, accounts, config } = depsOf(req);
@@ -121,6 +122,8 @@ function moveTicket(choices: readonly string[], s: Session, t: Ticket, d: Body):
   );
 }
 
+const idOf = (req: Request): number => Number(req.params['id']);
+
 /** What a change of one ticket does. */
 type Change = 'edit' | 'move' | 'delete' | 'restore';
 
@@ -139,14 +142,15 @@ function unreachable(res: Response, s: Session, t: Ticket | null, missing: strin
  * A mechanic deletes any ticket they may open; edits and moves only their own (or accepts a waiting one).
  */
 async function changeTicket(
+  { q, user }: ShopCtx,
   req: Request,
   res: Response,
-  id: number,
   change: Change,
 ): Promise<void> {
-  const choices = await choicesFor(req, res); // before the ticket is read: the rest runs without a break
-  const { store, ownBills } = depsOf(req);
-  const s = sessionIn(res);
+  const { store, ownBills, accounts, config } = depsOf(req);
+  const choices = await technicianChoices(q, accounts, config.technicianNames);
+  const id = idOf(req);
+  const s = asSession(user);
   const role = s.role as keyof typeof WHO;
   const d: Body = { ...(req.body as Body) };
   delete d['who']; // the session says who, never the body
@@ -154,7 +158,7 @@ async function changeTicket(
   delete d['version'];
   if (typeof version !== 'number' || !Number.isSafeInteger(version))
     throw new BadInput('version must be a whole number');
-  const t = store.get(id);
+  const t = await store.get(q, id);
   if (unreachable(res, s, t, 'no such ticket') || !t) return;
   const deleted = t.status === 'deleted'; // only the desk gets this far with one
   if (
@@ -180,27 +184,27 @@ async function changeTicket(
     else restore(t);
     // R12: only the desk's edit that sent deposits (validated by edit above) replaces a stored value it can't read
     const depositsSent = change === 'edit' && s.role === 'admin' && Object.hasOwn(d, 'deposits');
-    res.json(asJson(store.save(t, version, { depositsSent }), role));
+    res.json(asJson(await store.save(q, t, version, { depositsSent }), role));
   } catch (e) {
     if (!(e instanceof Stale || e instanceof Refused)) throw e;
-    const now = e instanceof Stale ? e.ticket : store.get(t.id); // the stored one, unedited
+    const now = e instanceof Stale ? e.ticket : await store.get(q, t.id); // the stored one, unedited
     if (unreachable(res, s, now, 'no such ticket') || !now) return; // gone, someone else's now, or deleted meanwhile
     res.status(409).json({ error: e.message, ticket: asJson(now, role) });
   }
 }
 
-const idOf = (req: Request): number => Number(req.params['id']);
-
 /** The routes; the create-token memory lives in this router. */
 export function ticketRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
-  // (user id, the page's token) -> [ticket id, its created time]: a re-sent create isn't a second ticket. Oldest
-  // first. The purge frees ids for reuse (INTEGER PRIMARY KEY, no AUTOINCREMENT), so a ticket under that id with
-  // another created time isn't the one the token made.
+  // (shop, user id, the page's token) -> [ticket id, its created time]: a re-sent create isn't a second ticket.
+  // Oldest first. A create rolled back after it was noted here gives its number back to the next one, so a ticket
+  // under that id with another created time isn't the one the token made.
   const made = new Map<string, [number, string]>();
+  const staff = signedIn('admin', 'mechanic'); // before a body is read; shopRoute then finds the same session
 
-  r.get('/api/tickets', signedIn('admin', 'mechanic'), validRequest, (req, res) => {
-    const s = sessionIn(res);
+  r.get('/api/tickets', staff, validRequest, shopRoute('any', async ({ q, user }, req, res) => {
+    const s = asSession(user);
+    const { store } = depsOf(req);
     const asked = queryValues(req.originalUrl, 'status');
     const want = asked.length
       ? asked
@@ -209,13 +213,9 @@ export function ticketRoutes(): Router {
           // deleted ones only for the desk, and only when it asks for them
           .filter((x) => STATUSES.has(x) || (x === 'deleted' && s.role === 'admin'))
       : null;
-    const found = (
-      want === null
-        ? depsOf(req).store.list()
-        : want.length
-          ? depsOf(req).store.list(want)
-          : []
-    ).filter((t) => sees(s, t));
+    const found = (want === null ? await store.list(q) : want.length ? await store.list(q, want) : []).filter((t) =>
+      sees(s, t),
+    );
     const key = JSON.stringify([
       s.role,
       s.user_id,
@@ -229,28 +229,28 @@ export function ticketRoutes(): Router {
     res.json({
       tickets: found.map((t) =>
         // judged on the deposits as stored, as the purge does: a damaged value means kept (null)
-        t.status === 'deleted' ? { ...asJson(t, s.role), purge_on: depsOf(req).store.purgeOn(t) } : asJson(t, s.role),
+        t.status === 'deleted' ? { ...asJson(t, s.role), purge_on: store.purgeOn(t) } : asJson(t, s.role),
       ),
     });
-  });
+  }));
 
   r.get(
     '/api/tickets/:id',
-    signedIn('admin', 'mechanic'),
+    staff,
     validId,
-    (req, res) => {
-      const s = sessionIn(res);
-      const t = depsOf(req).store.get(idOf(req));
+    shopRoute('any', async ({ q, user }, req, res) => {
+      const s = asSession(user);
+      const t = await depsOf(req).store.get(q, idOf(req));
       if (unreachable(res, s, t, 'not found') || !t) return;
       res.json(asJson(t, s.role));
-    },
+    }),
   );
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
-  r.post('/api/tickets', signedIn('admin', 'mechanic'), jsonBody, validRequest, async (req, res) => {
-    const choices = await choicesFor(req, res); // before any ticket is read: the rest runs without a break
-    const { store } = depsOf(req);
-    const s = sessionIn(res);
+  r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user }, req, res) => {
+    const { store, accounts, config } = depsOf(req);
+    const choices = await technicianChoices(q, accounts, config.technicianNames);
+    const s = asSession(user);
     const body = req.body as Body;
     let d: Body;
     if (s.role === 'mechanic') {
@@ -273,16 +273,16 @@ export function ticketRoutes(): Router {
     const tok = body['token'];
     const key =
       typeof tok === 'string' && pyLen(tok) >= 8 && pyLen(tok) <= 64
-        ? JSON.stringify([s.user_id, tok])
+        ? JSON.stringify([shopId, s.user_id, tok])
         : null;
     const known = key === null ? undefined : made.get(key);
-    let t = known === undefined ? null : store.get(known[0]);
-    if (t && t.created !== known?.[1]) t = null; // purged, and the id taken again since: a miss
+    let t = known === undefined ? null : await store.get(q, known[0]);
+    if (t && t.created !== known?.[1]) t = null; // purged, or the id taken again since: a miss
     // a replay answers as GET /api/tickets/:id would: a check-in the desk gave someone else is theirs now, and a
     // deleted one stays deleted (the desk's: 200; the mechanic's: 410), never made again
     if (t && unreachable(res, s, t, 'not found')) return;
     if (!t) {
-      t = store.create(d);
+      t = await store.create(q, d);
       if (key !== null) {
         made.delete(key); // the newest again
         made.set(key, [t.id, t.created]);
@@ -293,20 +293,19 @@ export function ticketRoutes(): Router {
       }
     }
     res.json(asJson(t, s.role));
-  });
+  }));
 
-  const staff = signedIn('admin', 'mechanic');
-  r.post('/api/tickets/:id', staff, validId, jsonBody, validRequest, (req, res) =>
-    changeTicket(req, res, idOf(req), 'edit'),
-  );
-  r.post('/api/tickets/:id/move', staff, validId, jsonBody, validRequest, (req, res) =>
-    changeTicket(req, res, idOf(req), 'move'),
-  );
-  r.post('/api/tickets/:id/delete', staff, validId, jsonBody, validRequest, (req, res) =>
-    changeTicket(req, res, idOf(req), 'delete'),
-  );
-  r.post('/api/tickets/:id/restore', signedIn('admin'), validId, jsonBody, validRequest, (req, res) =>
-    changeTicket(req, res, idOf(req), 'restore'),
+  const change = (c: Change) => shopRoute('any', (ctx, req, res) => changeTicket(ctx, req, res, c));
+  r.post('/api/tickets/:id', staff, validId, jsonBody, validRequest, change('edit'));
+  r.post('/api/tickets/:id/move', staff, validId, jsonBody, validRequest, change('move'));
+  r.post('/api/tickets/:id/delete', staff, validId, jsonBody, validRequest, change('delete'));
+  r.post(
+    '/api/tickets/:id/restore',
+    signedIn('admin'),
+    validId,
+    jsonBody,
+    validRequest,
+    shopRoute('admin', (ctx, req, res) => changeTicket(ctx, req, res, 'restore')),
   );
   return r;
 }

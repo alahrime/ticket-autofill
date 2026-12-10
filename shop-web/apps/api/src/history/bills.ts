@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { type Line, normalPlate, phoneDigits, type Ticket, totals } from '@shop/domain';
 import type { BillSnapshot, OwnBills } from '../billing/ownbills';
 import { imSchema } from '../legacy/imdb';
-import { TicketStore } from '../store';
+import { SqliteTickets } from '../sqlite-tickets';
 
 export const PER_PAGE = 50;
 
@@ -238,7 +238,7 @@ export function splitVehicle(text: string, now = new Date()): Pick<NewTicketFiel
 
 export class History {
   private readonly db: Db;
-  private readonly tickets: TicketStore;
+  private readonly tickets: SqliteTickets;
 
   /**
    * tickets.db must exist (with invoice_finals: LinkStore makes it). invomax.db is only read, and never made: a
@@ -261,7 +261,7 @@ export class History {
       this.db.close();
       throw e;
     }
-    this.tickets = new TicketStore(this.db);
+    this.tickets = new SqliteTickets(this.db);
   }
 
   close(): void {

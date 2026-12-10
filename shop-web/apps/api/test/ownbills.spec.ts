@@ -11,7 +11,7 @@ import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../src/errors';
 import { History } from '../src/history/bills';
 import { LinkStore } from '../src/history/links';
 import { emptyImDb, openImDb } from '../src/legacy/imdb';
-import { TicketStore } from '../src/store';
+import { SqliteTickets } from '../src/sqlite-tickets';
 import { ADMIN, makeServer, send, type TestServer } from './helpers';
 import { seedLegacy } from './legacy-seed';
 import { tempDir } from './tmp';
@@ -46,7 +46,7 @@ const SHOP = { shopInfo: { name: 'MADE-UP AUTO', address: ['1 TEST ST', 'ANYTOWN
 let tmp: { dir: string; done: () => void };
 let db: DatabaseSync;
 let im: DatabaseSync;
-let tickets: TicketStore;
+let tickets: SqliteTickets;
 let own: OwnBills;
 
 /** An old InvoMax bill of JANE DOE's, $1, into the test's invomax.db (made by the first one). */
@@ -87,7 +87,7 @@ beforeEach(() => {
   for (let n = 9000001; n <= 9000005; n++) imBill(String(n), '2026-11-20');
   imBill('48888884', '2026-11-21'); // the outlier: 8 digits
   im = openImDb(join(tmp.dir, 'invomax.db'));
-  tickets = new TicketStore(db);
+  tickets = new SqliteTickets(db);
   own = new OwnBills(db, im, SHOP, () => NOW);
 });
 
@@ -275,9 +275,9 @@ describe('approve', () => {
     const other = openDb(join(tmp.dir, 'other.db'));
     try {
       const fresh = new OwnBills(other, im, SHOP, () => NOW);
-      const id = new TicketStore(other).create(JANE).id;
+      const id = new SqliteTickets(other).create(JANE).id;
       expect(() => fresh.approve(id, 1, BY, NOW)).toThrow(NotConfirmed);
-      expect(new TicketStore(other).get(id)?.status).toBe('waiting');
+      expect(new SqliteTickets(other).get(id)?.status).toBe('waiting');
     } finally {
       other.close();
     }
@@ -722,7 +722,7 @@ describe('the /api/own-bills routes', () => {
     expect(del.status).toBe(409);
     expect((del.body as J).error).toMatch(/#9000010.*Fix bill/);
     expect((del.body as J).ticket).toMatchObject({ id, status: 'filled', version: 2 });
-    expect(s.deps.store.get(id)?.status).toBe('filled');
+    expect(s.sqliteTickets.get(id)?.status).toBe('filled');
     const other = await desk(); // a ticket with no bill of ours still deletes
     expect((await s.call(`/api/tickets/${other.id}/delete`, { version: 1 }, a)).status).toBe(200);
   });
@@ -853,7 +853,7 @@ describe('the /api/own-bills routes', () => {
         ['a JSON array', '[2]'],
       ];
       for (const [what, body, type] of cases) expect([what, (await raw(body, type)).status]).toEqual([what, 400]);
-      expect(s.deps.store.get(id)?.status).toBe('filled');
+      expect(s.sqliteTickets.get(id)?.status).toBe('filled');
       expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 0 });
       expect((await raw('{"version": 2, "reason": null}')).status).toBe(200);
       expect(((await s.call('/api/own-bills/deleted', undefined, a)).body as J).deletions[0].reason).toBe('');
@@ -865,7 +865,7 @@ describe('the /api/own-bills routes', () => {
       expect([r.status, (r.body as J).ticket?.version, (r.body as J).ticket?.status]).toEqual([409, 2, 'filled']);
       expect((await s.call('/api/own-bills/9000010', undefined, a)).status).toBe(200);
       expect((await s.call('/api/own-bills/deleted', undefined, a)).body).toEqual({ deletions: [] });
-      expect(s.deps.store.get(id)?.status).toBe('filled');
+      expect(s.sqliteTickets.get(id)?.status).toBe('filled');
     });
 
     it('two deletes: the second is 404, one note', async () => {
@@ -895,7 +895,7 @@ describe('the /api/own-bills routes', () => {
       expect((await del('/api/own-bills/9000009', { version: 3 }, a)).status).toBe(404);
       expect((await del('/api/own-bills/9000099', { version: 2 }, a)).status).toBe(404);
       expect((await del('/api/own-bills/abc', { version: 2 }, a)).status).toBe(404);
-      expect(s.deps.store.get(id)?.status).toBe('filled');
+      expect(s.sqliteTickets.get(id)?.status).toBe('filled');
       expect(s.db.prepare('SELECT COUNT(*) AS n FROM own_bill_deletions').get()).toEqual({ n: 0 });
     });
 

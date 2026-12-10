@@ -1,11 +1,9 @@
-// Ports the Store cases of tests/test_tickets.py.
-import type { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
+// Ports the Store cases of tests/test_tickets.py, on Postgres: one shop's tickets, numbered per shop.
 import { edit, Invalid, move, normalize, Stale, type Line, type Ticket } from '@shop/domain';
-import { openDb } from '../src/db';
+import { freshDb, type TestDb } from '@shop/pg-testing';
 import { NotFound } from '../src/errors';
 import { TicketStore } from '../src/store';
-import { tempDir } from './tmp';
+import { shopTickets, type ShopTickets } from './helpers';
 
 const DESK = {
   first: ' jane ',
@@ -26,9 +24,9 @@ const yesterday = (): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-function thrown(f: () => unknown): Error {
+async function thrown(f: () => Promise<unknown>): Promise<Error> {
   try {
-    f();
+    await f();
   } catch (e) {
     return e as Error;
   }
@@ -36,52 +34,50 @@ function thrown(f: () => unknown): Error {
 }
 
 describe('TicketStore', () => {
-  let db: DatabaseSync;
-  let s: TicketStore;
-  let done: () => void;
+  let pg: TestDb;
+  let shop: number;
+  let store: TicketStore;
+  let s: ShopTickets;
 
-  beforeEach(() => {
-    const tmp = tempDir();
-    done = tmp.done;
-    db = openDb(join(tmp.dir, 'tickets.db'));
-    s = new TicketStore(db);
+  beforeEach(async () => {
+    pg = await freshDb();
+    shop = await pg.shop();
+    store = new TicketStore();
+    s = shopTickets(pg.db, shop, store);
   });
 
-  afterEach(() => {
-    db.close();
-    done();
-  });
+  afterEach(() => pg.drop());
 
-  it('creates, gets and lists newest first, by status', () => {
-    const a = s.create(DESK);
+  it('creates, gets and lists newest first, by status', async () => {
+    const a = await s.create(DESK);
     expect(a).toMatchObject({ id: 1, status: 'waiting', version: 1, first: 'JANE' });
     expect(a.created).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
     expect(a.updated).toBe(a.created);
-    const b = s.create({ ...DESK, first: 'john' });
-    expect(s.get(1)).toEqual(a);
-    expect(s.get(99)).toBeNull();
-    expect(s.list().map((t) => t.id)).toEqual([2, 1]);
+    const b = await s.create({ ...DESK, first: 'john' });
+    expect(await s.get(1)).toEqual(a);
+    expect(await s.get(99)).toBeNull();
+    expect((await s.list()).map((t) => t.id)).toEqual([2, 1]);
     move(b, 'working', 'Mike');
-    s.save(b, 1);
-    expect(s.list(['working']).map((t) => t.id)).toEqual([2]);
-    expect(s.list(['waiting', 'working']).map((t) => t.id)).toEqual([2, 1]);
-    expect(s.list(['filled'])).toEqual([]);
-    expect(s.list([]).map((t) => t.id)).toEqual([2, 1]); // as Python: an empty list is "all"
+    await s.save(b, 1);
+    expect((await s.list(['working'])).map((t) => t.id)).toEqual([2]);
+    expect((await s.list(['waiting', 'working'])).map((t) => t.id)).toEqual([2, 1]);
+    expect(await s.list(['filled'])).toEqual([]);
+    expect((await s.list([])).map((t) => t.id)).toEqual([2, 1]); // as Python: an empty list is "all"
   });
 
-  it('create refuses bad fields and ignores status, version and unknown keys', () => {
-    const e = thrown(() => s.create({ first: 'jane' }));
+  it('create refuses bad fields and ignores status, version and unknown keys', async () => {
+    const e = await thrown(() => s.create({ first: 'jane' }));
     expect(e).toBeInstanceOf(Invalid);
     expect((e as Invalid).errors).toHaveProperty('phone');
-    const c = s.create({ ...DESK, status: 'approved', version: 9, back_note: 'x' });
+    const c = await s.create({ ...DESK, status: 'approved', version: 9, back_note: 'x' });
     expect(c).toMatchObject({ status: 'waiting', version: 1, back_note: '' });
     expect(c).not.toHaveProperty('color');
-    expect(s.get(c.id)?.status).toBe('waiting');
-    expect(s.list(['approved'])).toEqual([]);
+    expect((await s.get(c.id))?.status).toBe('waiting');
+    expect(await s.list(['approved'])).toEqual([]);
   });
 
-  it('round-trips lines', () => {
-    const t = s.create(DESK);
+  it('round-trips lines', async () => {
+    const t = await s.create(DESK);
     edit(
       t,
       {
@@ -92,60 +88,54 @@ describe('TicketStore', () => {
       },
       'desk',
     );
-    s.save(t, 1);
-    expect(s.get(t.id)?.lines).toEqual<Line[]>([
+    await s.save(t, 1);
+    expect((await s.get(t.id))?.lines).toEqual<Line[]>([
       { desc: 'DIAG', qty: 1, price: null, labor: 60, code: '', id: 1 },
       { desc: 'BRAKE PADS', qty: 2, price: 45, labor: 80, code: 'PADS', id: 2 },
     ]);
   });
 
-  it('save bumps the version, keeps created; an old version is Stale with the stored ticket', () => {
-    const t = s.create(DESK);
+  it('save bumps the version, keeps created; an old version is Stale with the stored ticket', async () => {
+    const t = await s.create(DESK);
     t.lines = normalize({ lines: [{ desc: 'oil', price: 30, labor: 20 }] }).clean.lines ?? [];
-    const saved = s.save(t, 1);
+    const saved = await s.save(t, 1);
     expect(saved).toBe(t);
     expect(saved.version).toBe(2);
-    const got = s.get(t.id) as Ticket;
+    const got = (await s.get(t.id)) as Ticket;
     expect(got.version).toBe(2);
     expect(got.created).toBe(t.created);
     expect(got.lines).toEqual([{ desc: 'OIL', qty: 1, price: 30, labor: 20, code: '', id: 1 }]);
-    const other = s.get(t.id) as Ticket;
+    const other = (await s.get(t.id)) as Ticket;
     other.notes = 'from the phone';
-    s.save(other, 2);
+    await s.save(other, 2);
     t.notes = 'from the ipad';
-    const e = thrown(() => s.save(t, 2));
+    const e = await thrown(() => s.save(t, 2));
     expect(e).toBeInstanceOf(Stale);
     expect((e as Stale).ticket).toMatchObject({ notes: 'from the phone', version: 3 });
     expect(t.version).toBe(2); // the refused copy is left as it was
-    expect(s.get(t.id)?.notes).toBe('from the phone');
-    expect(db.isTransaction).toBe(false);
+    expect((await s.get(t.id))?.notes).toBe('from the phone');
   });
 
-  it('save keeps the stored created even if the copy changed it', () => {
-    const t = s.create(DESK);
+  it('save keeps the stored created even if the copy changed it', async () => {
+    const t = await s.create(DESK);
     const created = t.created;
     t.created = '1999-01-01T00:00:00';
-    s.save(t, 1);
+    await s.save(t, 1);
     expect(t.created).toBe(created);
-    expect(s.get(t.id)?.created).toBe(created);
+    expect((await s.get(t.id))?.created).toBe(created);
   });
 
-  it('save of an unknown id is NotFound and leaves no transaction open', () => {
-    const e = thrown(() => s.save({ ...(s.create(DESK) as Ticket), id: 42 }, 1));
+  it('save of an unknown id is NotFound and leaves nothing locked', async () => {
+    const e = await thrown(async () => s.save({ ...(await s.create(DESK)), id: 42 }, 1));
     expect(e).toBeInstanceOf(NotFound);
-    expect(db.isTransaction).toBe(false);
-    expect(s.save(s.get(1) as Ticket, 1).version).toBe(2); // nothing left locked
+    expect((await s.save((await s.get(1)) as Ticket, 1)).version).toBe(2); // nothing left locked
   });
 
-  it('loads old tickets: dataclass defaults filled, unknown keys kept', () => {
-    db.prepare('INSERT INTO tickets (id, status, data) VALUES (?, ?, ?)').run(
-      5,
-      'review',
-      JSON.stringify({ first: 'OLD', lines: [{ desc: 'X' }], zz_future: 'x' }),
-    );
-    const t = s.get(5) as Ticket;
+  it('loads old tickets: dataclass defaults filled, unknown keys kept', async () => {
+    const id = await s.raw('review', { first: 'OLD', lines: [{ desc: 'X' }], zz_future: 'x' });
+    const t = (await s.get(id)) as Ticket;
     expect(t).toMatchObject({
-      id: 5,
+      id,
       status: 'review',
       first: 'OLD',
       last: '',
@@ -157,29 +147,77 @@ describe('TicketStore', () => {
     });
     expect(t.lines).toEqual([{ desc: 'X', qty: 1, price: null, labor: null, code: '', id: 0 }]);
     edit(t, { deposits: [{ amount: 10, date: yesterday() }] }, 'desk');
-    s.save(t, 1);
-    const got = s.get(5) as Ticket;
+    await s.save(t, 1);
+    const got = (await s.get(id)) as Ticket;
     expect(got.deposits).toEqual([{ amount: 10, method: 'cash', date: yesterday(), note: '', id: 1 }]);
     expect(got.zz_future).toBe('x');
   });
 
-  it('fills deposit defaults', () => {
-    db.prepare('INSERT INTO tickets (id, status, data) VALUES (?, ?, ?)').run(
-      6,
-      'working',
-      JSON.stringify({ deposits: [{ amount: 5 }] }),
-    );
-    expect(s.get(6)?.deposits).toEqual([{ amount: 5, method: 'cash', date: '', note: '', id: 0 }]);
+  it('fills deposit defaults', async () => {
+    const id = await s.raw('working', { deposits: [{ amount: 5 }] });
+    expect((await s.get(id))?.deposits).toEqual([{ amount: 5, method: 'cash', date: '', note: '', id: 0 }]);
   });
 
-  it('writes data as Python json.dumps would: field order, separators, ASCII escapes, no id/status', () => {
-    const t = s.create({ ...DESK, notes: 'café "ok"\n2' });
-    const { data } = db.prepare('SELECT data FROM tickets WHERE id = ?').get(t.id) as { data: string };
-    expect(data.startsWith('{"first": "JANE", "last": "DOE", "phone": "(555)010-0000", ')).toBe(true);
-    expect(data).toContain('"notes": "caf\\u00e9 \\"ok\\"\\n2", "lines": [], "deposits": [], "back_note": ""');
-    expect(
-      data.endsWith(`"updated": "${t.updated}", "version": 1, "deleted_at": "", "deleted_by": "", "deleted_from": ""}`),
-    ).toBe(true); // the three are always written, empty when not deleted (the dataclass has them)
-    expect(data).not.toMatch(/"id"|"status"/);
+  it('stores every dataclass field but id and status in data; status and updated as columns too', async () => {
+    const t = await s.create({ ...DESK, notes: 'café "ok"\n2' });
+    const row = (await pg.db.withShop(shop, (q) =>
+      q.one<{ data: Record<string, unknown>; status: string; updated: string }>(
+        'SELECT data, status, updated FROM tickets WHERE id = $1',
+        [t.id],
+      ),
+    )) as { data: Record<string, unknown>; status: string; updated: string };
+    expect([row.status, row.updated]).toEqual(['waiting', t.updated]);
+    expect(row.data).toMatchObject({ first: 'JANE', last: 'DOE', phone: '(555)010-0000', notes: 'café "ok"\n2', lines: [], deposits: [] });
+    expect(row.data).toMatchObject({ updated: t.updated, version: 1, deleted_at: '', deleted_by: '', deleted_from: '' }); // the three always written
+    expect(row.data).not.toHaveProperty('id');
+    expect(row.data).not.toHaveProperty('status');
+  });
+
+  it('two shops create tickets at once: each gets 1..20 with no gaps or repeats', async () => {
+    const other = await pg.shop();
+    const t = shopTickets(pg.db, other, store);
+    const made = await Promise.all([
+      ...Array.from({ length: 20 }, () => s.create(DESK).then((x) => ['a', x.id] as const)),
+      ...Array.from({ length: 20 }, () => t.create(DESK).then((x) => ['b', x.id] as const)),
+    ]);
+    const ids = (shopName: string): number[] =>
+      made
+        .filter(([w]) => w === shopName)
+        .map(([, id]) => id)
+        .sort((x, y) => x - y);
+    const oneToTwenty = Array.from({ length: 20 }, (_, i) => i + 1);
+    expect(ids('a')).toEqual(oneToTwenty);
+    expect(ids('b')).toEqual(oneToTwenty);
+    expect((await s.list()).map((x) => x.id)).toEqual([...oneToTwenty].reverse());
+    expect((await t.list()).map((x) => x.id)).toEqual([...oneToTwenty].reverse());
+  });
+
+  it('two saves of one ticket at the same version: one succeeds, the other is Stale with the stored ticket', async () => {
+    const made = await s.create(DESK);
+    const copy = async (notes: string): Promise<Ticket> => ({ ...((await s.get(made.id)) as Ticket), notes });
+    const [x, y] = [await copy('from the phone'), await copy('from the desk')];
+    const got = await Promise.allSettled([s.save(x, 1), s.save(y, 1)]);
+    const won = got.filter((r) => r.status === 'fulfilled');
+    const lost = got.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect([won.length, lost.length]).toEqual([1, 1]);
+    const e = lost[0]?.reason as Stale;
+    expect(e).toBeInstanceOf(Stale);
+    const stored = (await s.get(made.id)) as Ticket;
+    expect(stored.version).toBe(2);
+    expect(e.ticket).toEqual(stored); // the winner's write, as stored
+    expect([x.notes, y.notes]).toContain(stored.notes);
+  });
+
+  it('a shop never reads, saves or purges another shop\'s ticket of the same number', async () => {
+    const other = await pg.shop();
+    const t = shopTickets(pg.db, other, store);
+    const mine = await s.create(DESK);
+    const theirs = await t.create({ ...DESK, first: 'bo' });
+    expect([mine.id, theirs.id]).toEqual([1, 1]);
+    expect((await s.get(1))?.first).toBe('JANE');
+    expect((await t.get(1))?.first).toBe('BO');
+    mine.notes = 'mine';
+    await s.save(mine, 1);
+    expect((await t.get(1))?.version).toBe(1);
   });
 });

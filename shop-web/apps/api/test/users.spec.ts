@@ -120,9 +120,9 @@ describe('users', () => {
     const e: unknown = await s.inShop((q) => s.accounts.add(q, 'Strauß', 'admin', PASSWORD)).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(Invalid);
     expect((e as Invalid).errors).toHaveProperty('name');
-    const st = s.store.create(CAR); // a ticket naming Al in other letters: not Al's
+    const st = await s.tickets.create(CAR); // a ticket naming Al in other letters: not Al's
     move(st, 'working', 'AL FIXIT');
-    s.store.save(st, 1);
+    await s.tickets.save(st, 1);
     const al = await s.tech('Al Fixit');
     expect((await call(`/api/tickets/${st.id}`, undefined, al))[0]).toBe(404);
     expect((await call(`/api/tickets/${st.id}`, { version: 2, notes: 'x' }, al))[0]).toBe(404);

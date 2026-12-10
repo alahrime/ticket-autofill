@@ -2,7 +2,9 @@
 // list's ETag, owners matched exactly, and the JSON bad-request / stalled-body cases on the real
 // POST /api/tickets. The kiosk parts are left out (the check-in iPad is retired): its tickets are made at
 // the desk here.
+import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
+import { join } from 'node:path';
 import { move } from '@shop/domain';
 import {
   ADMIN,
@@ -802,9 +804,9 @@ describe('tickets', () => {
 
   it('owners match exactly; names fold only when picking', async () => {
     const a = await s.admin();
-    const st = s.store.create(CAR); // a ticket naming Al in other letters: not Al's
+    const st = await s.tickets.create(CAR); // a ticket naming Al in other letters: not Al's
     move(st, 'working', 'AL FIXIT');
-    s.store.save(st, 1);
+    await s.tickets.save(st, 1);
     const al = await s.tech('Al Fixit');
     expect((await call(`/api/tickets/${st.id}`, undefined, al))[0]).toBe(404);
     expect(
@@ -864,11 +866,12 @@ describe('tickets', () => {
     );
     expect([code, w.mechanic]).toEqual([200, 'Al Fixit']);
     // unknown stored keys stay in the database but are not shown
-    s.db
-      .prepare(
-        "UPDATE tickets SET data = json_set(data, '$.secret_extra', 'x') WHERE id = ?",
-      )
-      .run(t.id);
+    await s.inShop((q) =>
+      q.run(
+        "UPDATE tickets SET data = jsonb_set(data, '{secret_extra}', '\"x\"') WHERE id = $1",
+        [t.id],
+      ),
+    );
     const shown = (await call(url, undefined, a))[1];
     expect(shown).not.toHaveProperty('secret_extra');
     expect(Object.keys(shown)).toEqual([
@@ -899,6 +902,31 @@ describe('tickets', () => {
       'totals',
       'vin_warning',
     ]);
+  });
+});
+
+describe('field order (jsonb keeps no key order)', () => {
+  // key-order.stored.json: a stored ticket with odd key order and unknown keys (top level, in a line, in a
+  // deposit). key-order.reply.json: the bytes GET /api/tickets/7 replied for it on the SQLite server, before
+  // tickets moved to Postgres.
+  const fixture = (name: string): string => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
+
+  it("a stored ticket with an unknown key and odd key order replies in today's field order with the unknown key kept", async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    await s.inShop((q) =>
+      q.run(
+        "INSERT INTO tickets (shop_id, id, status, data, updated) VALUES (current_setting('app.shop_id')::int, 7, 'review', $1::jsonb, '')",
+        [fixture('key-order.stored.json')],
+      ),
+    );
+    const got = await s.call('/api/tickets/7', undefined, a);
+    expect([got.status, got.text]).toEqual([200, fixture('key-order.reply.json')]);
+    // a save writes the unknown keys back, wherever they were
+    const [code] = await call('/api/tickets/7', { version: 3, notes: 'saved' }, a);
+    expect(code).toBe(200);
+    const data = (await s.tickets.data(7)) as J;
+    expect([data.zz_future, data.lines[0].zz_line, data.deposits[0].zz_dep]).toEqual(['kept as is', true, 1]);
   });
 });
 
@@ -973,6 +1001,6 @@ describe('JSON bodies on POST /api/tickets', () => {
     expect(Date.now() - start).toBeLessThan(5000);
     expect((await s.call('/api/me', undefined, c)).status).toBe(200);
     expect(s.log()).toContain('POST /api/tickets dropped');
-    expect(s.store.list()).toEqual([]);
+    expect(await s.tickets.list()).toEqual([]);
   });
 });
