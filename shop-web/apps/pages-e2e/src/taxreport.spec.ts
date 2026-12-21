@@ -40,18 +40,16 @@ test('a ticket saves with no address, and keeps one typed', async ({ page }) => 
   for (const k of ['first', 'last', 'phone', 'year', 'make', 'model']) await page.locator(`#t-${k}`).fill(c[k] as string);
   await page.locator('#t-model').press('Tab');
   await page.getByRole('button', { name: 'Save ticket' }).click();
-  await expect(page.locator('#flash')).toBeVisible();
+  await expect(page.locator('#title')).toHaveText(/^Ticket #/); // saved, and still open
   const mine = async () => {
     const r = await (await page.context().request.get('/api/tickets')).json();
     return r.tickets.find((t: { last: string }) => t.last === (c['last'] as string).toUpperCase());
   };
   await expect.poll(mine).toBeTruthy();
   expect(await mine()).not.toHaveProperty('street');
-  await page.goto(`/admin`);
-  await page.getByText((c['last'] as string).toUpperCase()).first().click();
   await page.getByLabel('Street address (optional)').fill('1 test st');
   await page.getByLabel('City (optional)').fill('testville');
-  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(async () => (await mine()).street).toBe('1 TEST ST');
   expect((await mine()).city).toBe('TESTVILLE');
 });

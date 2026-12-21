@@ -380,11 +380,14 @@ for (const n of [1, 25]) {
     const margins = await page.evaluate(() =>
       Array.from(document.styleSheets)
         .flatMap((ss) => Array.from(ss.cssRules))
-        .filter((r): r is CSSPageRule => r instanceof CSSPageRule)
+        // the tax report's own named page (@page tax-report) is only for elements that ask for it: checked next
+        .filter((r): r is CSSPageRule => r instanceof CSSPageRule && r.selectorText !== 'tax-report')
         .map((r) => [r.style.marginTop, r.style.marginRight, r.style.marginBottom, r.style.marginLeft]),
     );
     // no page margin: Chrome prints no header or footer of its own (the page's title top left, its URL top right)
     expect(margins).toEqual([['0px', '0px', '0px', '0px']]);
+    const named = await page.locator('body, .bill-print, .bill-print *').evaluateAll((els) => els.filter((e) => getComputedStyle(e).getPropertyValue('page') !== 'auto').length);
+    expect(named).toBe(0); // nothing on the bill asks for a named page
     // and the bill itself never shows the page's title or its URL
     const shown = await page.locator('.bill-print').innerText();
     const [title, url] = await page.evaluate(() => [document.title, location.href]);
