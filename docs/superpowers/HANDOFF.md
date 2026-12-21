@@ -2,12 +2,12 @@
 
 **Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
 
-## One-page bills, deposits sooner, storage $135 — BUILT, NOT LIVE (2026-12-21)
+## One-page bills, deposits sooner, storage $135 — LIVE (2026-12-21)
 - **Branch `one-page-deposits`** (worktree `../ticket-autofill-one-page`). Design and plan: `docs/superpowers/specs/2026-12-21-one-page-deposits-design.md`.
 - **Print:** a sheet stays 8.9in; 15 full-size lines beside the shop's header (was 13), then only the lines shrink, 9pt to 6pt (about 22 lines), before a second sheet. A bill of 2+ sheets waits for "Print anyway". Checked in Chromium with iPhone margins, not on a real iPhone.
 - **Deposits:** on a new ticket and in Fix bill they wait in `S.staged` and go with Save ticket / Save & reprint; a typed, unadded one stops saving a new ticket, sending and billing.
 - **Storage fee:** $135.00 in `billText.ts`; reprints of older bills show it too.
-- **Go live (the owner's call):** merge, build `api admin-app` in the main folder, `start-shop.bat`. `web/admin.html` is live as soon as it is merged there.
+- **Live:** merged into `main`, built, `start-shop.bat` at 18:01; 401 locally and through the tunnel, 1 cloudflared. Not pushed. Owner to reprint 8003250 from the phone.
 
 ## Capitals, Add as labor, InvoMax-style ticket fields, Bill history date sort — LIVE (2026-12-01)
 - **Capitals:** `cleanLine` (libs/domain clean.ts) uppercases a line's desc and note; desk (`input.d, input.n`) and phone (`#ldesc`, `#lnote`) uppercase as you type. Old lowercase lines turn to capitals on their next save; printed bills are unchanged.
