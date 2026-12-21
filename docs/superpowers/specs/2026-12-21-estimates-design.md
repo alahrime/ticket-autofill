@@ -1,6 +1,6 @@
 # Estimates: design
 
-**Status:** waiting for the owner's approval (2026-12-21).
+**Status:** approved by the owner 2026-12-21, with the printed wording "This is an estimate".
 
 ## Why
 Give a customer a written price before any work. Until they agree it is not income, so it must stay out of
@@ -18,7 +18,7 @@ Bill history, search and the Monthly Tax Gross Income report. When they agree it
 - **The form:** the ticket's customer, vehicle and line fields. Technician optional. No deposits yet.
   Buttons: Save, Save & print, Customer approved, Delete. It can be changed and printed again any time.
 - **The number** is E- and the ticket's own id (E-1042). It uses up no invoice number.
-- **Printout:** the bill's layout, two copies, same supplies and tax math. Headed ESTIMATE, "This is not a bill",
+- **Printout:** the bill's layout, two copies, same supplies and tax math. Headed ESTIMATE, "This is an estimate" (the owner's wording),
   its date (the day it was made), the total, and a line for the customer to sign that they approve the work.
   The bill's acceptance of charges, storage fee and balance due are not on it.
 - **Customer approved:** the same form then also asks for the technician and takes deposits and more lines.
