@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-21. **Resume here: the section just below.** This PC (Windows 10, user `Owner`) **is the shop PC**, with real customers. The TypeScript server in `shop-web` is live on 127.0.0.1:8081 through the Cloudflare tunnel, and prints the shop's own bills.
 
-**State (2026-12-21):** everything built is live and on GitHub (`main`); no feature is half done.
+**State (2026-12-21):** everything on `main` is live. Two older branches were never merged; ask the owner before picking either up, and expect them to be behind `main`: `sales-report` (1 commit, 2026-12-01: a printable monthly Sales report, totals only) and `line-cleanup` (9 commits, 2026-11-29: spelling fixes and bulk approval on Job mapping). Their worktrees are in `.claude/worktrees/`.
 
 **Before you change anything:**
 - **Work in a git worktree, never in this folder:** the live shop reads `web/` fresh from here, so saving `web/admin.html` changes the shop at once. In the worktree: `npm ci` in `shop-web`, then `NX_DAEMON=false npx nx run-many -t test lint typecheck`, `npx nx run-many -t build -p api admin-app`, and `npx playwright test` in `apps/pages-e2e` (port 18081, so one run at a time).
