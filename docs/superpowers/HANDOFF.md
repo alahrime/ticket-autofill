@@ -2,18 +2,19 @@
 
 **Updated:** 2026-12-21. **Resume here: the section just below.** This PC (Windows 10, user `Owner`) **is the shop PC**, with real customers. The TypeScript server in `shop-web` is live on 127.0.0.1:8081 through the Cloudflare tunnel, and prints the shop's own bills.
 
-**State (2026-12-21):** everything on `main` is live. Two older branches were never merged; ask the owner before picking either up, and expect them to be behind `main`: `sales-report` (1 commit, 2026-12-01: a printable monthly Sales report, totals only) and `line-cleanup` (9 commits, 2026-11-29: spelling fixes and bulk approval on Job mapping). Their worktrees are in `.claude/worktrees/`.
+**State (2026-12-21):** everything on `main` is live. Two older branches were never merged; ask the owner before picking either up, and expect them to be behind `main`: `sales-report` (1 commit, 2026-12-01: a printable monthly Sales report, totals only; replaced by the tax report below) and `line-cleanup` (9 commits, 2026-11-29: spelling fixes and bulk approval on Job mapping). Their worktrees are in `.claude/worktrees/`.
 
 **Before you change anything:**
 - **Work in a git worktree, never in this folder:** the live shop reads `web/` fresh from here, so saving `web/admin.html` changes the shop at once. In the worktree: `npm ci` in `shop-web`, then `NX_DAEMON=false npx nx run-many -t test lint typecheck`, `npx nx run-many -t build -p api admin-app`, and `npx playwright test` in `apps/pages-e2e` (port 18081, so one run at a time).
 - **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
 - `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
 
-## Monthly Tax Gross Income report, customer address — on branch `tax-report`, NOT LIVE (2026-12-21)
+## Monthly Tax Gross Income report, customer address — LIVE (2026-12-21)
 - **Design:** `docs/superpowers/specs/2026-12-21-tax-report-address-design.md`. Replaces the unmerged `sales-report` branch.
 - **Report:** `/tax-report` (header button on the desk and the admin app) -> GET `/api/reports/tax?from&to` (`history/taxreport.ts`): one row per bill; the page adds them up (`reports/taxTotals.ts`).
 - **Checked on a copy of the real data:** November 2026 gives InvoMax's Sales Journal figures (125 bills, net 62,013.33, tax 1,836.97, parts 29,251.68, labor 31,128.97, supplies 1,632.68). Taxable is worked back from the tax on the few bills partly untaxed: 8003038 reads 1,066.00, InvoMax 1,065.94.
 - **InvoMax was still used in December:** 12 bills, 11 of them with a number one of our bills has. Three look billed in both (8003200/8003198, 8003211/8003250, 8003219/8003278): flagged on the page, left out only when ticked. The choice lives in the URL, so it is not remembered.
+- **Live:** merged into `main` (3b5f7bd), built, `start-shop.bat` at 18:34; 401 locally and through the tunnel, 1 cloudflared. Not pushed. Not printed on paper, and no signed-in check on the live server. Previous version: 1278955.
 - **Address:** optional `street`, `city`, `state`, `zip` on the desk ticket; `customer.address` lines in the bill snapshot; phones never get it.
 
 ## One-page bills, deposits sooner, storage $135 — LIVE (2026-12-21)
