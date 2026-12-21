@@ -224,6 +224,7 @@
   font-weight: bold;
   text-align: right;
   min-width: 0;
+  white-space: pre-line; /* the address: a line each */
 }
 
 .bill-print .bar {

@@ -1,0 +1,337 @@
+/* The Monthly Tax Gross Income report: a white sheet on the dark page, printed as shown (letter, portrait).
+   Parts teal and labor amber as on the tickets, supplies violet, tax rose: --hue marks (>= 3:1 on white), --ink the
+   text (>= 4.5:1 on white and on the shaded rows). */
+.tax-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 16px;
+}
+.tax-controls label {
+  margin: 0;
+}
+.tax-controls input {
+  display: block;
+  width: auto;
+  min-width: 170px;
+  margin-top: 4px;
+  font-size: 16px;
+}
+.tax-controls .primary {
+  margin-left: auto;
+}
+.tax-dups {
+  max-width: 1100px;
+  margin: 0 auto 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--warn);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.tax-dups h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.tax-dups p {
+  margin: 0;
+  color: var(--muted);
+}
+.tax-dups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tax-dups label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+}
+.tax-dups input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+.stale {
+  opacity: 0.5;
+}
+
+.tax-sheet {
+  --hue: #334155;
+  --ink: #0f172a;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 32px 36px;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 8px 32px #0009;
+  color-scheme: light;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.tax-sheet .c-gross {
+  --hue: #1d4ed8;
+  --ink: #1e3a8a;
+}
+.tax-sheet .c-parts {
+  --hue: #0d9488;
+  --ink: #115e59;
+}
+.tax-sheet .c-labor {
+  --hue: #d97706;
+  --ink: #8a3b0a;
+}
+.tax-sheet .c-supplies {
+  --hue: #7c3aed;
+  --ink: #5b21b6;
+}
+.tax-sheet .c-tax {
+  --hue: #e11d48;
+  --ink: #9f1239;
+}
+.tax-sheet > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: end;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 3px solid #1e3a8a;
+}
+.tax-sheet > header p {
+  margin: 0;
+}
+.tax-sheet .shop {
+  color: #475569;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.tax-sheet h2 {
+  margin: 0;
+  font-size: 24px;
+}
+.tax-sheet .when {
+  color: #475569;
+  font-size: 14px;
+  text-align: right;
+}
+.tax-sheet .range {
+  color: #0f172a;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.tax-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+.tax-tiles div {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-top: 4px solid var(--hue);
+  border-radius: 8px;
+}
+.tax-tiles dt {
+  color: #475569;
+  font-size: 13px;
+}
+.tax-tiles dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.tax-shares {
+  margin: 0 0 20px;
+}
+.tax-shares .bar {
+  display: flex;
+  gap: 2px;
+  height: 18px;
+}
+.tax-shares .bar span {
+  flex: 0 1 0;
+  min-width: 2px;
+  background: var(--hue);
+}
+.tax-shares .bar span:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.tax-shares .bar span:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.tax-shares figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 6px;
+  color: #334155;
+  font-size: 13px;
+}
+.tax-shares i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--hue);
+}
+
+.tax-scroll {
+  overflow-x: auto;
+}
+.tax-table {
+  margin-bottom: 18px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.tax-table caption {
+  padding: 4px 0;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: left;
+}
+.tax-sheet .tax-table th,
+.tax-sheet .tax-table td {
+  padding: 6px;
+  border-bottom: 1px solid #e2e8f0;
+  color: var(--ink);
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.tax-sheet .tax-table thead th {
+  border-bottom: 3px solid var(--hue);
+  background: #f8fafc;
+  font-size: 13px;
+  vertical-align: bottom;
+}
+.tax-sheet .tax-table .n {
+  text-align: right;
+  white-space: nowrap;
+}
+.tax-sheet .tax-table thead .n {
+  white-space: normal;
+}
+.tax-table tbody:not(.total) tr:nth-child(even) {
+  background: #e8eef7;
+}
+.tax-table .day {
+  white-space: nowrap;
+}
+.tax-table td.c-gross {
+  font-weight: 600;
+}
+.tax-sheet .tax-table .total th,
+.tax-sheet .tax-table .total td {
+  border-top: 2px solid #1e3a8a;
+  border-bottom: 0;
+  background: #dbe6f8;
+  font-weight: 700;
+}
+.tax-note {
+  margin: 0 0 8px;
+  color: #475569;
+  font-size: 13px;
+}
+
+@media (max-width: 700px) {
+  .tax-sheet {
+    padding: 18px 14px;
+  }
+  .tax-sheet .when {
+    text-align: left;
+  }
+  .tax-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tax-tiles dd {
+    font-size: 17px;
+  }
+  .tax-controls > * {
+    flex: 1 1 140px;
+  }
+  .tax-controls input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media print {
+  html:has(.tax-sheet),
+  body:has(.tax-sheet) {
+    background: #fff;
+  }
+  body:has(.tax-sheet) > * .top,
+  body:has(.tax-sheet) h1,
+  .tax-page .no-print {
+    display: none;
+  }
+  main:has(.tax-sheet) {
+    max-width: none;
+    padding: 0;
+  }
+  /* print.css sets @page's margin to 0 for the bill: this page names its own */
+  .tax-sheet {
+    page: tax-report;
+    max-width: none;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .tax-sheet h2 {
+    font-size: 15pt;
+  }
+  .tax-tiles {
+    gap: 6px;
+    margin: 10px 0;
+  }
+  .tax-tiles div {
+    padding: 5px 8px;
+  }
+  .tax-tiles dt {
+    font-size: 8pt;
+  }
+  .tax-tiles dd {
+    font-size: 12pt;
+  }
+  .tax-shares {
+    margin-bottom: 10px;
+  }
+  .tax-scroll {
+    overflow: visible;
+  }
+  .tax-table {
+    font-size: 8pt;
+  }
+  .tax-sheet .tax-table thead th {
+    font-size: 8pt;
+  }
+  .tax-sheet .tax-table th,
+  .tax-sheet .tax-table td {
+    padding: 2.5px 4px;
+  }
+  .tax-table tr {
+    break-inside: avoid;
+  }
+  .tax-table .total {
+    break-before: avoid;
+  }
+}
+@page tax-report {
+  size: letter portrait;
+  margin: 0.5in;
+}

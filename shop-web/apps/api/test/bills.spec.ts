@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused } from '@shop/domain';
 import { normalPlate } from '@shop/invomax';
-import { splitVehicle } from '../src/history/bills';
+import { splitAddress, splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
 
 jest.setTimeout(60_000);
@@ -54,6 +54,7 @@ function imLine(no: string, n: number, vehicle = '2019 Cadillac XT5'): void {
     )
     .run(no, n, `P${n}`, `ITEM ${n}`, vehicle);
 }
+const NO_ADDRESS = { street: '', city: '', state: '', zip: '' };
 const link = (ticket: number, no: string): void => {
   s.db
     .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', '2026-11-21T09:00:00', 'auto')")
@@ -143,20 +144,26 @@ describe('Bill history', () => {
   it('a new ticket for a past customer: from our ticket when there is one, else from InvoMax (vehicle split)', async () => {
     expect(await get('/api/invoices/im9000001/new-ticket')).toEqual([
       200,
-      { first: 'JANE', last: 'TESTCASE', phone: '(555)010-0000', plate: 'TST-0001', year: '2019', make: 'CADILLAC', model: 'XT5' },
+      { first: 'JANE', last: 'TESTCASE', phone: '(555)010-0000', ...NO_ADDRESS, plate: 'TST-0001', year: '2019', make: 'CADILLAC', model: 'XT5' },
     ]);
     expect(await get('/api/invoices/im9000002/new-ticket')).toEqual([
       200,
-      { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
+      { first: 'JOHN', last: 'ROE', phone: '5550100002', ...NO_ADDRESS, plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
     ]);
     expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
     bill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' });
     expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
-      first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
+      first: '', last: 'ROE AUTO BODY', phone: '5550100000', ...NO_ADDRESS, plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
     });
     expect((await get('/api/invoices/im9999999/new-ticket'))[0]).toBe(404);
     expect((await get('/api/invoices/t999/new-ticket'))[0]).toBe(404);
     expect((await get('/api/invoices/zz/new-ticket'))[0]).toBe(404);
+  });
+
+  it("splits InvoMax's address text into our boxes, and leaves junk blank", () => {
+    expect(splitAddress('12 Test  St #4, Test Ville, VA 22000')).toEqual({ street: '12 TEST ST #4', city: 'TEST VILLE', state: 'VA', zip: '22000' });
+    expect(splitAddress('12 N. TEST ST, ,')).toEqual({ ...NO_ADDRESS, street: '12 N. TEST ST' });
+    for (const t of ['', ', ,', 'ARLINGTON VA.22201, ,', '12 TEST ST, VA.22000,']) expect([t, splitAddress(t)]).toEqual([t, NO_ADDRESS]);
   });
 
   it("splits InvoMax's vehicle text into year, make and model", () => {
@@ -471,7 +478,7 @@ describe('who may', () => {
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
+  const GETS = ['/api/reports/tax?from=2026-11-01&to=2026-11-30', '/api/upkeep/status', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000', '/api/needs-bill'];
   const POSTS: Array<[string, unknown]> = [
     ['/api/upkeep/import', {}],
     ['/api/upkeep/copy-backups', {}],

@@ -61,6 +61,14 @@ describe('App', () => {
     expect(screen.queryByRole('banner')).not.toBeInTheDocument();
   });
 
+  it('routes /tax-report to the report, its button marked in the header', () => {
+    mockFetch(() => undefined);
+    window.history.replaceState(null, '', '/tax-report');
+    renderWithClient(<App />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Monthly Tax Gross Income' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Monthly Tax Gross Income' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('anything else says so', () => {
     mockFetch(() => undefined);
     window.history.replaceState(null, '', '/app/x');

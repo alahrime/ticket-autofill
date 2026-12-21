@@ -35,12 +35,12 @@ beforeEach(async () => {
 afterEach(() => s.close());
 
 describe('the app pages', () => {
-  it.each(['/bills', '/jobs'])('%s: 303 to /admin without a session', async (path) => {
+  it.each(['/bills', '/jobs', '/tax-report'])('%s: 303 to /admin without a session', async (path) => {
     const r = await s.call(path);
     expect([r.status, r.headers.location]).toEqual([303, '/admin']);
   });
 
-  it.each(['/bills', '/jobs'])('%s: the built index.html for an admin, no-store and with the CSP', async (path) => {
+  it.each(['/bills', '/jobs', '/tax-report'])('%s: the built index.html for an admin, no-store and with the CSP', async (path) => {
     const r = await s.call(path, undefined, a);
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toBe('text/html; charset=utf-8');

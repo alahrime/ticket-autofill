@@ -9,7 +9,7 @@ import { noteActor } from '../http/log';
 import { page, redirect, sendHtml } from '../http/pages';
 import { sessionOf } from '../http/security';
 
-export const APP_PAGES = ['/bills', '/jobs', /^\/bills\/\d{1,7}\/print$/] as const;
+export const APP_PAGES = ['/bills', '/jobs', '/tax-report', /^\/bills\/\d{1,7}\/print$/] as const;
 const ASSETS = '/app/assets/';
 export const ASSET_CACHE = 'public, max-age=31536000, immutable';
 

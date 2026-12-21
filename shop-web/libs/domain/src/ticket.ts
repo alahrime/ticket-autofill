@@ -25,6 +25,11 @@ export type Ticket = {
   first: string;
   last: string;
   phone: string;
+  /** The customer's address, all optional; absent on a ticket that never had one. */
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   year: string;
   make: string;
   model: string;
@@ -82,6 +87,9 @@ export class Invalid extends Error {
 
 export const REQUIRED = ['first', 'last', 'phone', 'year', 'make', 'model'] as const;
 export const UPPER = ['first', 'last', 'make', 'model', 'plate'] as const;
+/** The customer's address: optional, the desk's only (a phone neither sees nor changes it). field -> longest. */
+export const ADDRESS = { street: 80, city: 40, state: 20, zip: 10 } as const;
+export const ADDRESS_KEYS = ['street', 'city', 'state', 'zip'] as const;
 export const TEXT = ['request', 'mechanic', 'odometer', 'vin', 'notes'] as const;
 export const LONG: readonly string[] = ['request', 'notes']; // up to 2000 chars; other text fields 80
 export const MECHANIC_KEYS: ReadonlySet<string> = new Set(['lines', 'odometer', 'vin', 'notes']);

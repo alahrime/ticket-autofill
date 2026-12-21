@@ -138,7 +138,7 @@ export const titleFits = (title: string): boolean => estPt(title, TITLE) <= TEXT
 export type HeaderText = {
   addressLine: string;
   contactLine: string;
-  /** Name, phone. */
+  /** Name, phone, then the address's lines (none when the bill has no address). */
   customer: string[];
   /** Year / Make / Model, then License, Technician (the `mechanic` field; left column), then Odometer, VIN (right column). */
   vehicle: string[];

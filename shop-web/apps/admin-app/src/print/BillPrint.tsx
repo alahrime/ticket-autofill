@@ -40,7 +40,7 @@ export function headerText(bill: BillSnapshot): HeaderText {
   return {
     addressLine: shop.address.join(' | '),
     contactLine: `TEL ${printPhone(shop.phone)} HOURS ${shop.hours}`,
-    customer: [`${c.first} ${c.last}`.trim().toUpperCase(), printPhone(c.phone)],
+    customer: [`${c.first} ${c.last}`.trim().toUpperCase(), printPhone(c.phone), ...(c.address ?? [])],
     vehicle: [`${v.year} ${v.make} ${v.model}`.trim(), v.plate, bill.mechanic, v.odometer, v.vin],
   };
 }
@@ -101,7 +101,7 @@ function Pairs({ rows }: { rows: Array<[string, string]> }) {
 function Header({ bill, page, pages, scale }: { bill: BillSnapshot; page: number; pages: number; scale: number }) {
   const date = printDate(bill.date);
   const h = headerText(bill);
-  const [name = '', phone = ''] = h.customer;
+  const [name = '', phone = '', ...address] = h.customer;
   const [ymm = '', plate = '', mechanic = '', odometer = '', vin = ''] = h.vehicle;
   return (
     <header className="head" style={scale < 1 ? { zoom: scale } : undefined}>
@@ -121,6 +121,7 @@ function Header({ bill, page, pages, scale }: { bill: BillSnapshot; page: number
         <Pairs
           rows={[
             ['Name', name],
+            ...(address.length ? [['Address', address.join('\n')] as [string, string]] : []),
             ['Phone', phone],
           ]}
         />

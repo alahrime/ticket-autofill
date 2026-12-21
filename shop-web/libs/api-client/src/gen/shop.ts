@@ -47,6 +47,7 @@ import type {
   FirstNumberIn,
   GetCatalogParams,
   GetOwnBillParams,
+  GetTaxReportParams,
   GoneResponse,
   Hint,
   ImportFailedResponse,
@@ -79,6 +80,7 @@ import type {
   StartImport202,
   SuggestPrices200,
   SuggestPricesParams,
+  TaxReport,
   Ticket,
   TicketOwnBill,
   Upkeep,
@@ -2437,6 +2439,146 @@ export function useListInvoices<TData = Awaited<ReturnType<typeof listInvoices>>
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListInvoicesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type getTaxReportResponse200 = {
+  data: TaxReport
+  status: 200
+}
+
+export type getTaxReportResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type getTaxReportResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type getTaxReportResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type getTaxReportResponseSuccess = (getTaxReportResponse200) & {
+  headers: Headers;
+};
+export type getTaxReportResponseError = (getTaxReportResponse400 | getTaxReportResponse401 | getTaxReportResponse403) & {
+  headers: Headers;
+};
+
+export type getTaxReportResponse = (getTaxReportResponseSuccess | getTaxReportResponseError)
+
+export const getGetTaxReportUrl = (params: GetTaxReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/reports/tax?${stringifiedParams}` : `/api/reports/tax`
+}
+
+/**
+ * InvoMax's bills still in InvoMax, our own, and typed finals InvoMax's copy lacks, oldest first, in dollars.
+ * gross = parts + labor + supplies + tax; taxable + nontaxable = gross - tax. taxable is parts + supplies, or
+ * tax / rate where the tax charged shows part of the bill was not taxed.
+ * @summary Every bill dated in a range, for the Monthly Tax Gross Income report (admin)
+ */
+export const getTaxReport = async (params: GetTaxReportParams, options?: Parameters<typeof shopFetch>[1]): Promise<getTaxReportResponse> => {
+
+  return shopFetch<getTaxReportResponse>(getGetTaxReportUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTaxReportQueryKey = (params?: GetTaxReportParams,) => {
+    return [
+    `/api/reports/tax`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetTaxReportQueryOptions = <TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTaxReportQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaxReport>>> = ({ signal }) => getTaxReport(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTaxReportQueryResult = NonNullable<Awaited<ReturnType<typeof getTaxReport>>>
+export type GetTaxReportQueryError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>
+
+
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaxReport>>,
+          TError,
+          Awaited<ReturnType<typeof getTaxReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaxReport>>,
+          TError,
+          Awaited<ReturnType<typeof getTaxReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Every bill dated in a range, for the Monthly Tax Gross Income report (admin)
+ */
+
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTaxReportQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

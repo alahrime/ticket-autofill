@@ -21,6 +21,11 @@ export interface Ticket {
   first: string;
   last: string;
   phone: string;
+  /** Optional, with city, state and zip; admin only. */
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   year: string;
   make: string;
   model: string;

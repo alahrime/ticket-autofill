@@ -1,4 +1,4 @@
-import { billAmounts, billRows } from './bill.js';
+import { addressLines, billAmounts, billRows, taxableCents } from './bill.js';
 import type { Line } from './ticket.js';
 import { deposit, line } from './testing.js';
 
@@ -62,5 +62,30 @@ describe('billRows', () => {
   });
   it('a line with neither gives nothing', () => {
     expect(billRows([ln('NOTE', 1, null, null)])).toEqual({ labor: [], parts: [] });
+  });
+});
+
+describe('taxableCents', () => {
+  const b = { parts: 10000, labor: 5000, supplies: 750, tax: 645 };
+  it('is parts + supplies, a cent or two of rounding allowed', () => {
+    expect(taxableCents(b)).toBe(10750);
+    expect(taxableCents({ ...b, tax: 647 })).toBe(10750);
+  });
+  it('is worked back from the tax when part of the bill was not taxed', () => {
+    expect(taxableCents({ ...b, tax: 300 })).toBe(5000);
+  });
+  it('is never more than the bill, and 0 with no tax or no rate', () => {
+    expect(taxableCents({ ...b, tax: 5000 })).toBe(15750);
+    expect(taxableCents({ ...b, tax: 0 })).toBe(0);
+    expect(taxableCents(b, 0)).toBe(0);
+  });
+});
+
+describe('addressLines', () => {
+  it('prints what there is, and nothing for a ticket without one', () => {
+    expect(addressLines({ street: '1 TEST ST', city: 'TESTVILLE', state: 'VA', zip: '22000' })).toEqual(['1 TEST ST', 'TESTVILLE, VA 22000']);
+    expect(addressLines({ street: '1 TEST ST', city: '', state: '', zip: '' })).toEqual(['1 TEST ST']);
+    expect(addressLines({ zip: '22000' })).toEqual(['22000']);
+    expect(addressLines({})).toEqual([]);
   });
 });

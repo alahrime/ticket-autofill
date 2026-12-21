@@ -311,6 +311,10 @@ button.icon svg {
     flex: 1 1 0;
     padding: 12px 10px;
   }
+  .top .tools > a.btn.tax {
+    flex-basis: 100%;
+    order: 1; /* its own row, under the others and the menu */
+  }
 }
 
 main {

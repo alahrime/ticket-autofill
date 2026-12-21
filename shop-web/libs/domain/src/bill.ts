@@ -64,3 +64,24 @@ export function billRows(lines: Line[]): { labor: LaborRow[]; parts: PartRow[] }
   }
   return { labor, parts };
 }
+
+/** What the tax charged may differ from parts + supplies x rate and still be rounding (cents). */
+const TAX_SLACK = 2;
+
+/**
+ * The part of a bill that was taxed (cents), for the tax report. That is parts + supplies; when the tax charged
+ * says otherwise (part of an InvoMax bill marked as not taxed), it is worked back from the tax: tax / rate, never
+ * more than the bill before tax. No tax charged, or no rate: nothing was taxed.
+ */
+export function taxableCents(b: { parts: number; labor: number; supplies: number; tax: number }, rate = 0.06): number {
+  if (b.tax === 0 || !(rate > 0)) return 0;
+  const usual = b.parts + b.supplies;
+  if (Math.abs(b.tax - usual * rate) <= TAX_SLACK) return usual;
+  return Math.min(Math.round(b.tax / rate), usual + b.labor);
+}
+
+/** The customer's address as printed: the street, then "CITY, STATE ZIP"; no line for what is blank. */
+export function addressLines(t: Pick<Ticket, 'street' | 'city' | 'state' | 'zip'>): string[] {
+  const region = [t.state, t.zip].filter(Boolean).join(' ');
+  return [t.street ?? '', [t.city, region].filter(Boolean).join(', ')].filter(Boolean);
+}

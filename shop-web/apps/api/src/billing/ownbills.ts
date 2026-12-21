@@ -4,6 +4,7 @@
 // in own_bill_deletions (insert-only), so its number is never issued again. Money is integer cents here.
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  addressLines,
   billAmounts,
   type BillAmounts,
   billRows,
@@ -57,7 +58,8 @@ export type BillSnapshot = {
   date: string;
   /** HH:MM, 24 h, local: when it was first approved. */
   time: string;
-  customer: { first: string; last: string; phone: string };
+  /** `address`: its printed lines; absent when the ticket has none. */
+  customer: { first: string; last: string; phone: string; address?: string[] };
   vehicle: { year: string; make: string; model: string; plate: string; vin: string; odometer: string };
   mechanic: string;
   labor: LaborRow[];
@@ -271,12 +273,13 @@ export class OwnBills {
     amounts: BillAmounts,
   ): BillSnapshot {
     const rows = billRows(lines);
+    const address = addressLines(t);
     return {
       invoice_no: no,
       revision,
       date: when.date,
       time: when.time,
-      customer: { first: t.first, last: t.last, phone: t.phone },
+      customer: { first: t.first, last: t.last, phone: t.phone, ...(address.length ? { address } : {}) },
       vehicle: { year: t.year, make: t.make, model: t.model, plate: t.plate, vin: t.vin, odometer: t.odometer },
       mechanic: t.mechanic,
       labor: rows.labor,

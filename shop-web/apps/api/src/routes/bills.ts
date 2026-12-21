@@ -94,6 +94,15 @@ export function billRoutes(): Router {
     );
   });
 
+  r.get('/api/reports/tax', admin, validRequest, (req, res) => {
+    const url = req.originalUrl;
+    const from = day(first(url, 'from') ?? '', 'from');
+    const to = day(first(url, 'to') ?? '', 'to');
+    if (from > to) throw new BadInput('from must be on or before to');
+    const deps = depsOf(req);
+    res.json({ shop: deps.config.shopInfo.name, ...deps.history.taxReport(from, to) });
+  });
+
   r.get('/api/invoices/:key', admin, validKey, (req, res) => {
     const b = depsOf(req).history.bill(String(req.params['key']));
     if (!b) throw new NotFound('no such bill');

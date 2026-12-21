@@ -9,6 +9,13 @@
 - **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
 - `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
 
+## Monthly Tax Gross Income report, customer address — on branch `tax-report`, NOT LIVE (2026-12-21)
+- **Design:** `docs/superpowers/specs/2026-12-21-tax-report-address-design.md`. Replaces the unmerged `sales-report` branch.
+- **Report:** `/tax-report` (header button on the desk and the admin app) -> GET `/api/reports/tax?from&to` (`history/taxreport.ts`): one row per bill; the page adds them up (`reports/taxTotals.ts`).
+- **Checked on a copy of the real data:** November 2026 gives InvoMax's Sales Journal figures (125 bills, net 62,013.33, tax 1,836.97, parts 29,251.68, labor 31,128.97, supplies 1,632.68). Taxable is worked back from the tax on the few bills partly untaxed: 8003038 reads 1,066.00, InvoMax 1,065.94.
+- **InvoMax was still used in December:** 12 bills, 11 of them with a number one of our bills has. Three look billed in both (8003200/8003198, 8003211/8003250, 8003219/8003278): flagged on the page, left out only when ticked. The choice lives in the URL, so it is not remembered.
+- **Address:** optional `street`, `city`, `state`, `zip` on the desk ticket; `customer.address` lines in the bill snapshot; phones never get it.
+
 ## One-page bills, deposits sooner, storage $135 — LIVE (2026-12-21)
 - **Commit** 834edf8. Design and plan: `docs/superpowers/specs/2026-12-21-one-page-deposits-design.md`.
 - **Print:** a sheet stays 8.9in; 15 full-size lines beside the shop's header (was 13), then only the lines shrink, 9pt to 6pt (about 22 lines), before a second sheet. A bill of 2+ sheets waits for "Print anyway". Checked in Chromium with iPhone margins, not on a real iPhone.

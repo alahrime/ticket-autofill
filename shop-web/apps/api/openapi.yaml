@@ -573,6 +573,38 @@ paths:
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
 
+  /api/reports/tax:
+    get:
+      operationId: getTaxReport
+      tags: [bills]
+      summary: Every bill dated in a range, for the Monthly Tax Gross Income report (admin)
+      description: |
+        InvoMax's bills still in InvoMax, our own, and typed finals InvoMax's copy lacks, oldest first, in dollars.
+        gross = parts + labor + supplies + tax; taxable + nontaxable = gross - tax. taxable is parts + supplies, or
+        tax / rate where the tax charged shows part of the bill was not taxed.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The first day, YYYY-MM-DD.
+          schema: { type: string }
+          example: '2026-11-01'
+        - name: to
+          in: query
+          required: true
+          description: The last day, YYYY-MM-DD; on or after from.
+          schema: { type: string }
+          example: '2026-11-30'
+      responses:
+        '200':
+          description: The bills.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
   /api/invoices/{key}:
     get:
       operationId: getInvoice
@@ -1338,6 +1370,10 @@ components:
         first: { type: string }
         last: { type: string }
         phone: { type: string, examples: ['(555)010-0000'] }
+        street: { type: string, description: 'Optional, with city, state and zip; admin only.' }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
         year: { type: string }
         make: { type: string }
         model: { type: string }
@@ -1428,6 +1464,10 @@ components:
         first: { type: string }
         last: { type: string }
         phone: { type: string }
+        street: { type: string }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
         year: { type: string }
         make: { type: string }
         model: { type: string }
@@ -1454,6 +1494,10 @@ components:
         first: { type: string, x-checked-in: domain }
         last: { type: string, x-checked-in: domain }
         phone: { type: string, x-checked-in: domain }
+        street: { type: string, x-checked-in: domain }
+        city: { type: string, x-checked-in: domain }
+        state: { type: string, x-checked-in: domain }
+        zip: { type: string, x-checked-in: domain }
         year: { type: string, x-checked-in: domain }
         make: { type: string, x-checked-in: domain }
         model: { type: string, x-checked-in: domain }
@@ -1614,13 +1658,55 @@ components:
         unit: { type: number }
         amount: { type: number }
 
+    TaxReport:
+      type: object
+      required: [shop, from, to, bills]
+      properties:
+        shop: { type: string }
+        from: { type: string }
+        to: { type: string }
+        bills:
+          type: array
+          items: { $ref: '#/components/schemas/TaxBill' }
+
+    TaxBill:
+      type: object
+      required: [key, source, invoice_no, date, name, gross, nontaxable, taxable, tax, parts, labor, supplies, maybe_same]
+      properties:
+        key: { type: string, description: 'im<no> or t<ticket>: InvoMax reused numbers of ours, so a number alone is not unique.' }
+        source: { type: string, enum: [invomax, ours, typed] }
+        invoice_no: { type: string }
+        date: { type: string }
+        name: { type: string }
+        gross: { type: number, description: With tax. }
+        nontaxable: { type: number }
+        taxable: { type: number }
+        tax: { type: number }
+        parts: { type: number }
+        labor: { type: number }
+        supplies: { type: number }
+        maybe_same:
+          description: On an InvoMax bill, ours for the same plate within 7 days; it may be the same job billed twice.
+          type: array
+          items:
+            type: object
+            required: [invoice_no, date, gross]
+            properties:
+              invoice_no: { type: string }
+              date: { type: string }
+              gross: { type: number }
+
     NewTicketFields:
       type: object
-      required: [first, last, phone, plate, year, make, model]
+      required: [first, last, phone, street, city, state, zip, plate, year, make, model]
       properties:
         first: { type: string }
         last: { type: string }
         phone: { type: string }
+        street: { type: string }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
         plate: { type: string }
         year: { type: string }
         make: { type: string }
@@ -2051,6 +2137,7 @@ components:
             first: { type: string }
             last: { type: string }
             phone: { type: string }
+            address: { type: array, items: { type: string }, description: 'As printed, a line each; absent when there is none.' }
         vehicle:
           type: object
           required: [year, make, model, plate, vin, odometer]

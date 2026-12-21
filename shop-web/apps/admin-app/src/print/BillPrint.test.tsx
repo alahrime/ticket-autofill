@@ -97,6 +97,18 @@ describe('BillPrint', () => {
     }
   });
 
+  it("prints the customer's address under the name when the bill has one, and no Address row when it has none", async () => {
+    api({ ...SNAPSHOT, customer: { ...SNAPSHOT.customer, address: ['2 TEST AVE', 'TESTVILLE, VA 22000'] } });
+    const { unmount } = show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const label of screen.getAllByText('Address')) expect(label.nextElementSibling?.textContent).toBe('2 TEST AVE\nTESTVILLE, VA 22000');
+    unmount();
+    api(SNAPSHOT);
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    expect(screen.queryByText('Address')).not.toBeInTheDocument();
+  });
+
   it('a short bill prints only its own rows; the lines box is ruled on down by an empty filler (print.css stretches it)', async () => {
     api(SNAPSHOT);
     show();

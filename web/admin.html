@@ -107,9 +107,10 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 .frow.r2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .frow.r-ymm{grid-template-columns:minmax(90px,.6fr) minmax(0,1fr) minmax(0,1fr)}
 .frow.r-pv{grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr)}
+.frow.r-csz{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}
 .frow.half{grid-template-columns:minmax(0,.5fr)}
 @media (max-width:860px){.sides{grid-template-columns:minmax(0,1fr);gap:14px}}
-@media (max-width:480px){.frow.r2,.frow.r-ymm,.frow.r-pv,.frow.half{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:480px){.frow.r2,.frow.r-ymm,.frow.r-pv,.frow.r-csz,.frow.half{grid-template-columns:minmax(0,1fr)}}
 .ferr{color:var(--danger-text);font-size:14px;margin-top:4px}
 .fwarn{color:var(--warn-text);font-size:14px;margin-top:4px}
 .box{background:linear-gradient(180deg,#1f2832,var(--surface) 64px);border:1px solid var(--border);border-radius:16px;padding:18px;margin:0 0 18px;box-shadow:var(--shadow)}
@@ -200,9 +201,10 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   body{font-size:16px}
   header{padding:8px 12px;gap:6px 10px}
   header h1{font-size:19px}
-  header .tools{flex-basis:100%;flex-wrap:nowrap}
+  header .tools{flex-basis:100%}
   header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap}
   header .tools>.menu{flex:none}
+  header .tools>a.btn.tax{flex-basis:100%;order:1}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
   .actions>button{flex:1 1 140px}
@@ -237,6 +239,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
  <div class="tools">
   <button type="button" id="btnNew" class="hero"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New ticket</button>
   <a href="/bills" id="linkBills" class="btn hero2" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v18l-2.5-2-2.5 2-2.5-2L7 21z"/><path d="M10 8h4M10 12h4"/></svg>Bill history</a>
+  <a href="/tax-report" id="linkTax" class="btn hero2 tax" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Monthly Tax Gross Income</a>
   <div class="menu">
    <button type="button" id="btnMenu" class="light icon" aria-expanded="false" aria-controls="menuPanel" aria-label="Menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
    <div id="menuPanel" class="menu-panel" hidden>
@@ -352,6 +355,10 @@ const FIELDS = [  // [key, label, extra attributes], in the order the desk types
   ["first", "First name", NAMEISH],
   ["last", "Last name", NAMEISH],
   ["phone", "Phone", {type: "tel", inputMode: "tel"}],
+  ["street", "Street address (optional)", {...NAMEISH, maxLength: 80}],
+  ["city", "City (optional)", {...NAMEISH, maxLength: 40}],
+  ["state", "State (optional)", {...NAMEISH, maxLength: 20}],
+  ["zip", "ZIP (optional)", {inputMode: "numeric", maxLength: 10}],
   ["plate", "Plate", NAMEISH],
   ["vin", "VIN", NAMEISH],
   ["year", "Year", {inputMode: "numeric", maxLength: 4, list: "year-list"}],
@@ -684,6 +691,7 @@ function show(view) {
   $("btnBoard").hidden = view === "board";
   $("linkBills").hidden = view !== "board" || !S.upkeepOk;
   $("linkJobs").hidden = view !== "board" || !S.upkeepOk;
+  $("linkTax").hidden = view !== "board" || !S.upkeepOk;
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
@@ -900,7 +908,7 @@ function loadTicket(t) {
   const row = (cls, ...cells) => el("div", {class: "frow " + cls}, ...cells);
   const grid = el("div", {class: "sides"},
     el("div", {class: "side", role: "group", "aria-label": "Customer"},
-      row("r2", box.first, box.last), row("r1", box.phone), row("r1", mechanicField(t))),
+      row("r2", box.first, box.last), row("r1", box.phone), row("r1", box.street), row("r-csz", box.city, box.state, box.zip), row("r1", mechanicField(t))),
     el("div", {class: "side", role: "group", "aria-label": "Vehicle"},
       row("r-ymm", box.year, box.make, box.model), row("r-pv", box.plate, box.vin), row("r1 half", box.odometer)));
   parts.push(el("div", {class: "box", id: "tFields"}, grid));
@@ -2037,7 +2045,7 @@ async function newFromHash() {
   }
   newTicket();
   const v = $("viewTicket");
-  for (const k of ["first", "last", "phone", "plate", "year", "make", "model"]) {
+  for (const k of ["first", "last", "phone", "street", "city", "state", "zip", "plate", "year", "make", "model"]) {
     const i = v.querySelector("#t-" + k);
     if (i && typeof f[k] === "string") i.value = f[k];
   }
@@ -2460,6 +2468,7 @@ async function loadUpkeep() {
     S.upkeepOk = true;
     $("linkBills").hidden = S.view !== "board";
     $("linkJobs").hidden = S.view !== "board";
+    $("linkTax").hidden = S.view !== "board";
     renderUpkeep(r.data);
     const own = r.data.ownBilling === true;
     if (own !== S.ownBilling) {
@@ -2470,7 +2479,7 @@ async function loadUpkeep() {
   } catch (e) {
     if (e.status === 404) {  // shop.py: no such route; hide it all, say nothing
       S.upkeepGone = true; S.upkeepOk = false;
-      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true;
+      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true; $("linkTax").hidden = true;
     }  // any other failure: keep what is shown; the next tick tries again
   } finally {
     S.upkeepLoading = false;
