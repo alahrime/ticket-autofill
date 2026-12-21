@@ -33,6 +33,45 @@ test('prints the sheet alone; a phone never scrolls sideways', async ({ page }) 
   await expect(sheet).toBeVisible();
 });
 
+test('prints the totals only, in black and white, on one page; the screen keeps the colours and every bill', async ({ page }, info) => {
+  await signIn(page.context().request, 'admin', 'Owner Test');
+  // a 3-month range of 300 made-up bills
+  const bills = Array.from({ length: 300 }, (_, i) => ({
+    key: `t${i}`, source: 'ours', invoice_no: String(9100000 + i), date: `2026-${['09', '10', '11'][Math.floor(i / 100)]}-02`, name: 'JANE DOE',
+    gross: 163.95, nontaxable: 50, taxable: 107.5, tax: 6.45, parts: 100, labor: 50, supplies: 7.5, maybe_same: [],
+  }));
+  await page.route('**/api/reports/tax?*', (r) => r.fulfill({ json: { shop: 'TEST SHOP', from: '2026-09-01', to: '2026-11-30', bills } }));
+  await page.goto('/tax-report?from=2026-09-01&to=2026-11-30');
+  const sheet = page.getByRole('article', { name: 'Monthly Tax Gross Income Report' });
+  /** The colours (not greys) anything shown on the sheet uses. */
+  const colours = () =>
+    sheet.evaluate((s) => {
+      const found = new Set<string>();
+      for (const e of [s, ...s.querySelectorAll('*')]) {
+        if (!e.getClientRects().length) continue;
+        const c = getComputedStyle(e);
+        for (const v of [c.color, c.backgroundColor, c.borderTopColor, c.borderBottomColor]) {
+          const [r, g, b, a] = (v.match(/[\d.]+/g) ?? []).map(Number);
+          if (a !== 0 && !(r === g && g === b)) found.add(v);
+        }
+      }
+      return [...found];
+    });
+  await expect(sheet.getByRole('row', { name: /9100299/ })).toBeVisible();
+  expect((await colours()).length).toBeGreaterThan(5);
+
+  await page.emulateMedia({ media: 'print' });
+  await expect(sheet.getByText('Every bill')).toBeHidden();
+  await expect(sheet.getByRole('row', { name: /9100299/ })).toBeHidden();
+  await expect(sheet.locator('.tax-tiles')).toContainText('$49,185.00');
+  await expect(sheet.getByRole('row', { name: /^October 2026/ })).toBeVisible();
+  expect(await colours()).toEqual([]);
+  await page.setViewportSize({ width: 720, height: 960 });
+  await page.screenshot({ path: info.outputPath('print.png') });
+  const pdf = await page.pdf({ preferCSSPageSize: true });
+  expect(pdf.toString('latin1').match(/\/MediaBox/g)).toHaveLength(1);
+});
+
 test('a ticket saves with no address, and keeps one typed', async ({ page }) => {
   await signIn(page.context().request, 'admin', 'Owner Test');
   const c = car();

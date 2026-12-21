@@ -1,4 +1,5 @@
-/* The Monthly Tax Gross Income report: a white sheet on the dark page, printed as shown (letter, portrait).
+/* The Monthly Tax Gross Income report: a white sheet on the dark page. It prints (letter, portrait) in
+   black and white, the totals only: the colours, the shares bar and the list of bills are for the screen.
    Parts teal and labor amber as on the tickets, supplies violet, tax rose: --hue marks (>= 3:1 on white), --ink the
    text (>= 4.5:1 on white and on the shaded rows). */
 .tax-controls {
@@ -284,6 +285,25 @@
     max-width: none;
     padding: 0;
   }
+  /* black and white: no colour ink */
+  .tax-sheet,
+  .tax-sheet :is(.c-gross, .c-parts, .c-labor, .c-supplies, .c-tax) {
+    --hue: #000;
+    --ink: #000;
+  }
+  .tax-sheet,
+  .tax-sheet :is(.shop, .when, .range, .tax-note, dt) {
+    color: #000;
+  }
+  .tax-sheet > header {
+    border-bottom-color: #000;
+  }
+  .tax-tiles div {
+    border-color: #000;
+  }
+  .tax-table tbody:not(.total) tr:nth-child(even) {
+    background: #eee;
+  }
   /* print.css sets @page's margin to 0 for the bill: this page names its own */
   .tax-sheet {
     page: tax-report;
@@ -308,9 +328,6 @@
   .tax-tiles dd {
     font-size: 12pt;
   }
-  .tax-shares {
-    margin-bottom: 10px;
-  }
   .tax-scroll {
     overflow: visible;
   }
@@ -323,12 +340,14 @@
   .tax-sheet .tax-table th,
   .tax-sheet .tax-table td {
     padding: 2.5px 4px;
+    border-bottom-color: #999;
+  }
+  .tax-sheet .tax-table thead th {
+    border-bottom-color: #000;
+    background: none;
   }
   .tax-table tr {
     break-inside: avoid;
-  }
-  .tax-table .total {
-    break-before: avoid;
   }
 }
 @page tax-report {

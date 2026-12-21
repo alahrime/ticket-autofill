@@ -13,6 +13,7 @@
 - **Design:** `docs/superpowers/specs/2026-12-21-tax-report-address-design.md`. Replaces the unmerged `sales-report` branch.
 - **Report:** `/tax-report` (header button on the desk and the admin app) -> GET `/api/reports/tax?from&to` (`history/taxreport.ts`): one row per bill; the page adds them up (`reports/taxTotals.ts`).
 - **Checked on a copy of the real data:** November 2026 gives InvoMax's Sales Journal figures (125 bills, net 62,013.33, tax 1,836.97, parts 29,251.68, labor 31,128.97, supplies 1,632.68). Taxable is worked back from the tax on the few bills partly untaxed: 8003038 reads 1,066.00, InvoMax 1,065.94.
+- **Printed version (owner's call, 2026-12-21):** totals (and month subtotals) only, black and white, one page; the colours, the shares bar and the list of bills are for the screen.
 - **InvoMax was still used in December:** 12 bills, 11 of them with a number one of our bills has. Three look billed in both (8003200/8003198, 8003211/8003250, 8003219/8003278): flagged on the page, left out only when ticked. The choice lives in the URL, so it is not remembered.
 - **Live:** merged into `main` (3b5f7bd), built, `start-shop.bat` at 18:34; 401 locally and through the tunnel, 1 cloudflared. Not pushed. Not printed on paper, and no signed-in check on the live server. Previous version: 1278955.
 - **Address:** optional `street`, `city`, `state`, `zip` on the desk ticket; `customer.address` lines in the bill snapshot; phones never get it.

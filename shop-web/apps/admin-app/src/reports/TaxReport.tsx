@@ -1,5 +1,5 @@
 // Monthly Tax Gross Income (/tax-report): every bill in a date range with its parts, labor, shop supplies and tax,
-// as a sheet that prints as shown. The range (?from=&to=) and the bills left out (?out=) live in the URL.
+// on a sheet that prints as its totals only, in black and white. The range (?from=&to=) and the bills left out (?out=) live in the URL.
 import { type TaxBill, type TaxReport as Report, useGetTaxReport } from '@shop/api-client';
 import { keepPreviousData } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
@@ -128,7 +128,7 @@ function Shares({ t }: { t: Money }) {
   if (t.gross <= 0 || PIECES.some((p) => t[p.key] < 0)) return null;
   const share = (n: number): string => `${((n / t.gross) * 100).toFixed(1)}%`;
   return (
-    <figure className="tax-shares">
+    <figure className="tax-shares no-print">
       <div className="bar" aria-hidden="true">
         {PIECES.filter((p) => t[p.key] > 0).map((p) => (
           <span key={p.key} className={p.cls} style={{ flexGrow: t[p.key] }} title={`${p.label}: ${money(t[p.key])} (${share(t[p.key])})`} />
@@ -187,10 +187,11 @@ function Months({ months }: { months: Array<[string, TaxBill[]]> }) {
   );
 }
 
+/** Every bill: for the screen only. The printed report is the totals (the owner's call: a month was 4 pages). */
 function Bills({ bills, total }: { bills: TaxBill[]; total: Money }) {
   const old = bills.some((b) => b.source === 'invomax') && bills.some((b) => b.source !== 'invomax');
   return (
-    <>
+    <section className="no-print">
       <div className="tax-scroll">
         <table className="tax-table bills">
           <caption>Every bill</caption>
@@ -227,7 +228,7 @@ function Bills({ bills, total }: { bills: TaxBill[]; total: Money }) {
         </table>
       </div>
       {old && <p className="tax-note">* Billed in the old system, which may reuse a number of this app&rsquo;s bills.</p>}
-    </>
+    </section>
   );
 }
 
