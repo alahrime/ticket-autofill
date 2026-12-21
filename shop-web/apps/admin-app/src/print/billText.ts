@@ -9,7 +9,7 @@ export const CHARGE = 'CHARGE';
 /** The box next to Labor / Sublet. */
 export const PARTS_NEW = 'All Parts Are New Unless Shown As (U) Used';
 
-export const STORAGE_NOTICE = 'DAILY STORAGE 24HRS AFTER JOB DONE $65.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.';
+export const STORAGE_NOTICE = 'DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.';
 
 /** The signature line: `X ........` is drawn by the layout. The title is spread out with letter-spacing. */
 export const ACCEPTANCE_SIGNATURE = 'ACCEPTANCE SIGNATURE';

@@ -2,9 +2,9 @@
    cleaned up"). The shop name in a bold serif, the rest in Arial; thin black rules; grey heading bands; every
    other line shaded. --row (0.2in) goes with ROW_IN in paginate.ts, and the header and bottom heights with its
    head constants and BOTTOM_IN: change them together. Every sheet is at least 8.9in tall on paper (its top inset
-   included; FILLED_IN in the spec) and its lines box stretches to fill it, ruled and shaded on down (.fill), so the
-   bottom block sits at the foot of the page whatever the number of lines; a full page's content can take it up to
-   the 9.2in budget (PAGE_IN). Each sheet is 7.2in wide (.sheet), inside both Chrome's
+   included; PAGE_IN) and its lines box stretches to fill it, ruled and shaded on down (.fill), so the bottom block
+   sits at the foot of the page whatever the number of lines. A bill with more lines than fit at full size prints
+   them smaller (--k on .lines-box, from fitScale): the rows and their text only. Each sheet is 7.2in wide (.sheet), inside both Chrome's
    8.5in page and iOS Safari's ~7.25in between its own margins: the bill sits centred. */
 /* margin 0: Chrome then prints no header or footer of its own (the page's title, its URL); each sheet keeps its
    own 0.4in at the top (padding-top, on paper) and is centred, so the bill still has white space on every side */
@@ -75,6 +75,18 @@
   padding: 1em 0;
 }
 
+/* on screen only: a bill that needs a second sheet says so before it prints */
+.bill-print .too-long {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2in;
+  margin-bottom: 0.3in;
+  padding: 0.12in 0.16in;
+  border: 2px solid var(--ink);
+  font-size: 12pt;
+}
+
 .bill-print .sheet {
   display: flex;
   flex-direction: column;
@@ -87,8 +99,8 @@
   max-width: 100%;
   margin-inline: auto;
   /* 8.9in on paper with its 0.4in inset (@media print below; 8.5in here, without it): the lines box takes up what
-     the lines leave, so the bottom block sits at the foot. 0.3in under the 9.2in budget (paginate.ts PAGE_IN), so a
-     short bill keeps ~0.4in of slack under iOS Safari's ~9.3in: the owner's iPhone cut the signature box off a
+     the lines leave, so the bottom block sits at the foot. The budget too (paginate.ts PAGE_IN), so every
+     bill keeps ~0.4in of slack under iOS Safari's ~9.3in: the owner's iPhone cut the signature box off a
      sheet that ran near its limit. A minimum, never a cap: a full page's lines (within the budget) make the sheet
      taller, and were the content ever taller still, the sheet grows rather than printing over the next one. */
   box-sizing: border-box;
@@ -230,8 +242,15 @@
   font-size: 13pt;
 }
 
+/* the shop's name when it was counted as one line (titleFits): it stays one */
+.bill-print .title.one-line {
+  white-space: nowrap;
+}
+
 /* ---- lines: labor N beside parts N, one row ---- */
 .bill-print .lines-box {
+  --k: 1; /* the lines' size: below 1 only when that keeps the bill on one page (set inline) */
+  --row: calc(0.2in * var(--k));
   flex: 1 0 auto; /* stretches to fill the sheet: the bottom block goes to its foot */
   display: flex;
   flex-direction: column;
@@ -285,6 +304,10 @@
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
+}
+
+.bill-print .lines tbody td {
+  font-size: calc(9pt * var(--k));
 }
 
 .bill-print .lines thead th {
@@ -492,7 +515,11 @@
   .bill-print .sheet {
     max-width: none; /* on paper always 7.2in, never narrowed */
     padding-top: 0.4in; /* INSET_IN (paginate.ts): the page's top margin, on every sheet (padding survives a page break) */
-    min-height: 8.9in; /* inset included: 0.4in of slack under iOS Safari's ~9.3in (the budget, PAGE_IN, is 9.2in) */
+    min-height: 8.9in; /* inset included: 0.4in of slack under iOS Safari's ~9.3in (the budget, PAGE_IN) */
+  }
+
+  .bill-print .too-long {
+    display: none;
   }
 
   .bill-print .sheet + .sheet,

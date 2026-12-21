@@ -382,6 +382,7 @@ const S = {
   firstOk: false,   // the first invoice number is confirmed (learned from the server, never assumed)
   bills: new Map(), // ticket id -> our bill's number (made here, or asked of the server)
   billAsked: new Set(), // filled tickets whose bill number was asked (or is being asked) of the server
+  staged: null,     // {add, gone}: deposits added and stored ids removed, not saved yet (a new ticket, or a fix)
   fix: null,        // {no, id}: the bill being fixed and its ticket, open for editing
 };
 
@@ -785,7 +786,7 @@ function newToken() {  // sent with the create: the same ticket again if the rep
 function newTicket() {
   flash("");
   S.openSeq++;  // a card tapped just before doesn't open over this
-  S.fix = null;
+  S.fix = null; S.staged = null;
   show("ticket");
   const blank = {id: 0, status: "new", version: 0, lines: [], deposits: [], totals: {}, token: newToken()};
   loadTicket(blank);
@@ -821,7 +822,7 @@ async function openTicket(id) {
     const r = await api("GET", "/api/tickets/" + id);
     await loadMechanics();
     if (n !== S.openSeq) return;  // another card was tapped meanwhile
-    S.dirty = false; S.fix = null;
+    S.dirty = false; S.fix = null; S.staged = null;
     show("ticket");
     loadTicket(r.data);
   } catch (e) {
@@ -851,8 +852,11 @@ function mechanicField(t) {
 }
 
 function loadTicket(t) {
-  const dep = S.cur && S.cur.id === t.id && depTyped() ? depForm() : null;  // a half-typed deposit survives a refresh
+  // a half-typed deposit survives a refresh; one new ticket's never lands on the next
+  const dep = S.cur && (t.id ? S.cur.id === t.id : S.cur === t) && depTyped() ? depForm() : null;
   S.cur = t; S.dirty = false; S.newer = null;
+  if (!staging(t)) S.staged = null;
+  else if (S.staged) S.dirty = true;  // a fix that met a newer copy: its deposits wait for the next Save & reprint
   const v = $("viewTicket");
   const ed = editable(t);
   const parts = [];
@@ -923,11 +927,11 @@ function loadTicket(t) {
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
       el("span", {}, "Total (before tax) ", el("b", {id: "tTotal", text: money(tot.total)})),
-      el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(tot.deposits)}))),
+      el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(staging(t) ? depSum(depList(t)) : tot.deposits)}))),
     el("div", {class: "meta", text: S.ownBilling || own ? "The bill adds shop supplies and tax, and takes off the deposits."
                                                         : "The shop PC adds tax; take deposits off its total."})));
 
-  if (t.id && (editable(t) || (t.deposits || []).length)) parts.push(depositsBox(t));  // a deposit needs a saved ticket
+  if (editable(t) || (t.deposits || []).length) parts.push(depositsBox(t));
 
   // actions
   const act = el("div", {class: "actions"});
@@ -1302,7 +1306,33 @@ function recalc() {  // live Parts / Labor / Total from the typed lines, each li
   $("tTotal").textContent = centsText(parts + labor);
 }
 
-/* ---------- deposits: the desk only, saved as soon as they're added or removed ---------- */
+/* ---------- deposits: the desk only. On a saved ticket they're saved as soon as they're added or removed; on a new
+   ticket and while fixing a bill they wait (S.staged) and go with Save ticket / Save & reprint ---------- */
+
+function staging(t) { return !!t && (!t.id || fixing(t)); }
+// The ticket's deposits as they'll be saved: the stored ones not removed here, then the ones added here (no id yet)
+function depList(t) {
+  const st = S.staged;
+  return st ? [...(t.deposits || []).filter(d => !st.gone.includes(d.id)), ...st.add] : t.deposits || [];
+}
+function depSum(deps) { return deps.reduce((n, d) => n + hundredths(d.amount), 0) / 100; }
+function stage(change) {
+  S.staged = S.staged || {add: [], gone: []};
+  change(S.staged);
+  markDirty();
+  $("tDepBox").replaceWith(depositsBox(S.cur));
+  $("tDeps").textContent = money(depSum(depList(S.cur)));
+  $("d-amount").focus();
+}
+
+// An amount or note typed but never added would be lost by a save that redraws or leaves the ticket: true (and said)
+function depositInTheWay() {
+  const d = depForm();
+  if (!d || !(d.amount.trim() || d.note.trim())) return false;
+  tError("Press Add deposit first, or clear the deposit boxes.");
+  $("d-amount").focus();
+  return true;
+}
 
 const METHODS = ["cash", "card", "check", "other"];
 
@@ -1312,7 +1342,7 @@ function today() {
 }
 
 function depositsBox(t) {
-  const open = editable(t) && !fixing(t), deps = t.deposits || [];  // fixing a bill: deposits as billed
+  const open = editable(t), deps = depList(t);
   const rows = deps.map(d => el("tr", {},
     el("td", {text: d.date}), el("td", {text: cap(d.method)}), el("td", {class: "note", text: d.note || ""}),
     el("td", {class: "num", text: money(d.amount)}),
@@ -1322,6 +1352,8 @@ function depositsBox(t) {
     el("h2", {text: "Deposits"}),
     deps.length ? el("table", {class: "deps"}, el("tbody", {}, rows)) : el("div", {class: "meta", text: "No deposits yet."}),
     el("div", {class: "ferr", "data-for": "deposits"}),
+    open && staging(t) ? el("div", {class: "meta", text: fixing(t) ? "Deposit changes go on the bill with Save & reprint."
+                                                                   : "Deposits are saved with the ticket."}) : null,
     open ? el("form", {class: "dep-add", autocomplete: "off", novalidate: true, onsubmit: addDeposit},
       el("div", {}, el("label", {for: "d-amount", text: "Amount"}), el("input", {id: "d-amount", name: "amount", inputMode: "decimal"})),
       el("div", {}, el("label", {for: "d-method", text: "Paid by"}),
@@ -1372,6 +1404,7 @@ async function addDeposit(ev) {
   if (!(c > 0)) { tError("Type the deposit amount, more than $0.00."); f.elements.amount.focus(); return; }
   const dep = {amount: (c / 100).toFixed(2), method: f.elements.method.value, date: f.elements.date.value || today(),
                note: f.elements.note.value.trim()};
+  if (staging(S.cur)) { clearTicketErrors(); stage(st => st.add.push(dep)); return; }
   const r = await saveDeposits(deps => [...deps, dep]);
   if (!r) return;
   setDepForm({amount: "", method: METHODS[0], date: today(), note: "", def: today()});
@@ -1379,6 +1412,10 @@ async function addDeposit(ev) {
 }
 
 async function removeDeposit(d) {
+  if (!S.busy && staging(S.cur)) {  // nothing is saved yet, so nothing to confirm
+    stage(st => { if (st.add.includes(d)) st.add.splice(st.add.indexOf(d), 1); else st.gone.push(d.id); });
+    return;
+  }
   if (S.busy || !confirm("Remove the " + money(d.amount) + " " + d.method + " deposit of " + d.date + "?")) return;
   const r = await saveDeposits(deps => deps.filter(x => x.id !== d.id));
   if (r) flash(r.withEdits ? "Deposit removed (with your other changes)." : "Deposit removed.", "ok");
@@ -1395,6 +1432,7 @@ function readForm() {
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
                                       : {...base, qty: tr.dataset.qty || 1, price: null, labor: g(".l")};  // Labor: no price
   });
+  if (staging(t) && S.staged) body.deposits = depList(t);
   return body;
 }
 
@@ -1443,6 +1481,7 @@ async function reloadOpen() {
   try {
     const r = await api("GET", "/api/tickets/" + S.cur.id);
     await loadMechanics();
+    S.staged = null;
     loadTicket(r.data);
   } catch (e) {
     if (e.status !== 401) tError(e.message || "Couldn't reload");
@@ -1558,6 +1597,7 @@ async function save(quiet) {
   clearTicketErrors();
   if (entryInTheWay()) return null;  // a line still in the entry box isn't on the bill yet: never dropped silently
   if (!linesCharged()) return null;
+  if (!S.cur.id && depositInTheWay()) return null;
   const body = readForm();
   if (!S.cur.id) { delete body.version; body.token = S.cur.token; }  // new: created as typed, lines and all
   const t = await post(S.cur.id ? "/api/tickets/" + S.cur.id : "/api/tickets", body);
@@ -1590,7 +1630,7 @@ async function move(to, note) {
 
 async function sendBack() {
   clearTicketErrors();
-  if (entryInTheWay()) return;
+  if (entryInTheWay() || depositInTheWay()) return;
   const mech = $("t-mechanic");
   if (!(mech ? mech.value : S.cur.mechanic).trim()) {
     tError("Pick the technician first — the ticket goes back to them.");
@@ -1620,7 +1660,7 @@ function readyToBill() {
     v.querySelector('.ferr[data-for="lines"]').textContent = "Add the parts and labor first.";
     return false;
   }
-  return true;
+  return !depositInTheWay();
 }
 
 async function approve() {  // Send to InvoMax: onto the shop PC's Ready for InvoMax list
@@ -1631,7 +1671,7 @@ async function approve() {  // Send to InvoMax: onto the shop PC's Ready for Inv
 
 async function markFilled() {
   clearTicketErrors();
-  if (entryInTheWay()) return;
+  if (entryInTheWay() || depositInTheWay()) return;
   if (!confirm((S.dirty ? "Save your changes and mark filled? Make sure the bill on the shop PC has the same prices."
                         : "Mark this ticket as billed on the shop PC?") + " It leaves the board.")) return;
   const t = await move("filled");
@@ -1944,7 +1984,7 @@ async function openFix(no) {
     if (n !== S.openSeq) return;
     if (r.data.status !== "filled") { flash("Bill #" + no + "'s ticket isn't filled, so the bill can't be fixed here."); return; }
     S.bills.set(r.data.id, no);
-    S.fix = {no, id: r.data.id}; S.dirty = false;
+    S.fix = {no, id: r.data.id}; S.dirty = false; S.staged = null;
     show("ticket");
     loadTicket(r.data);
   } catch (e) {

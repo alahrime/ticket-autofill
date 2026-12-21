@@ -82,14 +82,16 @@ async function openBill(page: Page, bill: Snapshot): Promise<void> {
 }
 
 /**
- * What a sheet may take, its 0.4in top inset included (paginate.ts PAGE_IN): it fits the ~9.3in iOS Safari leaves
+ * The most a sheet may take, its 0.4in top inset included (paginate.ts PAGE_IN aims at 8.9in): it fits the ~9.3in iOS Safari leaves
  * between its own margins and footer, and leaves 1.8in free at the foot of Chrome's 11in page (@page margin 0).
  */
 const SHEET_MAX_IN = 9.2;
 /** The white space a sheet keeps at the top of its page (paginate.ts INSET_IN, print.css .sheet padding-top). */
 const INSET_IN = 0.4;
 /** The lines a page holds beside the shop's header (paginate.ts ROWS_PER_PAGE). */
-const PAGE_ROWS = 14;
+const PAGE_ROWS = 15;
+/** More lines than one page holds even at the smallest size. */
+const TOO_MANY = 25;
 /** The sheet's fixed 7.2in width (print.css .sheet) centred on Chrome's 8.5in page: 0.65in each side, in px. */
 const SHEET_GAP_PX = Math.round(((8.5 - 7.2) / 2) * 96);
 
@@ -135,7 +137,7 @@ const REAL_SHOP = {
   name: 'JAPANESE AUTO SERVICE',
   address: ['3413 WILSON BLVD', 'ARLINGTON, VA 22201'],
   phone: '(703) 522-3100',
-  hours: 'M-F 8.00 AM TO 6.00 PM',
+  hours: 'MON–FRI 8:00 AM – 7:00 PM, SAT 9:00 AM – 3:00 PM',
 };
 const real = (n: number) => ({ ...snapshot({ ...plain(n), typical: true }), shop: REAL_SHOP });
 
@@ -206,8 +208,8 @@ for (const n of [1, 2, 5, 10, PAGE_ROWS]) {
   });
 }
 
-test('iPhone margins: a 20-line bill takes 2 sheets a copy, each a page, the bottom block kept whole on the last', async ({ page }) => {
-  await openBill(page, real(20));
+test('iPhone margins: a bill too long for one page takes 2 sheets a copy, each a page, the bottom block kept whole on the last', async ({ page }) => {
+  await openBill(page, real(TOO_MANY));
   await page.addStyleTag({ content: IPHONE_PAGE });
   expect(pdfPages(await page.pdf({ format: 'Letter', preferCSSPageSize: true }))).toBe(4);
   await page.emulateMedia({ media: 'print' });
@@ -291,8 +293,8 @@ for (const n of [1, 5, 10, PAGE_ROWS]) {
   });
 }
 
-test(`${PAGE_ROWS + 1} lines: both sheets of a copy are filled out, "Continued" at the foot of the first, the bottom block at the foot of the last`, async ({ page }) => {
-  await openBill(page, real(PAGE_ROWS + 1));
+test(`${TOO_MANY} lines: both sheets of a copy are filled out, "Continued" at the foot of the first, the bottom block at the foot of the last`, async ({ page }) => {
+  await openBill(page, real(TOO_MANY));
   const sheets = await feet(page, 8.5);
   expect(sheets.map((s) => s.last)).toEqual([false, true, false, true]);
   for (const s of sheets) {
@@ -410,7 +412,7 @@ for (const n of [1, 25]) {
   });
 }
 
-for (const n of [PAGE_ROWS + 1, 25]) {
+for (const n of [TOO_MANY, 28]) {
   test(`printed to PDF: ${n} lines with the real shop header take 2 sheets a copy, the totals on the last`, async ({ page }) => {
     await openBill(page, real(n));
     expect(await printed(page)).toEqual({ sheets: 4, pdf: 4, copy: 2 });
@@ -421,6 +423,43 @@ for (const n of [PAGE_ROWS + 1, 25]) {
     }
   });
 }
+
+// ---- a few lines too many for full size (a fix added some): the lines print smaller, still one sheet a copy ----
+
+for (const n of [PAGE_ROWS + 1, 18, 20, 22]) {
+  test(`${n} lines still print one sheet a copy, at Chrome's and the iPhone's margins, the lines smaller but readable`, async ({ page }) => {
+    await openBill(page, worst(n));
+    expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
+    expect(await tallestSheet(page)).toBeLessThanOrEqual(FILLED_IN + 0.05); // no taller than a short bill
+    const sizes = await page.locator('.sheet').first().evaluate((s) => {
+      const pt = (q: string): number => (parseFloat(getComputedStyle(s.querySelector(q) as Element).fontSize) * 72) / 96;
+      return { line: pt('td.ld'), total: pt('.totals td'), name: pt('.info dd') };
+    });
+    expect(sizes.line).toBeLessThan(9);
+    expect(sizes.line).toBeGreaterThanOrEqual(5.99);
+    expect([sizes.total, sizes.name]).toEqual([9, 9]);
+    expect(await overflowing(page)).toEqual([]);
+    await page.addStyleTag({ content: IPHONE_PAGE });
+    expect(pdfPages(await page.pdf({ format: 'Letter', preferCSSPageSize: true }))).toBe(2);
+  });
+}
+
+test('a bill like the one that spilled (9 lines, 6 of them wrapping) is one sheet a copy at full size', async ({ page }) => {
+  const labor = Array.from({ length: 9 }, (_, i) => ({ desc: long(i === 0 ? 44 : 24, i), amount: 10 }));
+  const parts = Array.from({ length: 9 }, (_, i) => ({ desc: long(i > 3 ? 32 : 14, i), qty: 1, price: 5, total: 5 }));
+  await openBill(page, { ...real(1), labor, parts });
+  expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
+  expect(await page.locator('.lines-box').first().getAttribute('style')).toBeNull();
+});
+
+test('a bill too long for one page says so on screen, never on paper', async ({ page }) => {
+  await openBill(page, real(TOO_MANY));
+  const notice = page.getByRole('status');
+  await expect(notice).toContainText('Each copy takes 2 pages.');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByText('This bill is too long')).toBeHidden();
+});
 
 // ---- the worst a full page can be: wide capitals, the widest amounts, the real header ----
 
@@ -458,8 +497,8 @@ test(`worst case: ${PAGE_ROWS} lines of wide capitals and $99,999.99 everywhere 
   for (const s of sheets) expect(s.clear.top).toBeGreaterThanOrEqual(Math.floor(INSET_IN * 96));
 });
 
-test(`worst case: ${PAGE_ROWS / 2} lines that wrap to 2 printed lines each (a full page) still print 2 pages`, async ({ page }) => {
-  await openBill(page, worst(PAGE_ROWS / 2, true));
+test(`worst case: ${Math.floor(PAGE_ROWS / 2)} lines that wrap to 2 printed lines each (a full page) still print 2 pages`, async ({ page }) => {
+  await openBill(page, worst(Math.floor(PAGE_ROWS / 2), true));
   expect(await printed(page)).toEqual({ sheets: 2, pdf: 2, copy: 1 });
   expect(new Set(await rowLines(page))).toEqual(new Set([2]));
 });
@@ -479,8 +518,8 @@ test('no wrapped line is undercounted: wide capitals of every length still leave
   expect(r.pdf).toBe(r.sheets);
 });
 
-test(`printed to PDF: ${PAGE_ROWS + 1} pairs take a second sheet, Page 2 of 2`, async ({ page }) => {
-  await openBill(page, snapshot({ ...plain(PAGE_ROWS + 1), typical: true }));
+test(`printed to PDF: ${TOO_MANY} pairs take a second sheet, Page 2 of 2`, async ({ page }) => {
+  await openBill(page, snapshot({ ...plain(TOO_MANY), typical: true }));
   expect(await printed(page)).toEqual({ sheets: 4, pdf: 4, copy: 2 });
   await expect(page.getByText('Page 2 of 2').first()).toBeVisible();
 });

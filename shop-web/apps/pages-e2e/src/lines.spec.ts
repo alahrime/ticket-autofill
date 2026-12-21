@@ -559,6 +559,11 @@ test('a line still in the entry box stops Send to billing, Send back, Mark fille
   expect((await stored(page, t.id)).version).toBe(before.version);
 
   await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  // the deposit typed above was never added: it stops the send too, rather than being lost
+  await page.getByRole('button', { name: 'Send to billing', exact: true }).click();
+  await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+  expect(posts).toBe(0);
+  await page.locator('#d-amount').fill('');
   await page.getByRole('button', { name: 'Send to billing', exact: true }).click();
   await expect(page.locator('#viewTicket .status')).toHaveText('approved');
   const after = await stored(page, t.id);
@@ -593,5 +598,10 @@ test('a line still in the entry box stops Send back', async ({ page }) => {
   await page.getByRole('button', { name: 'Send back' }).click();
   await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
   expect(asked).toBe(0); // not even the note's question
+  await entry(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('#d-amount').fill('10'); // a deposit typed, not added
+  await page.getByRole('button', { name: 'Send back' }).click();
+  await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+  expect(asked).toBe(0);
   expect((await stored(page, made.id)).status).toBe('review');
 });

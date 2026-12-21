@@ -234,6 +234,107 @@ test.describe('own billing on', () => {
     await context.close();
   });
 
+  test('a deposit on a new ticket before any save, then more in Fix bill: on the bill each time, the original unchanged', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/')) posts.push(new URL(r.url()).pathname);
+    });
+    const deposit = async (amount: string): Promise<void> => {
+      await page.locator('#d-amount').fill(amount);
+      await page.getByRole('button', { name: 'Add deposit' }).click();
+    };
+    const row = (tab: Page, label: RegExp) => tab.locator('.copy').first().locator('table.totals tr', { hasText: label });
+    await page.goto('/admin');
+    await expect(page.locator('#linkBills')).toBeVisible();
+    await page.getByRole('button', { name: 'New ticket' }).click();
+    const c = car();
+    for (const k of ['first', 'last', 'phone', 'year', 'make', 'model', 'plate']) await page.locator(`#t-${k}`).fill(c[k] as string);
+    await page.locator('#t-mechanic').selectOption('Al Fixit');
+    await page.getByRole('button', { name: 'Add labor' }).click();
+    await page.locator('#tEntry').getByLabel('Description').fill('TEST LABOR XKS');
+    await page.locator('#tEntry').getByLabel('Labor charge').fill('200.00');
+    await page.locator('#tEntry').getByRole('button', { name: 'Add to bill' }).click();
+
+    // staged: shown and counted, nothing sent; one added by mistake comes off again
+    await deposit('50');
+    await deposit('7');
+    await expect(page.locator('#tDeps')).toHaveText('$57.00');
+    await page.getByRole('button', { name: 'Remove deposit of $7.00' }).click();
+    await expect(page.locator('#tDeps')).toHaveText('$50.00');
+    await expect(page.locator('#t-last')).toHaveValue(c['last'] as string); // the typing is untouched
+    expect(posts).toEqual([]);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    // typed but not added: nothing is saved or billed until it is added or cleared
+    await page.locator('#d-amount').fill('9');
+    for (const name of ['Save ticket', 'Approve & print']) {
+      await page.getByRole('button', { name }).click();
+      await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+    }
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('');
+    await page.getByRole('button', { name: 'Save ticket' }).click();
+    await expect(page.locator('#title')).toHaveText(/^Ticket #\d+/);
+    await expect(page.locator('#tDepBox .deps tr')).toHaveCount(1);
+    const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await expect(row(tab, /^Deposit/)).toContainText('50.00');
+    await tab.close();
+    const no = await billedAs(page);
+
+    // Fix bill: one more; it waits for Save & reprint
+    posts.length = 0;
+    await page.getByRole('button', { name: 'Fix bill' }).click();
+    await deposit('25.50');
+    await expect(page.locator('#tDeps')).toHaveText('$75.50');
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('9');
+    await page.getByRole('button', { name: 'Save & reprint' }).click();
+    await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('');
+    const fixed = await printTab(context, () => page.getByRole('button', { name: 'Save & reprint' }).click(), no);
+    await expect(row(fixed, /^Deposit/)).toContainText('75.50');
+    await fixed.close();
+    // ... and the first one taken off in another fix
+    await page.getByRole('button', { name: 'Fix bill' }).click();
+    await page.getByRole('button', { name: 'Remove deposit of $50.00' }).click();
+    const again = await printTab(context, () => page.getByRole('button', { name: 'Save & reprint' }).click(), no);
+    await expect(row(again, /^Deposit/)).toContainText('25.50');
+    await again.close();
+    const got = async (rev: number) =>
+      ((await (await context.request.get(`/api/own-bills/${no}?rev=${rev}`)).json()) as { bill: { amounts: { deposit: number } } }).bill.amounts.deposit;
+    expect([await got(1), await got(2), await got(3)]).toEqual([50, 75.5, 25.5]);
+    await context.close();
+  });
+
+  test('a fix refused for a newer copy keeps its deposit; leaving the fix, or a new ticket, drops it', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    page.on('dialog', (d) => void d.accept());
+    const t = await billable(context);
+    const billed = await context.request.post(`/api/tickets/${t.id}/bill`, { data: { version: t.version } });
+    const no = ((await billed.json()) as { invoice_no: string }).invoice_no;
+    await page.goto(`/admin#fix=${no}`);
+    await page.locator('#d-amount').fill('5');
+    await page.getByRole('button', { name: 'Add deposit' }).click();
+    const other = await context.request.post(`/api/own-bills/${no}/fix`, { data: { version: t.version + 1, fields: { odometer: '777' } } });
+    expect(other.status(), await other.text()).toBe(200);
+    await page.getByRole('button', { name: 'Save & reprint' }).click();
+    await expect(page.locator('#tErr')).toContainText('showing the current ticket');
+    await expect(page.locator('#t-odometer')).toHaveValue('777');
+    await expect(page.locator('#tDeps')).toHaveText('$5.00');
+    await page.getByRole('button', { name: 'New ticket' }).or(page.locator('#btnBoard')).first().click();
+    if (await page.getByRole('button', { name: 'New ticket' }).isVisible()) await page.getByRole('button', { name: 'New ticket' }).click();
+    await expect(page.locator('#title')).toHaveText('New ticket');
+    await expect(page.locator('#tDeps')).toHaveText('$0.00');
+    await page.goto('/admin');
+    await page.goto(`/admin#fix=${no}`);
+    await expect(page.locator('#tDeps')).toHaveText('$0.00');
+    await context.close();
+  });
+
   test('a ticket already billed says so and offers Reprint; no tab is left open', async ({ browser }) => {
     const context = await ownContext(browser);
     const page = await context.newPage();

@@ -271,7 +271,7 @@ describe('BillPrint', () => {
     expect(paragraphs.every((p) => p.length > 0)).toBe(true);
     for (const p of paragraphs) expect(within(copy).getByText(p)).toBeInTheDocument();
     for (const h of text.APPROVAL_COLUMNS) expect(within(copy).getByText(h)).toBeInTheDocument();
-    expect(text.STORAGE_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $65.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
+    expect(text.STORAGE_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
     expect(text.AUTHORIZATION).toContain('labor is warranted for 90 days or 4000 miles');
   });
 
@@ -338,6 +338,32 @@ describe('BillPrint', () => {
       expect(c.getByText('LABOR LINE 40')).toBeInTheDocument();
     }
     expect(screen.getAllByText(`Page 2 of ${pages}`)).toHaveLength(2);
+  });
+
+  it('a bill a little too long for full size stays one page, its lines smaller, and prints by itself', async () => {
+    api({ ...SNAPSHOT, labor: manyLabor(20) });
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const copy of copies()) {
+      expect(within(copy).getByText('Page 1 of 1')).toBeInTheDocument();
+      expect(within(copy).getByText('LABOR LINE 20')).toBeInTheDocument();
+      const k = Number((copy.querySelector('.lines-box') as HTMLElement).style.getPropertyValue('--k'));
+      expect(k).toBeGreaterThan(0.66);
+      expect(k).toBeLessThan(1);
+    }
+    expect(screen.queryByRole('button', { name: 'Print anyway' })).not.toBeInTheDocument();
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  });
+
+  it('a bill of 2 or more pages says so and prints only on Print anyway', async () => {
+    api({ ...SNAPSHOT, labor: manyLabor(30) });
+    show();
+    await screen.findByRole('button', { name: 'Print anyway' });
+    expect(screen.getByRole('status')).toHaveTextContent('This bill is too long for one page. Each copy takes 2 pages.');
+    await wait();
+    expect(print).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: 'Print anyway' }).click();
+    expect(print).toHaveBeenCalledTimes(1);
   });
 
   it('long descriptions are never cut: 20 rows of 120 characters take more pages, with every character shown', async () => {
