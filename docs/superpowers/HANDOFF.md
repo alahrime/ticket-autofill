@@ -1,13 +1,22 @@
 # Handoff — ticket-autofill
 
-**Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+**Updated:** 2026-12-21. **Resume here: the section just below.** This PC (Windows 10, user `Owner`) **is the shop PC**, with real customers. The TypeScript server in `shop-web` is live on 127.0.0.1:8081 through the Cloudflare tunnel, and prints the shop's own bills.
+
+**State (2026-12-21):** everything built is live and on GitHub (`main`); no feature is half done.
+
+**Before you change anything:**
+- **Work in a git worktree, never in this folder:** the live shop reads `web/` fresh from here, so saving `web/admin.html` changes the shop at once. In the worktree: `npm ci` in `shop-web`, then `NX_DAEMON=false npx nx run-many -t test lint typecheck`, `npx nx run-many -t build -p api admin-app`, and `npx playwright test` in `apps/pages-e2e` (port 18081, so one run at a time).
+- **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
+- `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
 
 ## One-page bills, deposits sooner, storage $135 — LIVE (2026-12-21)
-- **Branch `one-page-deposits`** (worktree `../ticket-autofill-one-page`). Design and plan: `docs/superpowers/specs/2026-12-21-one-page-deposits-design.md`.
+- **Commit** 834edf8. Design and plan: `docs/superpowers/specs/2026-12-21-one-page-deposits-design.md`.
 - **Print:** a sheet stays 8.9in; 15 full-size lines beside the shop's header (was 13), then only the lines shrink, 9pt to 6pt (about 22 lines), before a second sheet. A bill of 2+ sheets waits for "Print anyway". Checked in Chromium with iPhone margins, not on a real iPhone.
 - **Deposits:** on a new ticket and in Fix bill they wait in `S.staged` and go with Save ticket / Save & reprint; a typed, unadded one stops saving a new ticket, sending and billing.
 - **Storage fee:** $135.00 in `billText.ts`; reprints of older bills show it too.
-- **Live:** merged into `main`, built, `start-shop.bat` at 18:01; 401 locally and through the tunnel, 1 cloudflared. Not pushed. Owner to reprint 8003250 from the phone.
+- **Live:** merged into `main`, built, `start-shop.bat` at 18:01; 401 locally and through the tunnel, 1 cloudflared. Pushed. The owner said it looks good.
+- **Not confirmed:** a real iPhone print. If one spills onto a second page or is cut off, get a photo; the knobs are `PAGE_IN` and `BOTTOM_IN` in `paginate.ts`.
+- **How the fit works:** `layoutOf` (BillPrint.tsx) -> `fitScale` (paginate.ts) sets `--k` on `.lines-box`. All 125 stored bill versions fit one page at full size; 8003250 (13 lines, 15 after its fix) was the one that spilled.
 
 ## Capitals, Add as labor, InvoMax-style ticket fields, Bill history date sort — LIVE (2026-12-01)
 - **Capitals:** `cleanLine` (libs/domain clean.ts) uppercases a line's desc and note; desk (`input.d, input.n`) and phone (`#ldesc`, `#lnote`) uppercase as you type. Old lowercase lines turn to capitals on their next save; printed bills are unchanged.
@@ -36,7 +45,7 @@
 ## UI fixes: entry box, Technician, dark theme, print bottom — LIVE (2026-12-01)
 - **Desk lines:** "Add part"/"Add labor" open one entry box; "Add to bill" or Enter appends the line and closes it (no new empty line). A typed but unadded entry blocks save, send, bill, approve & print, fix-save, mark filled and deposits (`entryInTheWay()` in web/admin.html).
 - **Wording:** "mechanic" is "Technician" everywhere the owner sees.
-- **Names-only technicians:** `technicianNames` in the git-ignored `shop-settings.json` (now Edgar, Abdella), merged after accounts in GET /api/mechanics. Read at startup: restart with `start-shop.bat` after a change.
+- **Names-only technicians:** `technicianNames` in the git-ignored `shop-settings.json` (now Edgar, Abdella, Ahmed), merged after accounts in GET /api/mechanics. Read at startup: restart with `start-shop.bat` after a change.
 - **Dark theme:** admin, tech, sign-in pages and admin-app; the printed bill stays light (`:not(.bill-print *)`).
 - **Print:** approval box heading on one line; the bottom block is pinned to the foot of each 8.9in sheet; 14 lines per sheet.
 - **Live:** main 6ab5e0b + this note, built, `start-shop.bat`; 401 locally and through the tunnel, 1 cloudflared.
