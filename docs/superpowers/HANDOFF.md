@@ -9,8 +9,9 @@
 - **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
 - `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
 
-## Estimates — BUILT, NOT LIVE (2026-12-21)
-- **Branch** `estimates` (worktree `.claude/worktrees/estimates`). Design: `docs/superpowers/specs/2026-12-21-estimates-design.md`; plan beside it in `plans/`. Goes live only on the owner's yes.
+## Estimates — LIVE (2026-12-21)
+- **Branch** `estimates` (worktree `.claude/worktrees/estimates`). Design: `docs/superpowers/specs/2026-12-21-estimates-design.md`; plan beside it in `plans/`.
+- **Live:** merged into `main` (e655054), built, `start-shop.bat` at 19:17 (owner's yes); 401 locally and through the tunnel, `/estimates` sends a signed-out visitor to `/admin`, 1 cloudflared. Not pushed. No signed-in check on the live server.
 - **What it is:** a ticket with status `estimate`: no move reaches or leaves it, phones never see it, and Bill history and the tax report read only filled tickets. Its number is `E-<ticket id>`.
 - **Where:** "+ Estimate" in both headers -> `/estimates` (`Estimates.tsx`, GET `/api/estimates`); the form is the desk's (`/admin#new-estimate`, `/admin#estimate=<id>`); paper at `/estimates/<id>/print` (`EstimatePrint` in BillPrint.tsx), saying "This is an estimate" (owner's wording).
 - **A yes:** Customer approved (`S.approving`) -> technician, more lines, deposits (staged) -> Approve & print -> `OwnBills.approve`. It sets `estimated` on the ticket, which puts "Previously estimate E-…" on the bill, its reprints and fixes, and in Bill history.
