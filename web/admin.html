@@ -248,7 +248,6 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
     <a href="/estimates" id="linkSavedEst" class="btn" hidden>Saved estimates</a>
     <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
     <button type="button" id="btnDeleted" class="light">Deleted</button>
-    <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
     <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
    </div>
   </div>
@@ -693,7 +692,6 @@ function show(view) {
   $("btnDeleted").hidden = view !== "board";
   $("btnBoard").hidden = view === "board";
   $("linkBills").hidden = view !== "board" || !S.upkeepOk;
-  $("linkJobs").hidden = view !== "board" || !S.upkeepOk;
   $("linkTax").hidden = view !== "board" || !S.upkeepOk;
   $("linkEstimates").hidden = $("linkSavedEst").hidden = view !== "board" || !S.ownBilling;
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
@@ -945,7 +943,8 @@ function loadTicket(t) {
     (t.lines || []).length || ed ? null : el("div", {class: "empty", text: "No lines yet."}),
     el("div", {class: "ferr", "data-for": "lines", role: "status", "aria-live": "polite"}),
     ed ? el("div", {class: "actions", id: "tLineAdd"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
-      el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)}))) : null,  // the kind first
+      el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)})),  // the kind first
+      el("button", {type: "button", class: "light", id: "btnOilChange", text: "Oil Change", onclick: addOilChange})) : null,
     el("div", {class: "totals"},
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
@@ -1094,6 +1093,22 @@ function wireLine(host, desc, code, upd, ed) {
   return showCode;
 }
 
+// "Oil Change": the three lines nearly every one has, put in the list at once and changed there like any other line.
+// The labor charge varies by car, so it is left blank and gets the cursor; linesCharged() stops a save or a bill without it.
+const OIL_CHANGE = [  // the prices are the owner's (2026-12-21)
+  {kind: "labor", desc: "OIL CHANGE", qty: 1, price: null, labor: null},
+  {kind: "part", desc: "OIL FILTER", qty: 1, price: 19.99, labor: null},
+  {kind: "part", desc: "FULLY SYNTHETIC OIL", qty: 5, price: 12.99, labor: null},
+];
+function addOilChange() {
+  if (S.busy || !S.cur || !editable(S.cur)) return;
+  const rows = OIL_CHANGE.map(({kind, ...ln}) => lineRow({...ln, id: 0, note: "", code: (PARTS.get(ln.desc) || {}).code || ""}, true, kind));
+  $("tLines").append(...rows);
+  markDirty(); recalc();
+  $("viewTicket").querySelector('.ferr[data-for="lines"]').textContent = "";
+  rows[0].querySelector(".l").focus();
+}
+
 /* ---------- the entry box: Add part / Add labor open it; "Add to bill" puts the line in the list and closes it ---------- */
 
 function closeEntry(focus) {
@@ -1139,10 +1154,12 @@ function openEntry(kind) {
   desc.focus();
 }
 
-// Line descriptions and notes are typed in capitals, as the bill prints them (the server stores them so too)
+// A ticket's, a bill's and an estimate's text boxes are typed in capitals, as the bill prints them (the server
+// stores them so too, all but a deposit's note): customer, address, vehicle, lines and their notes, deposit note
+const CAPS = 'input.d, input.n, #viewTicket input[autocapitalize="characters"], #d-note';
 document.addEventListener("input", ev => {
   const i = ev.target;
-  if (!(i instanceof HTMLInputElement) || !i.matches("input.d, input.n")) return;
+  if (!(i instanceof HTMLInputElement) || !i.matches(CAPS)) return;
   const up = i.value.toUpperCase();
   if (up === i.value) return;
   const a = i.selectionStart, b = i.selectionEnd, same = up.length === i.value.length;
@@ -2549,7 +2566,6 @@ async function loadUpkeep() {
     if (!r.data || !r.data.backup) throw new Http(200, {});
     S.upkeepOk = true;
     $("linkBills").hidden = S.view !== "board";
-    $("linkJobs").hidden = S.view !== "board";
     $("linkTax").hidden = S.view !== "board";
     renderUpkeep(r.data);
     const own = r.data.ownBilling === true;
@@ -2562,7 +2578,7 @@ async function loadUpkeep() {
   } catch (e) {
     if (e.status === 404) {  // shop.py: no such route; hide it all, say nothing
       S.upkeepGone = true; S.upkeepOk = false;
-      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true; $("linkTax").hidden = true; $("linkEstimates").hidden = $("linkSavedEst").hidden = true;
+      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkTax").hidden = true; $("linkEstimates").hidden = $("linkSavedEst").hidden = true;
     }  // any other failure: keep what is shown; the next tick tries again
   } finally {
     S.upkeepLoading = false;

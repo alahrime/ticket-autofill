@@ -25,14 +25,13 @@ describe('App', () => {
     renderWithClient(<App />);
     const button = screen.getByRole('button', { name: 'Menu' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('link', { name: 'Job mapping' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Deleted' })).not.toBeInTheDocument();
     await user.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const panel = document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
     const links = within(panel).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual([
       ['Saved estimates', '/estimates'],
-      ['Job mapping', '/jobs'],
       ['Technicians & admins', '/admin#users'],
       ['Deleted', '/admin#deleted'],
     ]);

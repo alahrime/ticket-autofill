@@ -263,7 +263,7 @@ test.describe('own billing on', () => {
     await expect(page.locator('#tDeps')).toHaveText('$57.00');
     await page.getByRole('button', { name: 'Remove deposit of $7.00' }).click();
     await expect(page.locator('#tDeps')).toHaveText('$50.00');
-    await expect(page.locator('#t-last')).toHaveValue(c['last'] as string); // the typing is untouched
+    await expect(page.locator('#t-last')).toHaveValue((c['last'] as string).toUpperCase()); // the typing is untouched
     expect(posts).toEqual([]);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
@@ -628,7 +628,15 @@ test.describe('own billing on', () => {
     await page.getByRole('banner').getByRole('link', { name: 'Estimate', exact: true }).click();
     await expect(page.locator('#title')).toHaveText('New estimate');
     // typed something: the link asks first, and No keeps the form
-    await page.locator('#t-first').fill('KEPT');
+    // every text box types in capitals, the caret staying where it was
+    for (const k of ['last', 'street', 'city', 'state', 'plate', 'vin', 'make', 'model']) {
+      await page.locator(`#t-${k}`).pressSequentially('ab c');
+      await expect(page.locator(`#t-${k}`)).toHaveValue('AB C');
+    }
+    await page.locator('#t-first').pressSequentially('kpt');
+    await page.locator('#t-first').press('ArrowLeft');
+    await page.locator('#t-first').press('ArrowLeft');
+    await page.locator('#t-first').pressSequentially('e');
     page.once('dialog', (d) => void d.dismiss());
     await page.getByRole('link', { name: 'Saved estimates' }).click();
     await expect(page.locator('#t-first')).toHaveValue('KEPT');
@@ -676,6 +684,8 @@ test.describe('own billing on', () => {
     page.on('dialog', (d) => void d.accept());
     const deposit = async (): Promise<void> => {
       await page.locator('#d-amount').fill('20');
+      await page.locator('#d-note').fill('paid at desk');
+      await expect(page.locator('#d-note')).toHaveValue('PAID AT DESK');
       await page.getByRole('button', { name: 'Add deposit' }).click();
     };
     await page.getByRole('button', { name: 'Customer approved' }).click();
