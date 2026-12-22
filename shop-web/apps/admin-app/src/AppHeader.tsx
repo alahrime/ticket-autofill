@@ -1,5 +1,5 @@
 // The admin app's header, as on the desk (web/admin.html): Back to board, then the buttons the desk uses most
-// (New ticket, Bill history, Monthly Tax Gross Income) big and first, and everything else in the ☰ menu. The menu opens under its button;
+// (New ticket, Estimate, Bill history, Monthly Tax Gross Income) big and first, and everything else in the ☰ menu. The menu opens under its button;
 // Escape (focus back on the button), a click outside it, or picking something closes it.
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -77,6 +77,10 @@ export function AppHeader({ path }: { path: string }) {
         <a className="btn hero" href="/admin#new">
           <Svg d={['M12 5v14', 'M5 12h14']} />
           New ticket
+        </a>
+        <a className="btn hero2 estimate" href="/estimates" aria-current={path === '/estimates' ? 'page' : undefined}>
+          <Svg d={['M12 5v14', 'M5 12h14']} />
+          Estimate
         </a>
         <a className="btn hero2" href="/bills" aria-current={path === '/bills' ? 'page' : undefined}>
           <Svg d={['M7 3h10v18l-2.5-2-2.5 2-2.5-2L7 21z', 'M10 8h4', 'M10 12h4']} />

@@ -311,6 +311,7 @@ button.icon svg {
     flex: 1 1 0;
     padding: 12px 10px;
   }
+  .top .tools > a.btn.estimate,
   .top .tools > a.btn.tax {
     flex-basis: 100%;
     order: 1; /* its own row, under the others and the menu */
@@ -462,6 +463,20 @@ h3 {
   border-radius: 14px;
   background: var(--surface);
 }
+/* the estimates list: the phone under the name, Print beside the number */
+.estimates .row-phone {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+}
+.estimates .print-link {
+  margin-left: 14px;
+}
+.estimates td a {
+  display: inline-block;
+  padding: 6px 0;
+}
+
 /* the other filters fold away under the invoice bar (open on a wide screen, or when one is set) */
 details.more > summary {
   display: inline-flex;

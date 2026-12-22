@@ -58,8 +58,8 @@ paths:
         - name: status
           in: query
           description: |
-            Comma-separated statuses to keep (may repeat); unknown ones are dropped. None given = all but deleted.
-            `deleted` is the admin's only.
+            Comma-separated statuses to keep (may repeat); unknown ones are dropped. None given = all but deleted
+            and estimates. `deleted` is the admin's only.
           schema: { type: string }
           example: waiting,working,approved
         - name: If-None-Match
@@ -1056,6 +1056,48 @@ paths:
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/estimates:
+    get:
+      operationId: listEstimates
+      tags: [bills]
+      summary: The open estimates, newest first (admin)
+      description: |
+        Own billing (404 while off). An estimate is a ticket the customer has not agreed to: no board, search or
+        report has it. POST /api/tickets with `estimate` makes one; POST /api/tickets/{id}/bill makes it a bill.
+      responses:
+        '200':
+          description: Every open estimate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EstimateList' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/estimates/{id}:
+    get:
+      operationId: getEstimate
+      tags: [bills]
+      summary: One open estimate, as it prints (admin)
+      description: Own billing (404 while off). 404 once it is billed or deleted; 400 when its lines can't be priced.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Its ticket's id.
+          schema: { type: integer }
+          example: 3
+      responses:
+        '200':
+          description: What the printed estimate shows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EstimatePrint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/own-bills/deleted:
     get:
       operationId: getDeletedOwnBills
@@ -1287,7 +1329,7 @@ components:
 
     Status:
       type: string
-      enum: [waiting, working, review, approved, filled, deleted]
+      enum: [waiting, working, review, approved, filled, estimate, deleted]
 
     LiveStatus:
       description: A status a move can reach; `deleted` is only reached by POST /api/tickets/{id}/delete.
@@ -1484,6 +1526,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/DepositIn' }
         token: { type: string, minLength: 8, maxLength: 64 }
+        estimate: { type: boolean, description: true makes an estimate (deposits dropped) instead of a waiting ticket. }
 
     Edit:
       description: The fields to change, and the version the device saw. Unknown keys (and `who`) are ignored.
@@ -1768,7 +1811,7 @@ components:
     BillOwn:
       description: Our own bill's number and revisions.
       type: object
-      required: [invoice_no, revisions, revised_at, revised_by, history]
+      required: [invoice_no, revisions, revised_at, revised_by, history, estimate]
       properties:
         invoice_no: { type: string }
         revisions: { type: integer, description: 1 until the bill is fixed. }
@@ -1778,6 +1821,11 @@ components:
           description: Every revision's number, when and who, oldest first (empty when the saved copy is missing).
           type: array
           items: { $ref: '#/components/schemas/OwnBillRevision' }
+        estimate:
+          description: The estimate it was made from; null when there was none.
+          anyOf:
+            - $ref: '#/components/schemas/FromEstimate'
+            - type: 'null'
 
     Bill:
       description: Both sides of a row. `difference` is our subtotal less the bill's parts + labor, in dollars.
@@ -2153,6 +2201,43 @@ components:
         parts: { type: array, items: { $ref: '#/components/schemas/PartRow' } }
         amounts: { $ref: '#/components/schemas/BillAmounts' }
         shop: { $ref: '#/components/schemas/ShopInfo' }
+        estimate: { $ref: '#/components/schemas/FromEstimate' }
+
+    FromEstimate:
+      description: The estimate a bill was made from (E-<ticket id>) and the day it was made.
+      type: object
+      required: [no, date]
+      properties:
+        no: { type: string }
+        date: { type: string }
+
+    EstimateRow:
+      description: An open estimate, in dollars.
+      type: object
+      required: [id, no, date, name, phone, vehicle, plate, total]
+      properties:
+        id: { type: integer, description: Its ticket's id. }
+        no: { type: string, description: E- and that id. }
+        date: { type: string, description: 'YYYY-MM-DD: the day it was made.' }
+        name: { type: string }
+        phone: { type: string, description: Digits only. }
+        vehicle: { type: string }
+        plate: { type: string }
+        total: { type: [number, 'null'], description: With shop supplies and tax; null when its lines can't be added up. }
+
+    EstimateList:
+      type: object
+      required: [estimates]
+      properties:
+        estimates: { type: array, items: { $ref: '#/components/schemas/EstimateRow' } }
+
+    EstimatePrint:
+      description: An estimate as it prints; the bill's invoice_no is the estimate's number.
+      type: object
+      required: [bill, ticket_id]
+      properties:
+        bill: { $ref: '#/components/schemas/BillSnapshot' }
+        ticket_id: { type: integer }
 
     OwnBill:
       type: object

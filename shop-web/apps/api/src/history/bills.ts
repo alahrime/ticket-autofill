@@ -62,6 +62,8 @@ export type Bill = {
     revised_at: string | null;
     revised_by: string | null;
     history: { revision: number; at: string; by: string }[];
+    /** The estimate it was made from; else null. */
+    estimate: { no: string; date: string } | null;
   } | null;
 };
 
@@ -466,9 +468,10 @@ export class History {
             revised_at: newest?.at ?? null,
             revised_by: newest?.by ?? null,
             history: ours.revisions,
+            estimate: ours.bill.estimate ?? null,
           }
         : isOurs && fin
-          ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [] }
+          ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [], estimate: null }
           : null;
       return { key: inv ? imKey(inv.invoice_no) : `t${ticket?.id ?? ''}`, customer, before, after, link, difference, own };
     });

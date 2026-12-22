@@ -640,6 +640,7 @@ describe('our own bills in Bill history', () => {
       revised_at: null,
       revised_by: null,
       history: [{ revision: 1, at: '2026-11-23T14:22:05', by: BY }],
+      estimate: null,
     });
   });
 
@@ -655,6 +656,7 @@ describe('our own bills in Bill history', () => {
         { revision: 1, at: '2026-11-23T14:22:05', by: BY },
         { revision: 2, at: '2026-11-24T09:05:00', by: 'admin#2' },
       ],
+      estimate: null,
     });
     expect(b.after).toMatchObject({ date: '2026-11-23', labor: 60, source: 'ours' });
     const [, rows] = await get('/api/invoices?name=doe');
@@ -672,7 +674,7 @@ describe('our own bills in Bill history', () => {
     const [code, b] = await get(`/api/invoices/t${id}`);
     expect(code).toBe(200);
     expect(b.after).toMatchObject({ source: 'ours', invoice_no: '9000010', total: 180.65, lines: [] });
-    expect(b.own).toEqual({ invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [] });
+    expect(b.own).toEqual({ invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [], estimate: null });
     expect(b.link).toMatchObject({ source: 'ours' });
   });
 

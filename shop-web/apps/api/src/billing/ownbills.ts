@@ -10,6 +10,8 @@ import {
   billRows,
   type Deposit,
   edit,
+  ESTIMATE,
+  estimateNo,
   type LaborRow,
   type Line,
   normalize,
@@ -20,6 +22,7 @@ import {
   Stale,
   type Ticket,
 } from '@shop/domain';
+import { phoneDigits } from '@shop/invomax';
 import type { Config } from '../config';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../errors';
 import { ensureFinals } from '../history/links';
@@ -66,6 +69,20 @@ export type BillSnapshot = {
   parts: PartRow[];
   amounts: BillAmounts;
   shop: Config['shopInfo'];
+  /** The estimate it was made from: its number and the day it was made; absent when there was none. */
+  estimate?: { no: string; date: string };
+};
+
+/** An open estimate in the list (cents; null when its lines can't be added up). */
+export type EstimateRow = {
+  id: number;
+  no: string;
+  date: string;
+  name: string;
+  phone: string;
+  vehicle: string;
+  plate: string;
+  total: number | null;
 };
 
 export type BillRevision = { revision: number; at: string; by: string };
@@ -114,12 +131,13 @@ const isCents = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
  * The bill's lines, deposits and amounts from the ticket as stored, checked rather than trusted: the raw JSON must
  * hold lists, every line and deposit must pass the ticket rules again, and every amount must be whole cents, 0 or
  * more. Anything else is BadInput: the desk fixes the ticket first. `raw` is the stored data column; `sent`: what
- * a fix replaced with a list the ticket rules checked (its raw value no longer counts).
+ * a fix replaced with a list the ticket rules checked (its raw value no longer counts). `estimate`: only to be
+ * priced, so it may have no technician and no lines yet.
  */
 function billable(
   t: Ticket,
   raw: string,
-  sent: { lines?: boolean; deposits?: boolean } = {},
+  sent: { lines?: boolean; deposits?: boolean; estimate?: boolean } = {},
 ): { lines: Line[]; deposits: Deposit[]; amounts: BillAmounts } {
   let d: unknown;
   try {
@@ -132,8 +150,8 @@ function billable(
   if (!sent.lines && !Array.isArray(o['lines'])) throw new BadInput("the ticket's lines are damaged: fix them before billing");
   if (!sent.deposits && o['deposits'] !== undefined && !Array.isArray(o['deposits']))
     throw new BadInput("the ticket's deposits are damaged: fix them before billing");
-  if (!squash(t.mechanic)) throw new BadInput('pick the technician before billing');
-  if (!t.lines.length) throw new BadInput('add at least one line before billing');
+  if (!sent.estimate && !squash(t.mechanic)) throw new BadInput('pick the technician before billing');
+  if (!sent.estimate && !t.lines.length) throw new BadInput('add at least one line before billing');
   const { clean, errors } = normalize(
     { lines: t.lines, deposits: t.deposits },
     { kept: new Set(t.deposits.map((x) => x.id)) }, // stored deposits keep their dates
@@ -286,6 +304,7 @@ export class OwnBills {
       parts: rows.parts,
       amounts,
       shop: { ...shop, address: [...shop.address] },
+      ...(t.estimated ? { estimate: { no: estimateNo(t.id), date: t.estimated } } : {}),
     };
   }
 
@@ -327,6 +346,7 @@ export class OwnBills {
       // 3. the ticket, filled, holding exactly the lines billed
       t.lines = lines;
       t.deposits = deposits;
+      if (t.status === ESTIMATE) t.estimated = t.created.slice(0, 10); // its bills say so from now on
       t.status = 'filled';
       t.back_note = '';
       this.tickets.saveTx(t, version);
@@ -440,6 +460,48 @@ export class OwnBills {
         .run(no, ticket_id, nowIso(now), by, fin.total, why);
       return saved;
     });
+  }
+
+  /** Every open estimate, newest first. One whose lines are damaged is listed too, without a total. */
+  estimates(): EstimateRow[] {
+    const rows = this.db.prepare('SELECT id, data FROM tickets WHERE status = ? ORDER BY id DESC').all(ESTIMATE) as { id: number; data: string }[];
+    return rows.flatMap(({ id, data }) => {
+      let t: Ticket | null;
+      try {
+        t = this.tickets.get(id);
+      } catch {
+        return []; // its JSON won't parse: nothing to show
+      }
+      if (!t) return [];
+      let total: number | null = null;
+      try {
+        total = billable(t, data, { estimate: true }).amounts.total;
+      } catch {
+        // no total
+      }
+      return {
+        id,
+        no: estimateNo(id),
+        date: t.created.slice(0, 10),
+        name: `${t.first} ${t.last}`.trim(),
+        phone: phoneDigits(t.phone),
+        vehicle: [t.year, t.make, t.model].filter(Boolean).join(' '),
+        plate: t.plate,
+        total,
+      };
+    });
+  }
+
+  /**
+   * An open estimate as it prints: what its bill would say today, numbered E-<ticket id> and dated the day it was
+   * made. NotFound unless the ticket is an open estimate; BadInput when its lines can't be priced.
+   */
+  estimate(id: number): BillSnapshot {
+    const { t, raw } = this.ticketRow(id);
+    if (t.status !== ESTIMATE) throw new NotFound(`no estimate ${id}`);
+    const { lines, amounts } = billable(t, raw, { estimate: true });
+    const when = { date: t.created.slice(0, 10), time: t.created.slice(11, 16) };
+    return this.snapshot(t, estimateNo(id), 1, when, this.config.shopInfo, lines, amounts);
   }
 
   /** Every deleted bill's note, newest first (cents). */

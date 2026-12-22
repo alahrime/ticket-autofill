@@ -369,6 +369,7 @@ describe('fix', () => {
         revised_at: '2026-11-24T09:05:00',
         revised_by: 'admin#2',
         history: list,
+        estimate: null,
       });
     } finally {
       h.close();

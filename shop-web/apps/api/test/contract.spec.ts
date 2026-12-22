@@ -114,6 +114,7 @@ describe('the OpenAPI contract', () => {
     const a = await s.admin();
     expect((await s.call('/api/tickets', CAR, a)).body).toMatchObject({ id: 1 }); // the examples' ticket 1
     seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
+    expect((await s.call('/api/tickets', { ...CAR, estimate: true }, a)).body).toMatchObject({ id: 3 }); // the examples' estimate
     // own billing on, its import a stand-in (the temp InvoMax folder is empty): the first number is then 9000003,
     // above InvoMax's 9000001 and the final example's typed 9000002, and ticket 1 (working, version 5) is billed
     s.config.ownBilling = true;

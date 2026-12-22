@@ -107,6 +107,17 @@ export function ownBillRoutes(): Router {
     res.json({ invoice_no: no });
   });
 
+  // open estimates: no bills yet, so in no search and no report
+  r.get('/api/estimates', ownBilling, admin, (req, res) => {
+    const estimates = depsOf(req).ownBills.estimates().map((e) => ({ ...e, total: e.total === null ? null : dollars(e.total) }));
+    res.json({ estimates });
+  });
+
+  r.get('/api/estimates/:id', ownBilling, admin, validId, (req, res) => {
+    const id = Number(req.params['id']);
+    res.json({ bill: inDollars(depsOf(req).ownBills.estimate(id)), ticket_id: id });
+  });
+
   // the deleted bills' notes, newest first (before /:no)
   r.get('/api/own-bills/deleted', ownBilling, admin, (req, res) => {
     const deletions = depsOf(req).ownBills.deletions().map((d) => ({ ...d, total: dollars(d.total) }));

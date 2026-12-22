@@ -36,4 +36,6 @@ export interface NewTicket {
      * @maxLength 64
      */
   token?: string;
+  /** true makes an estimate (deposits dropped) instead of a waiting ticket. */
+  estimate?: boolean;
 }

@@ -236,7 +236,7 @@ describe('BillHistory', () => {
       key: 't12',
       after: { ...(BILL.after as NonNullable<Bill['after']>), invoice_no: '9000010', source: 'ours' },
       link: { source: 'ours', linked_by: 'admin#1', linked_at: '2026-11-23T14:22:05', version: 2 },
-      own: { invoice_no: '9000010', revisions: 1, revised_at: null, revised_by: null, history: [] },
+      own: { invoice_no: '9000010', revisions: 1, revised_at: null, revised_by: null, history: [], estimate: null },
     };
     calls = mockFetch((method, url) => {
       if (method === 'DELETE' && url === '/api/own-bills/9000010') return [200, { ticket: { id: 12, status: 'approved', version: 6 } }];

@@ -1,6 +1,12 @@
 // The bill's fixed wording, in one place so it can change without touching the layout. Transcribed from
 // InvoMax's printout (spec: "The fixed wording"): spacing and the two typos ("STRORAGE", "intial") corrected.
 
+/** A printed estimate's own wording (the owner's: "This is an estimate"): no charges accepted, no storage fee. */
+export const IS_ESTIMATE = 'This is an estimate';
+export const ESTIMATE_SIGNATURE = 'CUSTOMER APPROVAL';
+export const ESTIMATE_TERMS = 'I approve the work on this estimate.';
+export const PREVIOUSLY = 'Previously estimate';
+
 /** The oral-approval box: its column headings, then the notice under its line. */
 export const APPROVAL_COLUMNS = ['DATE', 'TIME', 'PHONE', 'APPROVED', 'AMOUNT'] as const;
 export const APPROVAL_NOTICE = 'I acknowledge notice and oral approval of an increase in the original estimated price';

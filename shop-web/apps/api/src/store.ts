@@ -2,6 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   type Deposit,
+  ESTIMATE,
   Invalid,
   type Line,
   newTicket,
@@ -94,11 +95,11 @@ function written(t: Ticket, { saved, keep }: Written): Ticket {
 export class TicketStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  /** New waiting ticket from desk fields; throws Invalid. */
-  create(fields: Record<string, unknown>): Ticket {
+  /** New ticket from desk fields, waiting or an estimate; throws Invalid. */
+  create(fields: Record<string, unknown>, status: 'waiting' | typeof ESTIMATE = 'waiting'): Ticket {
     const { clean, errors } = normalize(fields, { create: true });
     if (Object.keys(errors).length) throw new Invalid(errors);
-    const t = newTicket(clean, nowIso());
+    const t = newTicket({ ...clean, status }, nowIso());
     const { lastInsertRowid } = this.db
       .prepare('INSERT INTO tickets (status, data) VALUES (?, ?)')
       .run(t.status, toData(t));
@@ -122,11 +123,11 @@ export class TicketStore {
     return `${r.n}|${r.u ?? ''}|${r.v ?? 0}`;
   }
 
-  /** Newest first; no statuses (or an empty list, as in Python) = all but deleted ones (those only when asked). */
+  /** Newest first; no statuses (or an empty list, as in Python) = all but deleted ones and estimates (those only when asked). */
   list(statuses?: string[]): Ticket[] {
     const where = statuses?.length
       ? ` WHERE status IN (${statuses.map(() => '?').join(', ')})`
-      : " WHERE status != 'deleted'";
+      : ` WHERE status NOT IN ('deleted', '${ESTIMATE}')`;
     const rows = this.db.prepare(`${SELECT}${where} ORDER BY id DESC`).all(...(statuses ?? [])) as Row[];
     return rows.map(fromRow);
   }

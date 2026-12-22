@@ -502,6 +502,23 @@
   border-bottom: 0;
 }
 
+/* on a bill made from an estimate: a line under the totals, in room the taller columns beside them leave */
+.bill-print .previously {
+  margin-top: 0.04in;
+  font-size: 7.5pt;
+  font-weight: bold;
+  text-align: right;
+}
+
+/* an estimate's bottom: shorter than a bill's (no charges accepted, no storage fee), so BOTTOM_IN holds */
+.bill-print .bottom.estimate {
+  grid-template-columns: 1fr 2.4in;
+}
+
+.bill-print .estimate-title {
+  font: bold 16pt/1.2 Arial, Helvetica, sans-serif;
+}
+
 /* On paper: nothing but the bill (the page is bare already; this just drops the screen's padding). */
 @media print {
   body {

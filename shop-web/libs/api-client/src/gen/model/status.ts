@@ -15,5 +15,6 @@ export const Status = {
   review: 'review',
   approved: 'approved',
   filled: 'filled',
+  estimate: 'estimate',
   deleted: 'deleted',
 } as const;

@@ -9,6 +9,7 @@ import {
 } from 'express';
 import {
   edit,
+  ESTIMATE,
   Invalid,
   markDeleted,
   move,
@@ -253,6 +254,7 @@ export function ticketRoutes(): Router {
     const namesOnly = config.technicianNames;
     const s = sessionIn(res);
     const body = req.body as Body;
+    const estimate = s.role === 'admin' && body['estimate'] === true;
     let d: Body;
     if (s.role === 'mechanic') {
       // waiting and unassigned: every other key (mechanic, status, lines, deposits...) is dropped
@@ -262,6 +264,7 @@ export function ticketRoutes(): Router {
     } else {
       d = { ...body };
       delete d['token'];
+      if (estimate) delete d['deposits']; // money is taken once the customer agrees
       if (
         d['mechanic'] === undefined ||
         d['mechanic'] === null ||
@@ -283,7 +286,7 @@ export function ticketRoutes(): Router {
     // deleted one stays deleted (the desk's: 200; the mechanic's: 410), never made again
     if (t && unreachable(res, s, t, 'not found')) return;
     if (!t) {
-      t = store.create(d);
+      t = store.create(d, estimate ? ESTIMATE : 'waiting');
       if (key !== null) {
         made.delete(key); // the newest again
         made.set(key, [t.id, t.created]);
