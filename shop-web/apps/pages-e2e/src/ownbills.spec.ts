@@ -616,9 +616,24 @@ test.describe('own billing on', () => {
     // from the desk's header to a new estimate: no technician needed, no deposits, no way to bill it yet
     await page.goto('/admin');
     await page.getByRole('banner').getByRole('link', { name: 'Estimate' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Estimates' })).toBeVisible();
-    await page.getByRole('link', { name: 'New estimate' }).click();
+    await expect(page.locator('#title')).toHaveText('New estimate'); // the form itself, no page in between
+    await expect(page).toHaveURL(/\/admin$/);
+    // the ones made before are a link away, there and in the menu
+    await page.getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Saved estimates' })).toBeVisible();
+    await page.goto('/admin');
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('banner').getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page).toHaveURL(/\/estimates$/);
+    await page.getByRole('banner').getByRole('link', { name: 'Estimate', exact: true }).click();
     await expect(page.locator('#title')).toHaveText('New estimate');
+    // typed something: the link asks first, and No keeps the form
+    await page.locator('#t-first').fill('KEPT');
+    page.once('dialog', (d) => void d.dismiss());
+    await page.getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page.locator('#t-first')).toHaveValue('KEPT');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    if (process.env['LOOK']) await page.screenshot({ path: process.env['LOOK'] + '/newest.png' });
     for (const k of ['first', 'last', 'phone', 'year', 'make', 'model', 'plate']) await page.locator(`#t-${k}`).fill(c[k] as string);
     await expect(page.locator('#tDepBox')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Approve & print' })).toHaveCount(0);
@@ -701,7 +716,7 @@ test.describe('own billing on', () => {
     await context.close();
   });
 
-  test('an estimate: a price changed later is kept, the customer says no (deleted, restored); a phone never scrolls sideways', async ({ browser }) => {
+  test('an estimate: found again and fixed (customer, price, a part added) is kept, the customer says no (deleted, restored); a phone never scrolls sideways', async ({ browser }) => {
     const context = await ownContext(browser);
     const page = await context.newPage();
     const t = await createTicket(context.request, { ...car(), estimate: true, lines: [{ desc: 'TEST LABOR XKS', labor: 100 }] });
@@ -709,8 +724,15 @@ test.describe('own billing on', () => {
     await page.goto('/estimates');
     await expect(page.getByRole('link', { name: `Open estimate E-${t.id}` })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    await page.getByRole('link', { name: `Open estimate E-${t.id}` }).click();
+    if (process.env['LOOK']) await page.screenshot({ path: process.env['LOOK'] + '/list-phone.png' });
+    await page.getByRole('link', { name: `Edit estimate E-${t.id}` }).click();
     await page.locator('#tLines tr .l').fill('80.00');
+    await page.locator('#t-first').fill('FIXED');
+    await page.getByRole('button', { name: 'Add part' }).click();
+    const entry = page.locator('#tEntry');
+    await entry.getByLabel('Description').fill('ADDED PART');
+    await entry.getByLabel('Price').fill('25.00');
+    await entry.getByRole('button', { name: 'Add to estimate' }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('#saved')).toHaveText('Saved.');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -725,6 +747,8 @@ test.describe('own billing on', () => {
     await expect(page.locator('#flash')).toContainText('to Estimates');
     await page.goto(`/admin#estimate=${t.id}`);
     await expect(page.locator('#tLines tr .l')).toHaveValue('80.00');
+    await expect(page.locator('#t-first')).toHaveValue('FIXED');
+    await expect(page.locator('#tLines tr .p')).toHaveValue('25.00');
     await context.close();
   });
 });

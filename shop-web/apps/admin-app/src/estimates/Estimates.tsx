@@ -1,4 +1,4 @@
-// /estimates ("+ Estimate" in the header): the open estimates, newest first, and a box that narrows them as you
+// /estimates ("Saved estimates" in the menu and on the new estimate form; "+ Estimate" opens that form itself): the open estimates, newest first, and a box that narrows them as you
 // type (?q= in the URL). An estimate is not in Bill history, so this is where one is found again when the customer
 // calls back. The form itself is the desk's: /admin#new-estimate and /admin#estimate=<id>.
 import { type EstimateList, type EstimateRow, useListEstimates } from '@shop/api-client';
@@ -30,6 +30,9 @@ function Row({ e }: { e: EstimateRow }) {
       <td data-label="Estimate">
         <a href={`/admin#estimate=${e.id}`} aria-label={`Open estimate ${e.no}`}>
           {e.no}
+        </a>
+        <a className="print-link" href={`/admin#estimate=${e.id}`} aria-label={`Edit estimate ${e.no}`}>
+          Edit
         </a>
         <a className="print-link" href={`/estimates/${e.id}/print`} target="_blank" rel="noopener" aria-label={`Print estimate ${e.no}`}>
           Print
@@ -66,9 +69,6 @@ export function Estimates() {
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
         />
-        <a className="btn hero" href="/admin#new-estimate">
-          New estimate
-        </a>
       </div>
       {error && !all && (
         <p className="error" role="alert">

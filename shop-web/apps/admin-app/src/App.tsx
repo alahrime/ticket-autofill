@@ -12,7 +12,7 @@ import { TaxReport } from './reports/TaxReport';
 
 const PAGES = [
   { path: '/bills', title: 'Bill history', Page: BillHistory },
-  { path: '/estimates', title: 'Estimates', Page: Estimates },
+  { path: '/estimates', title: 'Saved estimates', Page: Estimates },
   { path: '/jobs', title: 'Job mapping', Page: JobMapping },
   { path: '/tax-report', title: 'Monthly Tax Gross Income', Page: TaxReport },
 ] as const;

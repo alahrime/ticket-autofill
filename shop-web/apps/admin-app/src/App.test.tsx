@@ -31,6 +31,7 @@ describe('App', () => {
     const panel = document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
     const links = within(panel).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual([
+      ['Saved estimates', '/estimates'],
       ['Job mapping', '/jobs'],
       ['Technicians & admins', '/admin#users'],
       ['Deleted', '/admin#deleted'],

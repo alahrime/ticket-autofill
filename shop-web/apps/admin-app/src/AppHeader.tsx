@@ -12,6 +12,7 @@ const Svg = ({ d }: { d: string[] }) => (
 );
 
 export const MENU_LINKS = [
+  { href: '/estimates', label: 'Saved estimates' },
   { href: '/jobs', label: 'Job mapping' },
   { href: '/admin#users', label: 'Technicians & admins' },
   { href: '/admin#deleted', label: 'Deleted' },
@@ -78,7 +79,7 @@ export function AppHeader({ path }: { path: string }) {
           <Svg d={['M12 5v14', 'M5 12h14']} />
           New ticket
         </a>
-        <a className="btn hero2 estimate" href="/estimates" aria-current={path === '/estimates' ? 'page' : undefined}>
+        <a className="btn hero2 estimate" href="/admin#new-estimate">
           <Svg d={['M12 5v14', 'M5 12h14']} />
           Estimate
         </a>

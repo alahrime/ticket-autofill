@@ -13,8 +13,9 @@ Bill history, search and the Monthly Tax Gross Income report. When they agree it
 - A yes from the customer makes it a bill directly (not a job on the board), with a note that it was an estimate.
 
 ## What the desk sees
-- **"+ Estimate"** (desk and admin app headers) opens the open estimates, newest first: number, date, customer,
-  phone, vehicle, total. A box filters by name, phone, plate or number. "New estimate" opens the form.
+- **"+ Estimate"** (desk and admin app headers) opens the blank form at once (owner, 2026-12-21).
+- **Saved estimates** (a link on that form, and in the menu): the open ones, newest first: number, date, customer,
+  phone, vehicle, total. A box filters by name, phone, plate or number.
 - **The form:** the ticket's customer, vehicle and line fields. Technician optional. No deposits yet.
   Buttons: Save, Save & print, Customer approved, Delete. It can be changed and printed again any time.
 - **The number** is E- and the ticket's own id (E-1042). It uses up no invoice number.

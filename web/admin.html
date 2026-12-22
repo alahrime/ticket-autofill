@@ -238,13 +238,14 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
  <span id="net" role="status" aria-live="polite"></span>
  <div class="tools">
   <button type="button" id="btnNew" class="hero"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New ticket</button>
-  <a href="/estimates" id="linkEstimates" class="btn hero2 estimate" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Estimate</a>
+  <a href="/admin#new-estimate" id="linkEstimates" class="btn hero2 estimate" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Estimate</a>
   <a href="/bills" id="linkBills" class="btn hero2" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v18l-2.5-2-2.5 2-2.5-2L7 21z"/><path d="M10 8h4M10 12h4"/></svg>Bill history</a>
   <a href="/tax-report" id="linkTax" class="btn hero2 tax" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Monthly Tax Gross Income</a>
   <div class="menu">
    <button type="button" id="btnMenu" class="light icon" aria-expanded="false" aria-controls="menuPanel" aria-label="Menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
    <div id="menuPanel" class="menu-panel" hidden>
     <p id="me"></p>
+    <a href="/estimates" id="linkSavedEst" class="btn" hidden>Saved estimates</a>
     <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
     <button type="button" id="btnDeleted" class="light">Deleted</button>
     <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
@@ -694,7 +695,7 @@ function show(view) {
   $("linkBills").hidden = view !== "board" || !S.upkeepOk;
   $("linkJobs").hidden = view !== "board" || !S.upkeepOk;
   $("linkTax").hidden = view !== "board" || !S.upkeepOk;
-  $("linkEstimates").hidden = view !== "board" || !S.ownBilling;
+  $("linkEstimates").hidden = $("linkSavedEst").hidden = view !== "board" || !S.ownBilling;
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
@@ -887,7 +888,10 @@ function loadTicket(t) {
     el("div", {class: "meta", text: t.id ? (est ? estimateNo(t) : "#" + t.id) + (t.created ? (est ? " · made " : " · opened ") + age(t.created) + " ago" : "")
       : est ? "Type the customer, the car and every part and labor charge. It is not a bill until the customer agrees."
       : "Type the customer, the car, the technician and every part and labor charge. " +
-        (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")})));
+        (S.ownBilling ? "The bill adds shop supplies and tax." : "The shop PC adds the tax.")}),
+    est && !t.id ? el("p", {}, el("a", {href: "/estimates", text: "Saved estimates", onclick: ev => {  // one made before: find it there
+      if ((S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) ev.preventDefault();
+    }})) : null));
 
   if (yes) parts.push(el("div", {class: "msg ok", text: "The customer approved. Pick the technician, add anything new, then Approve & print. It stays an estimate until then."}));
   else if (est && t.id) parts.push(el("div", {class: "msg note", text: "Estimate: not in Bill history or the tax report until the customer agrees and you make it a bill."}));
@@ -2551,14 +2555,14 @@ async function loadUpkeep() {
     const own = r.data.ownBilling === true;
     if (own !== S.ownBilling) {
       S.ownBilling = own;
-      $("linkEstimates").hidden = S.view !== "board" || !own;
+      $("linkEstimates").hidden = $("linkSavedEst").hidden = S.view !== "board" || !own;
       if (S.view === "ticket" && S.cur && !editingNow()) loadTicket(S.cur);  // its buttons follow the switch
     }
     fromHash();
   } catch (e) {
     if (e.status === 404) {  // shop.py: no such route; hide it all, say nothing
       S.upkeepGone = true; S.upkeepOk = false;
-      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true; $("linkTax").hidden = true; $("linkEstimates").hidden = true;
+      $("upkeep").hidden = true; $("linkBills").hidden = true; $("linkJobs").hidden = true; $("linkTax").hidden = true; $("linkEstimates").hidden = $("linkSavedEst").hidden = true;
     }  // any other failure: keep what is shown; the next tick tries again
   } finally {
     S.upkeepLoading = false;

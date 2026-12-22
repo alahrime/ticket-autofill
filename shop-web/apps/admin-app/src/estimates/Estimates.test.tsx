@@ -27,8 +27,8 @@ describe('Estimates', () => {
     expect(within(table).getByText('Check its lines')).toBeInTheDocument(); // no total: never $0.00
     expect(screen.getByRole('link', { name: 'Open estimate E-42' })).toHaveAttribute('href', '/admin#estimate=42');
     expect(screen.getByRole('link', { name: 'Print estimate E-42' })).toHaveAttribute('href', '/estimates/42/print');
-    expect(screen.getByRole('link', { name: 'New estimate' })).toHaveAttribute('href', '/admin#new-estimate');
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Estimate' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Edit estimate E-42' })).toHaveAttribute('href', '/admin#estimate=42');
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Estimate' })).toHaveAttribute('href', '/admin#new-estimate');
   });
 
   it.each([
