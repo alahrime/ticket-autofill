@@ -15,7 +15,7 @@
 - **What it is:** a ticket with status `estimate`: no move reaches or leaves it, phones never see it, and Bill history and the tax report read only filled tickets. Its number is `E-<ticket id>`.
 - **Where:** "+ Estimate" in both headers opens the blank form at once (owner's wish): the desk's, `/admin#new-estimate`, `/admin#estimate=<id>`. "Saved estimates" (on that form and in the menu) -> `/estimates` (`Estimates.tsx`, GET `/api/estimates`); paper at `/estimates/<id>/print` (`EstimatePrint` in BillPrint.tsx), saying "This is an estimate" (owner's wording).
 - **A yes:** Customer approved (`S.approving`) -> technician, more lines, deposits (staged) -> Approve & print -> `OwnBills.approve`. It sets `estimated` on the ticket, which puts "Previously estimate E-…" on the bill, its reprints and fixes, and in Bill history.
-- **Same branch, later (owner's wishes):** ticket, estimate and Fix bill text boxes type in capitals (`CAPS`); Job mapping is out of the menu (the page stays at `/jobs`); an Oil Change button adds three lines (`OIL_CHANGE` in admin.html holds its prices), the labor charge blank.
+- **Same branch, later (owner's wishes):** ticket, estimate and Fix bill text boxes type in capitals (`CAPS`); Job mapping is out of the menu (the page stays at `/jobs`); an Oil Change button adds three lines (`OIL_CHANGE` in admin.html holds its prices), the labor charge blank. Live at 19:55 (9cd6f8d), same checks; not pushed yet.
 - **Owner's call:** a yes goes straight to a bill, not to the board, so it counts in the month it is billed.
 - **Not confirmed:** printed on paper or from an iPhone.
 
