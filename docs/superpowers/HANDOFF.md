@@ -11,7 +11,7 @@
 
 ## Estimates — LIVE (2026-12-21)
 - **Branch** `estimates` (worktree `.claude/worktrees/estimates`). Design: `docs/superpowers/specs/2026-12-21-estimates-design.md`; plan beside it in `plans/`.
-- **Live:** merged into `main` (e655054), built, `start-shop.bat` at 19:17 (owner's yes); 401 locally and through the tunnel, `/estimates` sends a signed-out visitor to `/admin`, 1 cloudflared. Not pushed. No signed-in check on the live server.
+- **Live:** merged into `main` (e655054), built, `start-shop.bat` at 19:17 (owner's yes); 401 locally and through the tunnel, `/estimates` sends a signed-out visitor to `/admin`, 1 cloudflared. Pushed. The form opening at once, and Edit in Saved estimates (0ed3e08): live at 19:30, same checks. No signed-in check on the live server.
 - **What it is:** a ticket with status `estimate`: no move reaches or leaves it, phones never see it, and Bill history and the tax report read only filled tickets. Its number is `E-<ticket id>`.
 - **Where:** "+ Estimate" in both headers opens the blank form at once (owner's wish): the desk's, `/admin#new-estimate`, `/admin#estimate=<id>`. "Saved estimates" (on that form and in the menu) -> `/estimates` (`Estimates.tsx`, GET `/api/estimates`); paper at `/estimates/<id>/print` (`EstimatePrint` in BillPrint.tsx), saying "This is an estimate" (owner's wording).
 - **A yes:** Customer approved (`S.approving`) -> technician, more lines, deposits (staged) -> Approve & print -> `OwnBills.approve`. It sets `estimated` on the ticket, which puts "Previously estimate E-…" on the bill, its reprints and fixes, and in Bill history.
