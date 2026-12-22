@@ -1,6 +1,44 @@
-# Myopic v2: handoff after phase 1 (strip to the cloud core)
+# Myopic v2: handoff after phase 2 (Postgres with shops and row-level security)
 
-Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plan: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 2 (Postgres).
+Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plans: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md` and `plans/2026-12-10-v2-phase2-postgres-shops-rls.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 3 (per-shop settings, catalog, and tax and supplies rules).
+
+## What phase 2 changed, by commit
+
+1. **c9ae689 and a992c3d, the Postgres foundation.** `libs/pg` (`@shop/pg`): `Db` (a `pg` pool; `withShop(id, fn)` runs `fn` in one transaction that first sets the transaction-local `app.shop_id`; `platform(fn)` sets none), the migrations (`libs/pg/src/migrations.ts`, recorded by name in `schema_migrations`) and `migrate(ownerUrl, appRole)`. Every table with `shop_id` has row-level security enabled and forced, with the policy `shop_id = NULLIF(current_setting('app.shop_id', true), '')::int` (no shop set: no rows). `shops` and `sessions` are the platform tables; `sessions` has `shop_id` but no RLS, because a request reads it to find its shop. The app connects as `myopic_app` (owns nothing, not `BYPASSRLS`). `libs/pg-testing` (`@shop/pg-testing`): `prepareTemplate` (the api Jest globalSetup), `freshDb()` (one database per test file, as the app role) and `seedLegacy`. `tools/pg-local.sh` starts a scratch cluster; CI has a `postgres:16` service. A `COMMIT` that Postgres answered with `ROLLBACK` is a failure, not a success.
+2. **8ddcf6f, accounts and sessions; one transaction per request.** `shopRoute(role, handler)` (`apps/api/src/http/shop-route.ts`) runs a route's work in one `withShop` transaction for the session's shop and sends the reply only after `COMMIT`. A shop id comes only from the session, or from the sign-in shop in config; never from the URL or body. User ids come from the per-shop `shop_counters.next_user`. The same name may exist in two shops. `admin <name> [--shop <slug>]`.
+3. **24d2b7e, 1097d76, debc310, tickets.** `tickets` (`data` jsonb, `status` and `updated` as columns) with per-shop numbers from `shop_counters.next_ticket`, so numbers never repeat and the "newest ticket waits" purge rule is gone. Saves check the version under a row lock. Ticket text with NUL or an unpaired surrogate (jsonb can't hold them) is refused with a 400. The purge runs for every active shop.
+4. **7e6d5d2, own bills and v1 links.** `invoice_finals`, `invoice_unlinked`, `own_bill_revisions`, `own_bill_counter` (one row per shop) and `own_bill_deletions`, which migration 002 gives a `seq` so two deletions in one second keep their order.
+5. **8680bf8, Bill history, old bills, job mapping, suggestions.** Old bills are `legacy_invoices`, `legacy_lines` and `legacy_imports`; `invomax.db`, `imdb.ts`, the TEMP tables and both phase-1 seed copies are gone. The job index cache is keyed by shop. `job_map` rule ids are per shop, assigned by the app (`max(id) + 1`, a replaced rule keeps its id), as SQLite numbered them.
+6. **This commit: Postgres only, isolation suite, docs.** `src/db.ts`, `test/sqlite.spec.ts` and `config.db` / `config.invomaxDb` are gone; no SQLite code is left. Migration 003 lets the app role read `schema_migrations`, and the server refuses to start while a migration is missing, naming them and saying to run `node shop-web/apps/api/dist/main.js migrate` (which reads `DATABASE_OWNER_URL`). With no row for `MYOPIC_SHOP` the server starts, and the sign-in pages say "This shop isn't set up yet." `apps/api/test/isolation.spec.ts` reads every operation from `openapi.yaml`, calls each as shop A's admin and technician with shop B's ids, numbers, phone, plate and keys, and checks that no reply shows B's made-up marker values and that B's rows (a `withShop(B)` snapshot of every shop table, plus B's sessions) don't change.
+
+## The single sign-in shop, until phase 4
+
+- **The sign-in pages, `/setup` and the `admin` command serve one shop:** `MYOPIC_SHOP` (a slug, default `shop-1`). A session records its shop, and every request after sign-in takes its shop from the session. One server process therefore signs in to one shop. E2E runs several servers on one database, each with its own `MYOPIC_SHOP`.
+- **Sign-in lockouts stay in memory, keyed by name only** (not by shop), as the plan decided. One shop's failed sign-ins can lock the same name at another shop served by the same process, until that process restarts. Phase 4 replaces passwords and PINs with Google sign-in and rate limits in the database.
+- **Shops are added by hand** (`INSERT INTO shops` as the owner; `shop-web/README.md` shows it) until the owner console (phase 6). The setup code (`setup_code.txt`) is one file per server, for its sign-in shop.
+
+## What phase 3 must know
+
+- **Settings and the catalog are still files, one per server process, shared by every shop it serves:** `shop-settings.json` (`shop` for the bill header, `technicianNames`), `parts.csv` (the catalog, price suggestions' catalog price, job-map job codes) and `vehicles.json`. Phase 3 moves them into per-shop tables. `Config` still carries `shopInfo`, `technicianNames` and `catalog`; `OwnBills` takes the config for the bill header and `JobIndex` takes `config.catalog`.
+- **A new shop table** needs `shop_id` first in its primary and unique keys, `walled(...)` (RLS enabled and forced, grants to the app role) and a place in `SHOP_TABLES`. `apps/api/test/rls.spec.ts` fails until it has a sample row there, and the isolation suite snapshots every table in `SHOP_TABLES`.
+- **A new route** is called by the isolation suite as soon as it is in `openapi.yaml`. A new kind of path parameter fails the suite until `pathValues` in `isolation.spec.ts` gives shop B's values for it; a new query parameter that names a customer or a bill belongs in its `QUERY` list.
+- **Migrations are append-only:** add one to `MIGRATIONS`, never edit a shipped one. Run `migrate` (as the owner) before starting a server on the new code.
+
+## What phase 7 (loading shop 1) must know
+
+- **Load shop 1's `tickets.db` and `invomax.db` into Postgres** under shop 1's `shop_id`. Ticket ids stay as they are (they are printed and linked). Then set `shop_counters.next_ticket` past the highest ticket id and `next_user` past the highest user id, and `own_bill_counter.next_no` to tickets.db's next number, so nothing is numbered twice.
+- **`job_map.id` is assigned by the app (`max + 1` per shop)** while the column is still `GENERATED BY DEFAULT AS IDENTITY`. A load must set every id explicitly (from tickets.db) and must not rely on the column default: the identity sequence is never advanced by the app, so a default id would collide with the app's numbering.
+- **`own_bill_deletions.seq` is `GENERATED ALWAYS`:** insert the deletions in tickets.db's rowid order so `seq` keeps their order.
+- **jsonb can't hold NUL or unpaired surrogates**, which SQLite stored. The loader must find such tickets and decide what to do with them (the API now refuses them with a 400).
+- **Old bills:** `legacy_invoices.plate_norm` and `phone` are derived columns; fill them as `seedLegacy` does (`@shop/pg-testing`, `libs/pg-testing/src/legacy.ts`), and check the file has v1's `plate_norm` column before trusting it (see phase 1's note below). Sessions are not loaded: everyone signs in again.
+
+## Left open from phase 2's reviews (minor)
+
+- `JobMap`'s change counter is bumped before `COMMIT`: a concurrent read can cache the old rules under the new counter, and a rolled-back same-second replace could leave a stale cache until the next rule change. Bump it after commit, or key the cache on a digest.
+- Bill history's count and page are two statements in one READ COMMITTED transaction, so a commit between them can make `total` disagree with the rows for that request.
+- The job index cache is unbounded per shop, and two cold requests for one shop both build it.
+- The session prune `DELETE` runs inside a shop transaction without a shop filter (sessions have no RLS); the own-password re-sign-in skips the client lockout.
+- A test database leaks if `makeServer` throws after `freshDb()`; `prepareTemplate` doesn't update an existing `myopic_app` role.
 
 ## What phase 1 removed, by commit
 
@@ -9,16 +47,18 @@ Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-sh
 3. **68431f3, InvoMax linking and Needs bill.** Removed `GET /api/needs-bill` and `POST /api/invoices/:key/{link,unlink,none,final}`, the `LinkStore` writers, and the admin app's Needs bill, link and typed-final UI. Existing v1 links (tables `invoice_finals`, `invoice_unlinked`) are kept and still shown on Bill history. `LinkStore` keeps only `invomaxLinked()` and `invomaxMarker()`. Tests deleted: the auto-link, link/unlink/typed-final, version-check and speed cases in `links.spec`, the matching cases in `bills.spec` and `ownbills.spec`, and the admin-app `NeedsBill` tests.
 4. **4d74e88, `@shop/invomax` retired.** `libs/invomax` (Btrieve and record decoding) is deleted. `normalPlate`, `phoneDigits` and `GENERIC_CODES` moved to `@shop/domain` (`libs/domain/src/legacy.ts`). `apps/api/src/legacy/imdb.ts` holds the read-only old-bills database code. Tests deleted: the btrieve, records, real-files and `parseVehicle` specs, and the `openImDb` migration test in `links.spec`.
 
-## What phase 2 and later must know
+## What phase 1 left for phase 2 and later
 
-- **`invomax.db` is read-only now.** `openImDb(path)` opens it read-only and throws if the file is missing; with no file the server uses `emptyImDb()`, an in-memory, query-only copy of the schema, and `History` makes empty TEMP tables. The server only sees a file that existed at start. v1's schema migrations are gone: shop 1's real file got them on every v1 start, but the phase 7 migration tool must check that the `plate_norm` column exists before trusting it.
-- **Two copies of the old-bills seed helper** exist: `apps/api/test/legacy-seed.ts` and `apps/pages-e2e/src/legacy-seed.ts`. Lint forbids importing across projects, so nothing keeps them in step. Phase 2 replaces both. The seed stores `plate` as given, while v1's import stored `normalPlate(plate)`.
+Phase 2 settled the items marked *(done)*: they are kept as a record.
+
+- *(done: old bills are in `legacy_*` tables now)* **`invomax.db` is read-only now.** `openImDb(path)` opens it read-only and throws if the file is missing; with no file the server uses `emptyImDb()`, an in-memory, query-only copy of the schema, and `History` makes empty TEMP tables. The server only sees a file that existed at start. v1's schema migrations are gone: shop 1's real file got them on every v1 start, but the phase 7 migration tool must check that the `plate_norm` column exists before trusting it.
+- *(done: `@shop/pg-testing`'s `seedLegacy` is the only copy)* **Two copies of the old-bills seed helper** exist: `apps/api/test/legacy-seed.ts` and `apps/pages-e2e/src/legacy-seed.ts`. Lint forbids importing across projects, so nothing keeps them in step. Phase 2 replaces both. The seed stores `plate` as given, while v1's import stored `normalPlate(plate)`.
 - **Final-review fixes, done in the last commit.** (1) A new shop's first proposed invoice number is `max(highest + 1, 1000000)`, so it passes the 7-digit check (`OWN_NO`, admin.html's `numYes`) instead of "1". (2) The desk's "Mark filled" button and handler are gone: linking and typed finals are removed and the server refuses filled -> approved, so it left a ticket billless forever. A v1 `approved` ticket still offers "Approve & print", which bills it. The server's move-to-filled route is unchanged; the phase 3 data model decides that. `web/tech.html` and shopwin flows were not touched.
 - **Phase 3 wording list** (v1 text still on the pages): "Billed on the shop PC." (`admin.html` ~873), the `OFFLINE` text (`admin.html` ~339), three error texts in `tech.html` (~313, 367, 418), the "Sent to billing" banner, and the "shop PC" text in the technician-edit note. Also "shop PC" in the stale-ticket and prices-changed messages in `admin.html`.
 - **Phase 7: WAL files.** A read-only open of the WAL-mode `invomax.db` leaves `-shm` and `-wal` files beside it. That matters on a read-only data volume.
 - **Phase 7: a `tickets.db` migrated without its `invomax.db`** shows 'invomax' links with no bill side.
-- **`history/bills.ts` uses unqualified `im_` table names** (`im_invoices`, `im_lines`) so either the attached file or the TEMP tables answer. tickets.db has no tables with those names; keep it that way.
-- **`Config` still names the tickets database `db`**, not `ticketsDb`.
-- **E2E in this container** needs a temporary, untracked Playwright config with `launchOptions.executablePath` set to the local Chromium (under `/opt/pw-browsers`) and `trace: 'off'`, because the container's Chromium build does not match Playwright's. CI installs its own browser. Delete the config before committing.
+- *(done: `legacy_invoices` and `legacy_lines`)* **`history/bills.ts` uses unqualified `im_` table names** (`im_invoices`, `im_lines`) so either the attached file or the TEMP tables answer. tickets.db has no tables with those names; keep it that way.
+- *(done: `Config` has no `db` now)* **`Config` still names the tickets database `db`**, not `ticketsDb`.
+- **E2E in this container** needs a temporary, untracked Playwright config with `launchOptions.executablePath` set to the local Chromium (under `/opt/pw-browsers`) and `trace: 'off'`, because the container's Chromium build does not match Playwright's. CI installs its own browser. Delete the config before committing. E2E also needs `TEST_DATABASE_URL`: its global setup makes a fresh database with the run's shops, seeds the main shop's old bills, and starts the built server with `DATABASE_URL`.
 - Checks were run on Node 22 here; CI pins Node 26.
 - Historical docs (`HANDOFF.md`, older plans and specs) still describe `@shop/invomax`, Python and the shop PC. They are records, not edited.

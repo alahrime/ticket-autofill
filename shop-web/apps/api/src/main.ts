@@ -1,7 +1,8 @@
-// The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name> [--shop <slug>]` -> make or reset a shop's admin.
+// The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name> [--shop <slug>]` -> make or reset a shop's admin;
+// `migrate` -> apply the database's missing migrations as its owner (DATABASE_OWNER_URL).
 // Exit codes while serving, for whatever supervises the process: 1 = stopped by an error, restart it;
 // 3 = the port is already taken (another copy is serving), don't restart.
-import { runAdminCommand, terminalIo } from './cli';
+import { runAdminCommand, runMigrateCommand, terminalIo } from './cli';
 import { loadConfig } from './config';
 import { crashExit, logLine, processGuard } from './http/log';
 import { startServer } from './server';
@@ -23,6 +24,7 @@ async function main(args: string[]): Promise<number | null> {
     );
     return null; // keeps running
   }
+  if (args.length === 1 && args[0] === 'migrate') return runMigrateCommand(terminalIo(), process.env['DATABASE_OWNER_URL'] ?? '');
   try {
     return await runAdminCommand(args, terminalIo(), config);
   } catch (e) {

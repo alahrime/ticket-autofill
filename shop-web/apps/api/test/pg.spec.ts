@@ -1,8 +1,11 @@
 // The Postgres foundation: Db's transactions, the migration runner and the test seed for old bills. Each file gets
 // its own database, copied from the template globalSetup (test/pg-setup.ts) migrated.
+import pg from 'pg';
 import { freshDb, seedLegacy } from '@shop/pg-testing';
+import { runMigrateCommand } from '../src/cli';
 import { Db } from '../src/pg/db';
-import { migrate } from '../src/pg/migrate';
+import { migrate, pending } from '../src/pg/migrate';
+import { MIGRATIONS } from '../src/pg/migrations';
 
 jest.setTimeout(30_000);
 
@@ -70,6 +73,50 @@ test('a failed statement caught inside withShop or platform still fails the call
 
 test('migrate is idempotent', async () => {
   expect(await migrate(t.ownerUrl)).toEqual([]);
+});
+
+/** `sql` on `url` as the owner. */
+async function asOwner(url: string, sql: string): Promise<void> {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+test('pending: what schema_migrations lacks, read as the app role; all of them when it is missing or unreadable', async () => {
+  const d = await freshDb();
+  try {
+    expect(await pending(d.db)).toEqual([]);
+    await asOwner(d.ownerUrl, "DELETE FROM schema_migrations WHERE name = '002_own_bill_deletions_seq'");
+    expect(await pending(d.db)).toEqual(['002_own_bill_deletions_seq']);
+    await asOwner(d.ownerUrl, 'REVOKE SELECT ON schema_migrations FROM myopic_app'); // a database from before 003
+    expect(await pending(d.db)).toEqual(MIGRATIONS.map((m) => m.name));
+    await asOwner(d.ownerUrl, 'DROP TABLE schema_migrations');
+    expect(await pending(d.db)).toEqual(MIGRATIONS.map((m) => m.name));
+  } finally {
+    await d.drop();
+  }
+});
+
+test('the migrate command: applies what is missing as the owner, then has nothing to do; no DATABASE_OWNER_URL: exit 1', async () => {
+  const d = await freshDb();
+  const out: string[] = [];
+  const io = { out: (x: string) => void out.push(x), prompt: () => Promise.reject(new Error('no prompts')) };
+  try {
+    expect(await runMigrateCommand(io, '')).toBe(1);
+    expect(out.pop()).toBe('Set DATABASE_OWNER_URL to the Postgres database (as its owner) to migrate it.');
+    await asOwner(d.ownerUrl, "DELETE FROM schema_migrations WHERE name = '003_schema_migrations_readable'");
+    expect(await runMigrateCommand(io, d.ownerUrl)).toBe(0);
+    expect(out.pop()).toBe('Applied 003_schema_migrations_readable.');
+    expect(await runMigrateCommand(io, d.ownerUrl)).toBe(0);
+    expect(out.pop()).toBe('The database is up to date; nothing applied.');
+    expect(await pending(d.db)).toEqual([]);
+  } finally {
+    await d.drop();
+  }
 });
 
 test('seedLegacy fills the derived columns as the v1 import did', async () => {

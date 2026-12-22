@@ -236,7 +236,13 @@ const DELETIONS_ORDER = `
 ALTER TABLE own_bill_deletions ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
 `;
 
+/** The server checks at start that every migration is applied: the app role reads the list (nothing else). */
+const MIGRATIONS_READABLE = `
+GRANT SELECT ON schema_migrations TO {{app}};
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { name: '001_init', sql: INIT },
   { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
+  { name: '003_schema_migrations_readable', sql: MIGRATIONS_READABLE },
 ];

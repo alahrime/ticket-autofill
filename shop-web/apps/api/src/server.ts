@@ -12,6 +12,7 @@ import type { Deps } from './http/deps';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
 import { Db } from './pg/db';
+import { pending } from './pg/migrate';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -64,10 +65,16 @@ export function openHistory(config: Config, store: TicketStore): HistoryParts {
   return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), config.catalog) };
 }
 
+/** Why the server won't start on a database that lacks migrations, and what to run. */
+const notMigrated = (missing: string[]): string =>
+  `The database is missing migrations: ${missing.join(', ')}. Run: node shop-web/apps/api/dist/main.js migrate ` +
+  '(with DATABASE_OWNER_URL set to the database as its owner), then start the server again.';
+
 /**
- * Opens Postgres (config.databaseUrl) and serves; for the sign-in shop (config.shopSlug, when the database has it)
- * the kiosk's old sessions go and, with no admin yet, a setup code is made. Every active shop's deleted tickets due
- * for the purge go at start (before this resolves) and every hour (opts.clock / opts.schedule: tests' own).
+ * Opens Postgres (config.databaseUrl), refuses to start unless every migration is applied, and serves; for the
+ * sign-in shop (config.shopSlug, when the database has it) the kiosk's old sessions go and, with no admin yet, a
+ * setup code is made. Every active shop's deleted tickets due for the purge go at start (before this resolves) and
+ * every hour (opts.clock / opts.schedule: tests' own).
  */
 export async function startServer(
   config: Config,
@@ -79,6 +86,8 @@ export async function startServer(
   let server: Server;
   let purge: ReturnType<typeof startPurge>;
   try {
+    const missing = await pending(pg);
+    if (missing.length) throw new Error(notMigrated(missing));
     const store = new TicketStore();
     const accounts = new Accounts(pg);
     const { links, ownBills, history, jobs } = openHistory(config, store);

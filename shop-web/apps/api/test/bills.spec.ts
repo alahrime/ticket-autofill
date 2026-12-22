@@ -1,6 +1,5 @@
 // Bill history (/api/invoices and /api/customers) over a real server.
 // Every name, phone and plate here is made up.
-import { existsSync } from 'node:fs';
 import type { Q } from '@shop/pg';
 import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
 import { type Search, splitVehicle } from '../src/history/bills';
@@ -721,7 +720,6 @@ describe('no old bills', () => {
 
   it('a shop with no old bills: history, suggestions, job map and first number answer with none', async () => {
     const t = await filled('2026-11-15');
-    expect(existsSync(s.config.invomaxDb)).toBe(false);
     const [code, list] = await get('/api/invoices');
     expect([code, list.rows.map((r: J) => r.key), list.total]).toEqual([200, [`t${t}`], 1]);
     expect((await get(`/api/invoices/t${t}`))[0]).toBe(200);
@@ -734,7 +732,6 @@ describe('no old bills', () => {
       200,
       { confirmed: false, proposed: '1000000', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
     ]);
-    expect(existsSync(s.config.invomaxDb)).toBe(false); // nothing made it
   });
 });
 

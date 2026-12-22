@@ -15,7 +15,7 @@ import {
 } from '../accounts';
 import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
-import { CHOOSER, redirect, sendHtml, setupPage, signInPage, waitMessage, webPage } from '../http/pages';
+import { CHOOSER, NOT_SET_UP, redirect, sendHtml, setupPage, signInPage, waitMessage, webPage } from '../http/pages';
 import { clientIp, readForm, sessionCookie, sessionOf, sidOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import type { Q } from '../pg/db';
@@ -86,9 +86,9 @@ const login =
     const f = await readForm(req);
     const name = first(f.get('name') ?? '', 80);
     const shop = await signInShop(req);
+    if (shop === null) return sendHtml(res, 401, signInPage(role, NOT_SET_UP, name)); // no shop yet: no accounts
     let token: string;
     try {
-      if (shop === null) throw new LoginFailed(`wrong name or ${role === 'admin' ? 'password' : 'PIN'}`); // no shop yet: no accounts
       token = await depsOf(req).accounts.login(shop, name, f.get('secret') ?? '', role, clientIp(req));
     } catch (e) {
       if (e instanceof LoginFailed) {
@@ -120,7 +120,8 @@ export function authRoutes(): Router {
   for (const [path, role, file] of PAGES) {
     r.get(path, async (req, res) => {
       const u = await signedIn(req, res);
-      sendHtml(res, 200, u?.role === role ? await webPage(depsOf(req).config.web, file) : signInPage(role));
+      if (u?.role === role) return sendHtml(res, 200, await webPage(depsOf(req).config.web, file));
+      sendHtml(res, 200, signInPage(role, (await signInShop(req)) === null ? NOT_SET_UP : ''));
     });
   }
   r.get(

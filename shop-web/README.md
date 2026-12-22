@@ -1,20 +1,55 @@
 # shop-web
 
-Myopic v2's server and admin app (TypeScript, Express 5, `node:sqlite` until phase 2 moves to Postgres), in an Nx monorepo.
+Myopic v2's server and admin app (TypeScript, Express 5, Postgres 16), in an Nx monorepo.
 
 - `apps/api` - the Express server (listens on `127.0.0.1:8081`)
 - `libs/domain` - pure domain code, imported as `@shop/domain`
+- `libs/pg` - `Db` (a pool; every piece of shop work in one transaction for its shop), the migrations and their runner, imported as `@shop/pg`
+- `libs/pg-testing` - throwaway test databases (`freshDb()`) and the old-bills seed (`seedLegacy`), imported as `@shop/pg-testing`
 - `apps/admin-app` - the React admin app (Vite, React 19; Bill history at `/bills`, job mapping at `/jobs`)
 
 ```
 npm ci
+eval "$(tools/pg-local.sh)"   # a throwaway Postgres for the tests; prints TEST_DATABASE_URL
 npx nx test api
 npx nx build api
 npx nx run-many -t lint typecheck test build
 NX_DAEMON=false npx nx e2e pages-e2e
 ```
 
-`node:sqlite` runs fine under Jest (see `apps/api/test/sqlite.spec.ts`), so `better-sqlite3` is not needed.
+## Postgres
+
+Everything is in one Postgres 16 database. Every table holding a shop's data has `shop_id`, and row-level security, enabled and forced, lets a transaction see and change only the rows of the shop it set (`Db.withShop`). The server connects as `myopic_app`, a role that owns nothing and can't bypass row-level security; migrations run as the owner.
+
+**Environment:**
+
+| Variable | Who reads it | What |
+|---|---|---|
+| `DATABASE_URL` | the server and the `admin` command | The database as the app role, e.g. `postgres://myopic_app:<password>@127.0.0.1:5432/myopic`. Required. |
+| `DATABASE_OWNER_URL` | the `migrate` command only | The same database as its owner role. The running server never needs it. |
+| `MYOPIC_SHOP` | the server and the `admin` command | The slug of the one shop the sign-in pages serve (default `shop-1`). After sign-in, every request takes its shop from its session. |
+| `TEST_DATABASE_URL` | the api tests and pages-e2e | An owner or superuser URL of a scratch server: the tests make `myopic_app` if missing, a migrated template database, and one database per test file, dropped afterwards. |
+| `SHOP_ROOT`, `SHOP_PORT` | the server | The folder holding `web/`, `parts.csv`, `vehicles.json`, `shop-settings.json`, `setup_code.txt` and `shop.log` (default: found by walking up to `web/admin.html`), and the port (default 8081). |
+
+**Tests.** `tools/pg-local.sh` starts a throwaway cluster under `${TMPDIR:-/tmp}/myopic-pg` on port 54329 (trust auth, 127.0.0.1 only; when run as root it runs Postgres as the `postgres` system user) and prints the `TEST_DATABASE_URL` export. Run it again after a reboot. CI uses a `postgres:16` service instead.
+
+**Running the server locally** against the cluster above (any Postgres 16 works the same way):
+
+```
+eval "$(tools/pg-local.sh)"
+psql "$TEST_DATABASE_URL" -c "CREATE ROLE myopic_app LOGIN PASSWORD 'local-only' NOSUPERUSER NOBYPASSRLS" -c "CREATE DATABASE myopic"
+export DATABASE_OWNER_URL=postgres://postgres@127.0.0.1:54329/myopic
+export DATABASE_URL=postgres://myopic_app:local-only@127.0.0.1:54329/myopic
+npx nx build api
+node apps/api/dist/main.js migrate      # applies what schema_migrations lacks; safe to run again
+psql "$DATABASE_OWNER_URL" -c "INSERT INTO shops (slug, name, created) VALUES ('shop-1', 'Shop 1', '2026-12-22T09:00:00')"
+node apps/api/dist/main.js admin "Owner Test"   # or open /setup with the code in setup_code.txt
+node apps/api/dist/main.js
+```
+
+- **The server refuses to start** while a migration is missing from `schema_migrations`, and says to run `migrate`. Add a migration by appending to `MIGRATIONS` in `libs/pg/src/migrations.ts`; never edit one that has shipped.
+- **Shops are added by hand** (the `INSERT` above) until the owner console (phase 6). With no row for `MYOPIC_SHOP`, the server still starts and the sign-in pages say "This shop isn't set up yet."
+- **`admin <name> [--shop <slug>]`** makes or resets an admin of `MYOPIC_SHOP`'s shop, or of the shop `--shop` names.
 
 ## The admin app
 

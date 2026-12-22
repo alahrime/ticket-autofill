@@ -1,10 +1,12 @@
 // `admin <name> [--shop <slug>]`: makes or resets a shop's admin from the command line (shop.py main()). The shop
-// is MYOPIC_SHOP's (config.shopSlug) unless --shop names another.
+// is MYOPIC_SHOP's (config.shopSlug) unless --shop names another. `migrate`: applies the migrations the database
+// lacks, as its owner (DATABASE_OWNER_URL).
 import { createInterface } from 'node:readline';
 import { Invalid } from '@shop/domain';
 import { Accounts, makeAdmin, shopIdBySlug } from './accounts';
-import { NO_DATABASE } from './config';
+import { NO_DATABASE, NO_OWNER_DATABASE } from './config';
 import { Db } from './pg/db';
+import { migrate } from './pg/migrate';
 
 export type CliIo = {
   prompt(q: string, hidden: boolean): Promise<string>;
@@ -59,6 +61,20 @@ export async function runAdminCommand(
   io.out(
     `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.`,
   );
+  return 0;
+}
+
+/**
+ * Runs `migrate` on the database in `ownerUrl` (DATABASE_OWNER_URL: the owner role, which owns the tables; the app
+ * role myopic_app must exist) -> exit code. Says what it applied, or that nothing was due.
+ */
+export async function runMigrateCommand(io: CliIo, ownerUrl: string): Promise<number> {
+  if (!ownerUrl) {
+    io.out(NO_OWNER_DATABASE);
+    return 1;
+  }
+  const applied = await migrate(ownerUrl);
+  io.out(applied.length ? `Applied ${applied.join(', ')}.` : 'The database is up to date; nothing applied.');
   return 0;
 }
 
