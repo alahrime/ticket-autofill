@@ -22,7 +22,7 @@ Bill history, search and the Monthly Tax Gross Income report. When they agree it
   its date (the day it was made), the total, and a line for the customer to sign that they approve the work.
   The bill's acceptance of charges, storage fee and balance due are not on it.
 - **Customer approved:** the same form then also asks for the technician and takes deposits and more lines.
-  Nothing is saved as billed until "Approve & print"; Cancel leaves it an estimate.
+  Nothing is saved as billed until "Approve & print"; "Back to estimate" leaves it one.
 - **Approve & print** makes a normal bill: the next invoice number, dated that day, in Bill history and that
   month's tax report from then on. Later items go through Fix bill, as today.
 - **The note:** "Previously estimate E-1042, 12/21/26" on the printed bill, and in Bill history's detail.

@@ -9,6 +9,14 @@
 - **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
 - `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
 
+## Estimates — BUILT, NOT LIVE (2026-12-21)
+- **Branch** `estimates` (worktree `.claude/worktrees/estimates`). Design: `docs/superpowers/specs/2026-12-21-estimates-design.md`; plan beside it in `plans/`. Goes live only on the owner's yes.
+- **What it is:** a ticket with status `estimate`: no move reaches or leaves it, phones never see it, and Bill history and the tax report read only filled tickets. Its number is `E-<ticket id>`.
+- **Where:** "+ Estimate" in both headers -> `/estimates` (`Estimates.tsx`, GET `/api/estimates`); the form is the desk's (`/admin#new-estimate`, `/admin#estimate=<id>`); paper at `/estimates/<id>/print` (`EstimatePrint` in BillPrint.tsx), saying "This is an estimate" (owner's wording).
+- **A yes:** Customer approved (`S.approving`) -> technician, more lines, deposits (staged) -> Approve & print -> `OwnBills.approve`. It sets `estimated` on the ticket, which puts "Previously estimate E-…" on the bill, its reprints and fixes, and in Bill history.
+- **Owner's call:** a yes goes straight to a bill, not to the board, so it counts in the month it is billed.
+- **Not confirmed:** printed on paper or from an iPhone.
+
 ## Monthly Tax Gross Income report, customer address — LIVE (2026-12-21)
 - **Design:** `docs/superpowers/specs/2026-12-21-tax-report-address-design.md`. Replaces the unmerged `sales-report` branch.
 - **Report:** `/tax-report` (header button on the desk and the admin app) -> GET `/api/reports/tax?from&to` (`history/taxreport.ts`): one row per bill; the page adds them up (`reports/taxTotals.ts`).
