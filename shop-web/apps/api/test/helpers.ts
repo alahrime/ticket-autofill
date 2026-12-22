@@ -4,21 +4,17 @@ import { copyFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import type { Ticket } from '@shop/domain';
 import { type Db, type Q } from '@shop/pg';
-import { freshDb, type TestDb } from '@shop/pg-testing';
+import { freshDb, type SeedInvoice, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { Accounts } from '../src/accounts';
 import { createApp } from '../src/app';
 import { type Config, loadConfig } from '../src/config';
-import { openDb } from '../src/db';
 import type { History } from '../src/history/bills';
 import type { LinkStore } from '../src/history/links';
 import type { Deps } from '../src/http/deps';
 import { listen, openHistory } from '../src/server';
-import { SqliteTickets } from '../src/sqlite-tickets';
 import { type SaveOpts, TicketStore } from '../src/store';
-import { type SeedInvoice, seedLegacy } from './legacy-seed';
 import { REPO_ROOT, tempDir } from './tmp';
 
 export const ADMIN = 'Owner Test';
@@ -89,18 +85,13 @@ export type TestServer = {
   shopId: number;
   /** fn in one transaction for shop-1. */
   inShop<T>(fn: (q: Q) => Promise<T>): Promise<T>;
-  /** tickets.db: the tables not on Postgres yet (the job map, and what Bill history reads). */
-  db: DatabaseSync;
   /** The routes' ticket store (stateless: every call takes an in-shop q). */
   store: TicketStore;
   /** shop-1's tickets through `store`, each call in its own transaction. */
   tickets: ShopTickets;
-  /** TEMPORARY (until Task 5): tickets.db's tickets, which Bill history still reads. */
-  sqliteTickets: SqliteTickets;
   accounts: Accounts;
   server: Server;
-  /** invomax.db, read-only (an empty in-memory one when there is none), the links and Bill history. */
-  im: DatabaseSync;
+  /** The links, Bill history (shop-1's old bills are its legacy_* rows) and the rest of the routes' parts. */
   links: LinkStore;
   history: History;
   deps: Deps;
@@ -155,8 +146,8 @@ export function shopTickets(db: Db, shopId: number, store: TicketStore): ShopTic
 
 /**
  * Temp SHOP_ROOT holding a copy of web/, parts.csv and vehicles.json, a fresh DB, and the admin and two mechanics.
- * `legacy`: old bills seeded into invomax.db before the server starts (none: the shop has no invomax.db, so bills
- * seeded later are not seen; [] makes an empty one that later seedLegacy calls add to).
+ * `legacy`: old bills seeded into shop-1's legacy_invoices before the server starts (none: the shop has no old bills
+ * until seedLegacy adds some).
  */
 export async function makeServer(opts: { admin?: boolean; stallMs?: number; legacy?: SeedInvoice[] } = {}): Promise<TestServer> {
   const { dir, done } = tempDir();
@@ -166,14 +157,13 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   const shopId = await pgDb.shop('shop-1');
   const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pgDb.db.withShop(shopId, fn);
   const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: pgDb.url });
-  if (opts.legacy) seedLegacy(config.invomaxDb, opts.legacy);
-  const db = openDb(config.db);
+  if (opts.legacy) await seedLegacy(pgDb.db, shopId, opts.legacy);
   const store = new TicketStore();
   const accounts = new Accounts(pgDb.db, { iterations: 1000 }); // fast hashes
   const ids: Record<string, number> = {};
   if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
   for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
-  const parts = openHistory(config, db, store);
+  const parts = openHistory(config, store);
   const deps: Deps = {
     pg: pgDb.db,
     store,
@@ -213,13 +203,10 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     pg: pgDb.db,
     shopId,
     inShop,
-    db,
     store,
     tickets: shopTickets(pgDb.db, shopId, store),
-    sqliteTickets: new SqliteTickets(db),
     accounts,
     server,
-    im: parts.im,
     links: parts.links,
     history: parts.history,
     deps,
@@ -232,8 +219,6 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      parts.close();
-      db.close();
       await pgDb.drop();
       done();
     },

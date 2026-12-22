@@ -1,18 +1,15 @@
-// Job mapping: rules that map InvoMax bill lines (invomax.db) to parts.csv job codes, the in-memory index over
-// all lines, the proposals and the admin routes. Made-up bills only (9000001+).
-import { writeFileSync } from 'node:fs';
+// Job mapping: rules that map old (v1) bill lines (a shop's legacy_lines) to parts.csv job codes, the in-memory
+// index over all lines (per shop), the proposals and the admin routes. Made-up bills only (9000001+).
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { GENERIC_CODES } from '@shop/domain';
-import { openDb } from '../src/db';
+import type { Q } from '@shop/pg';
+import { freshDb, type SeedInvoice, type SeedLine, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { JobIndex } from '../src/jobs/index';
 import { JobMap, matchRule, normalDesc, type Rule } from '../src/jobs/jobmap';
 import { propose } from '../src/jobs/propose';
-import { openImDb } from '../src/legacy/imdb';
 import { loadParts } from '../src/routes/catalog';
 import { makeServer, type TestServer } from './helpers';
-import { type SeedInvoice, type SeedLine, seedLegacy } from './legacy-seed';
-import { REPO_ROOT, tempDir } from './tmp';
+import { REPO_ROOT } from './tmp';
 
 jest.setTimeout(30_000);
 
@@ -38,32 +35,45 @@ const bill = (no: string, date: string, lines: L[], gone = false): SeedInvoice =
   lines: lines.map(line), gone_at: gone ? '2026-11-21T01:00:00' : '',
 });
 
-/** Straight into invomax.db, no import row: a line the job index must not see until an import row says so. */
-function rawLine(path: string, no: string, lineNo: number, l: L): void {
-  const db = new DatabaseSync(path);
-  try {
-    const x = line(l);
-    db.prepare(
-      `INSERT INTO im_lines (invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2019 Cadillac XT5', 2019, 'Cadillac', 'XT5', '')`,
-    ).run(no, lineNo, x.code, x.desc, x.kind ?? 'labor', x.qty, x.unit, Math.round(x.qty * x.unit));
-  } finally {
-    db.close();
-  }
+type Inside = <T>(fn: (q: Q) => Promise<T>) => Promise<T>;
+
+/** Straight into the shop's legacy_lines, no import row: a line the job index must not see until an import row says so. */
+function rawLine(inShop: Inside, no: string, lineNo: number, l: L): Promise<number> {
+  const x = line(l);
+  return inShop((q) =>
+    q.run(
+      `INSERT INTO legacy_lines (shop_id, invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year, make, model, trim)
+       VALUES (current_setting('app.shop_id')::int, $1, $2, $3, $4, $5, $6, $7, $8, '2019 Cadillac XT5', 2019, 'Cadillac', 'XT5', '')`,
+      [no, lineNo, x.code, x.desc, x.kind ?? 'labor', x.qty, x.unit, Math.round(x.qty * x.unit)],
+    ),
+  );
 }
 
 /** An import row alone (ok = 0: a v1 import that failed). */
-function rawImport(path: string, ok = 1): void {
-  const db = new DatabaseSync(path);
-  try {
-    db.prepare(
-      `INSERT INTO im_imports (started, finished, ok, tries, invoices, lines, added, changed, gone)
-       VALUES ('2026-11-21T01:00:00', '2026-11-21T01:00:05', ?, 1, 0, 0, 0, 0, 0)`,
-    ).run(ok);
-  } finally {
-    db.close();
-  }
+function rawImport(inShop: Inside, ok = 1): Promise<number> {
+  return inShop((q) =>
+    q.run(
+      `INSERT INTO legacy_imports (shop_id, started, finished, ok, tries, invoices, lines, added, changed, gone)
+       VALUES (current_setting('app.shop_id')::int, '2026-11-21T01:00:00', '2026-11-21T01:00:05', $1, 1, 0, 0, 0, 0, 0)`,
+      [ok],
+    ),
+  );
 }
+
+const OLD_BILLS: SeedInvoice[] = [
+  bill('9000001', '2026-11-01', [
+    { code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 },
+    { code: 'FBP', desc: 'PADS CERAMIC', kind: 'part', unit: 5000 },
+    { code: 'NOTE', desc: 'THANK YOU', kind: 'other', unit: 0 },
+  ]),
+  bill('9000002', '2026-11-10', [
+    { code: 'LABOR', desc: 'replace front brake pads!', unit: 13000 },
+    { code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 },
+    { code: 'FBP', desc: 'PADS 2', kind: 'part', unit: 6000, qty: 2 },
+    { code: 'FBP', desc: 'NO CHARGE', kind: 'part', unit: 0 },
+  ]),
+  bill('9000003', '2026-11-12', [{ code: 'FBP', desc: 'PADS', kind: 'part', unit: 9900 }], true), // gone
+];
 
 describe('normalDesc', () => {
   it('upper-cases, splits on non-alphanumerics and drops digit-only tokens', () => {
@@ -130,76 +140,60 @@ describe('propose', () => {
 });
 
 describe('JobIndex', () => {
-  let tmp: { dir: string; done: () => void };
-  let db: DatabaseSync;
-  let im: DatabaseSync;
+  let pg: TestDb;
+  let shop: number;
   let map: JobMap;
   let jobs: JobIndex;
+  const inShop: Inside = (fn) => pg.db.withShop(shop, fn);
+  const put = (r: { im_code: string; words: string[]; job: string }, by = 'admin#1', m = map): Promise<Rule> => inShop((q) => m.put(q, r, by));
+  const rules = (): Promise<Rule[]> => inShop((q) => map.rules(q));
+  const job = (no: string, lineNo: number): Promise<string | null> => inShop((q) => jobs.job(q, shop, no, lineNo));
+  const samples = (j: string, kind: 'part' | 'labor') => inShop((q) => jobs.samples(q, shop, j, kind));
+  const groups = (unmappedOnly: boolean) => inShop((q) => jobs.groups(q, shop, { unmappedOnly }));
+  const coverage = () => inShop((q) => jobs.coverage(q, shop));
 
-  beforeEach(() => {
-    tmp = tempDir();
-    db = openDb(join(tmp.dir, 'tickets.db'));
+  beforeEach(async () => {
+    pg = await freshDb();
+    shop = await pg.shop();
     // the shop's vehicles.json, as the import read the lines' vehicle text against it
-    writeFileSync(join(tmp.dir, 'vehicles.json'), JSON.stringify({ Cadillac: { XT5: [2017, 2027] } }));
-    seedLegacy(join(tmp.dir, 'invomax.db'), [
-      bill('9000001', '2026-11-01', [
-        { code: 'LABOR', desc: 'REPLACE FRONT BRAKE PADS', unit: 12000 },
-        { code: 'FBP', desc: 'PADS CERAMIC', kind: 'part', unit: 5000 },
-        { code: 'NOTE', desc: 'THANK YOU', kind: 'other', unit: 0 },
-      ]),
-      bill('9000002', '2026-11-10', [
-        { code: 'LABOR', desc: 'replace front brake pads!', unit: 13000 },
-        { code: 'LABOR', desc: 'MISC SHOP WORK', unit: 2000 },
-        { code: 'FBP', desc: 'PADS 2', kind: 'part', unit: 6000, qty: 2 },
-        { code: 'FBP', desc: 'NO CHARGE', kind: 'part', unit: 0 },
-      ]),
-      bill('9000003', '2026-11-12', [{ code: 'FBP', desc: 'PADS', kind: 'part', unit: 9900 }], true), // gone
-    ]);
-    im = openImDb(join(tmp.dir, 'invomax.db'));
-    map = new JobMap(db);
-    jobs = new JobIndex(map, im, join(REPO_ROOT, 'parts.csv'));
+    await seedLegacy(pg.db, shop, OLD_BILLS, { vehicles: { Cadillac: { XT5: [2017, 2027] } } });
+    map = new JobMap();
+    jobs = new JobIndex(map, join(REPO_ROOT, 'parts.csv'));
   });
 
-  afterEach(() => {
-    db.close();
-    im.close();
-    tmp.done();
+  afterEach(() => pg.drop());
+
+  it('maps lines by rule: more words wins; an empty-words rule maps all lines of a specific code', async () => {
+    await put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' });
+    await put({ im_code: 'LABOR', words: ['PADS'], job: 'RBP' });
+    await put({ im_code: 'FBP', words: [], job: 'FBP' });
+    expect(await job('9000001', 1)).toBe('FBP');
+    expect(await job('9000002', 1)).toBe('FBP');
+    expect(await job('9000002', 2)).toBeNull();
+    const each: (string | null)[] = [];
+    for (const k of ['9000001|2', '9000002|3', '9000002|4', '9000003|1']) each.push(await job(k.split('|')[0] as string, Number(k.split('|')[1])));
+    expect(each).toEqual(['FBP', 'FBP', 'FBP', 'FBP']);
+    expect(await job('9999999', 1)).toBeNull();
   });
 
-  it('maps lines by rule: more words wins; an empty-words rule maps all lines of a specific code', () => {
-    map.put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#1');
-    map.put({ im_code: 'LABOR', words: ['PADS'], job: 'RBP' }, 'admin#1');
-    map.put({ im_code: 'FBP', words: [], job: 'FBP' }, 'admin#1');
-    expect(jobs.job('9000001', 1)).toBe('FBP');
-    expect(jobs.job('9000002', 1)).toBe('FBP');
-    expect(jobs.job('9000002', 2)).toBeNull();
-    expect(['9000001|2', '9000002|3', '9000002|4', '9000003|1'].map((k) => jobs.job(k.split('|')[0] as string, Number(k.split('|')[1])))).toEqual([
-      'FBP',
-      'FBP',
-      'FBP',
-      'FBP',
-    ]);
-    expect(jobs.job('9999999', 1)).toBeNull();
-  });
-
-  it('samples: per unit, newest first, the kind asked for, not gone, not unit <= 0', () => {
-    map.put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#1');
-    map.put({ im_code: 'FBP', words: [], job: 'FBP' }, 'admin#1');
-    expect(jobs.samples('FBP', 'labor')).toEqual([
+  it('samples: per unit, newest first, the kind asked for, not gone, not unit <= 0', async () => {
+    await put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' });
+    await put({ im_code: 'FBP', words: [], job: 'FBP' });
+    expect(await samples('FBP', 'labor')).toEqual([
       { unit: 13000, date: '2026-11-10', year: 2019, make: 'Cadillac', model: 'XT5' },
       { unit: 12000, date: '2026-11-01', year: 2019, make: 'Cadillac', model: 'XT5' },
     ]);
-    expect(jobs.samples('FBP', 'part').map((x) => x.unit)).toEqual([6000, 5000]);
+    expect((await samples('FBP', 'part')).map((x) => x.unit)).toEqual([6000, 5000]);
   });
 
-  it('an ignore rule gives the job ignore, which has no samples', () => {
-    map.put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }, 'admin#1');
-    expect(jobs.job('9000002', 2)).toBe('ignore');
-    expect(jobs.samples('ignore', 'labor')).toEqual([]);
+  it('an ignore rule gives the job ignore, which has no samples', async () => {
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' });
+    expect(await job('9000002', 2)).toBe('ignore');
+    expect(await samples('ignore', 'labor')).toEqual([]);
   });
 
-  it('groups split LABOR by description but not other codes, biggest first; unmappedOnly leaves mapped ones out', () => {
-    const g = jobs.groups({ unmappedOnly: false });
+  it('groups split LABOR by description but not other codes, biggest first; unmappedOnly leaves mapped ones out', async () => {
+    const g = await groups(false);
     expect(g.map((x) => [x.im_code, x.words.join(' '), x.lines, x.dollars])).toEqual([
       ['FBP', '', 3, 170],
       ['LABOR', 'REPLACE FRONT BRAKE PADS', 2, 250],
@@ -211,74 +205,113 @@ describe('JobIndex', () => {
     expect(g[0]?.proposed).toEqual({ job: 'FBP', words: [] });
     expect(g[2]?.proposed).toBeNull();
     expect(g.every((x) => x.rule === null)).toBe(true);
-    map.put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#1');
-    const all = jobs.groups({ unmappedOnly: false });
+    await put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' });
+    const all = await groups(false);
     expect(all[1]?.rule).toEqual({ job: 'FBP', words: ['FRONT', 'PADS'] });
-    expect(jobs.groups({ unmappedOnly: true }).map((x) => x.im_code + ' ' + x.words.join(' '))).toEqual(['FBP ', 'LABOR MISC SHOP WORK']);
+    expect((await groups(true)).map((x) => x.im_code + ' ' + x.words.join(' '))).toEqual(['FBP ', 'LABOR MISC SHOP WORK']);
   });
 
-  it('coverage counts part and labor lines and their dollars, not gone bills', () => {
-    expect(jobs.coverage()).toEqual({ lines: 6, mapped_lines: 0, dollars: 440, mapped_dollars: 0 });
-    map.put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#1');
-    expect(jobs.coverage()).toEqual({ lines: 6, mapped_lines: 2, dollars: 440, mapped_dollars: 250 });
+  it('coverage counts part and labor lines and their dollars, not gone bills', async () => {
+    expect(await coverage()).toEqual({ lines: 6, mapped_lines: 0, dollars: 440, mapped_dollars: 0 });
+    await put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' });
+    expect(await coverage()).toEqual({ lines: 6, mapped_lines: 2, dollars: 440, mapped_dollars: 250 });
   });
 
-  it('rebuilds after a rule change (even in the same second) and after an import, else keeps its build', () => {
-    expect(jobs.job('9000002', 2)).toBeNull();
+  it('rebuilds after a rule change (even in the same second) and after an import, else keeps its build', async () => {
+    expect(await job('9000002', 2)).toBeNull();
     const built = jobs.builds;
-    jobs.job('9000002', 2);
+    await job('9000002', 2);
     expect(jobs.builds).toBe(built); // nothing changed: no rebuild
-    map.put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }, 'admin#1');
-    expect(jobs.job('9000002', 2)).toBe('ignore');
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' });
+    expect(await job('9000002', 2)).toBe('ignore');
     expect(jobs.builds).toBe(built); // a rule change applies the rules again, without reading the lines
     const applied = jobs.applies;
-    map.put({ im_code: 'LABOR', words: ['MISC'], job: 'FBP' }, 'admin#1'); // same key, same second
-    expect(jobs.job('9000002', 2)).toBe('FBP');
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'FBP' }); // same key, same second
+    expect(await job('9000002', 2)).toBe('FBP');
     expect(jobs.applies).toBe(applied + 1);
-    rawLine(join(tmp.dir, 'invomax.db'), '9000002', 5, { code: 'LABOR', desc: 'MISC SHOP WORK' });
-    expect(jobs.job('9000002', 5)).toBeNull(); // not yet: no new import row
-    rawImport(join(tmp.dir, 'invomax.db'));
-    expect(jobs.job('9000002', 5)).toBe('FBP');
+    await rawLine(inShop, '9000002', 5, { code: 'LABOR', desc: 'MISC SHOP WORK' });
+    expect(await job('9000002', 5)).toBeNull(); // not yet: no new import row
+    await rawImport(inShop);
+    expect(await job('9000002', 5)).toBe('FBP');
   });
 
-  it('a failed import (ok = 0) does not read the lines again; a good one does', () => {
-    jobs.coverage();
+  it('a failed import (ok = 0) does not read the lines again; a good one does', async () => {
+    await coverage();
     const built = jobs.builds;
-    rawImport(join(tmp.dir, 'invomax.db'), 0);
-    jobs.coverage();
+    await rawImport(inShop, 0);
+    await coverage();
     expect(jobs.builds).toBe(built);
-    rawImport(join(tmp.dir, 'invomax.db'), 1);
-    jobs.coverage();
+    await rawImport(inShop, 1);
+    await coverage();
     expect(jobs.builds).toBe(built + 1);
   });
 
-  it('caps rules at 300 per code and 2000 in all; changing a stored rule is always allowed', () => {
+  it('caps rules at 300 per code and 2000 in all; changing a stored rule is always allowed', async () => {
     const word = (i: number): string => `W${i}`;
-    for (let i = 0; i < 300; i++) map.put({ im_code: 'LABOR', words: [word(i)], job: 'FBP' }, 'admin#1');
-    expect(() => map.put({ im_code: 'LABOR', words: ['W300'], job: 'FBP' }, 'admin#1')).toThrow('too many rules');
-    expect(map.put({ im_code: 'LABOR', words: ['W7'], job: 'RBP' }, 'admin#1').job).toBe('RBP');
-    for (let c = 0; c < 6; c++)
-      for (let i = 0; i < 300 && map.rules().length < 2000; i++) map.put({ im_code: `C${c}`, words: [word(i)], job: 'FBP' }, 'admin#1');
-    expect(map.rules()).toHaveLength(2000);
-    expect(() => map.put({ im_code: 'NEW', words: [], job: 'FBP' }, 'admin#1')).toThrow('too many rules');
-    expect(map.put({ im_code: 'C0', words: ['W1'], job: 'RBP' }, 'admin#1').job).toBe('RBP');
-    expect(map.rules()).toHaveLength(2000);
+    for (let i = 0; i < 300; i++) await put({ im_code: 'LABOR', words: [word(i)], job: 'FBP' });
+    await expect(put({ im_code: 'LABOR', words: ['W300'], job: 'FBP' })).rejects.toThrow('too many rules');
+    expect((await put({ im_code: 'LABOR', words: ['W7'], job: 'RBP' })).job).toBe('RBP');
+    let n = 300;
+    for (let c = 0; c < 6; c++) for (let i = 0; i < 300 && n < 2000; i++, n++) await put({ im_code: `C${c}`, words: [word(i)], job: 'FBP' });
+    expect(await rules()).toHaveLength(2000);
+    await expect(put({ im_code: 'NEW', words: [], job: 'FBP' })).rejects.toThrow('too many rules');
+    expect((await put({ im_code: 'C0', words: ['W1'], job: 'RBP' })).job).toBe('RBP');
+    expect(await rules()).toHaveLength(2000);
   });
 
-  it('a second JobMap on the same tickets.db changing rules is seen by the version key', () => {
-    expect(jobs.coverage().mapped_lines).toBe(0);
-    new JobMap(db).put({ im_code: 'FBP', words: [], job: 'FBP' }, 'admin#2');
-    expect(jobs.coverage().mapped_lines).toBe(3);
+  it('a second JobMap (another server process) changing rules is seen by the version key', async () => {
+    expect((await coverage()).mapped_lines).toBe(0);
+    await put({ im_code: 'FBP', words: [], job: 'FBP' }, 'admin#2', new JobMap());
+    expect((await coverage()).mapped_lines).toBe(3);
   });
 
-  it('upserts by (im_code, words): words are a set, digit-only tokens dropped', () => {
-    const a = map.put({ im_code: 'LABOR', words: ['PADS', 'FRONT', 'FRONT', '2'], job: 'RBP' }, 'admin#1');
-    const b = map.put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#3');
+  it('upserts by (im_code, words): words are a set, digit-only tokens dropped', async () => {
+    const a = await put({ im_code: 'LABOR', words: ['PADS', 'FRONT', 'FRONT', '2'], job: 'RBP' });
+    const b = await put({ im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP' }, 'admin#3');
     expect(b).toMatchObject({ id: a.id, im_code: 'LABOR', words: ['FRONT', 'PADS'], job: 'FBP', made_by: 'admin#3' });
-    expect(map.rules()).toHaveLength(1);
-    expect(map.remove('LABOR', ['PADS', 'FRONT'])).toBe(true);
-    expect(map.remove('LABOR', ['PADS', 'FRONT'])).toBe(false);
-    expect(map.rules()).toEqual([]);
+    expect(await rules()).toHaveLength(1);
+    expect(await inShop((q) => map.remove(q, 'LABOR', ['PADS', 'FRONT']))).toBe(true);
+    expect(await inShop((q) => map.remove(q, 'LABOR', ['PADS', 'FRONT']))).toBe(false);
+    expect(await rules()).toEqual([]);
+  });
+
+  it('numbers rules as tickets.db did: 1, 2, 3 in each shop; a replaced rule keeps its id; the highest freed id is used again', async () => {
+    const other = await pg.shop();
+    const a = await put({ im_code: 'LABOR', words: ['PADS'], job: 'RBP' });
+    expect((await put({ im_code: 'LABOR', words: ['PADS'], job: 'FBP' })).id).toBe(a.id);
+    const b = await put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' });
+    expect([a.id, b.id]).toEqual([1, 2]);
+    expect((await pg.db.withShop(other, (q) => map.put(q, { im_code: 'FBP', words: [], job: 'FBP' }, 'admin#1'))).id).toBe(1);
+    await inShop((q) => map.remove(q, 'LABOR', ['MISC']));
+    expect((await put({ im_code: 'OIL', words: [], job: 'OIL' })).id).toBe(2);
+  });
+
+  it('two new rules at once in one shop: both kept, numbered 1 and 2', async () => {
+    const both = await Promise.all([
+      put({ im_code: 'LABOR', words: ['PADS'], job: 'RBP' }),
+      put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }),
+    ]);
+    expect(both.map((r) => r.id).sort()).toEqual([1, 2]);
+  });
+
+  it("job index caches per shop: one shop never sees another's groups, rules or samples", async () => {
+    const other = await pg.shop();
+    await seedLegacy(pg.db, other, [bill('9000001', '2026-11-05', [{ code: 'ZZZ', desc: 'MOUNT AND BALANCE', unit: 2500 }])]);
+    await put({ im_code: 'FBP', words: [], job: 'FBP' });
+    expect((await groups(false)).map((g) => g.im_code)).toEqual(['FBP', 'LABOR', 'LABOR']); // A's index is built
+    const inOther = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pg.db.withShop(other, fn);
+    expect(await inOther((q) => jobs.groups(q, other, { unmappedOnly: false }))).toEqual([
+      { im_code: 'ZZZ', words: [], lines: 1, dollars: 25, samples: ['MOUNT AND BALANCE'], proposed: null, rule: null },
+    ]);
+    expect(await inOther((q) => jobs.coverage(q, other))).toEqual({ lines: 1, mapped_lines: 0, dollars: 25, mapped_dollars: 0 });
+    expect(await inOther((q) => jobs.job(q, other, '9000001', 2))).toBeNull(); // A's line 2 of its 9000001 is FBP
+    expect(await inOther((q) => jobs.samples(q, other, 'FBP', 'part'))).toEqual([]);
+    expect(await inOther((q) => map.rules(q))).toEqual([]);
+    expect(await job('9000001', 2)).toBe('FBP'); // A's own cache still answers for A
+    const built = jobs.builds;
+    await job('9000001', 2);
+    await inOther((q) => jobs.coverage(q, other));
+    expect(jobs.builds).toBe(built); // each shop's build is kept: going back and forth reads no lines again
   });
 });
 
@@ -310,10 +343,10 @@ describe('job-map routes', () => {
     const after = (await s.call('/api/job-map?unmapped=1', undefined, a)).body as { groups: { words: string[] }[]; coverage: { mapped_lines: number } };
     expect(after.groups.map((g) => g.words.join(' '))).toEqual(['MISC SHOP WORK']);
     expect(after.coverage.mapped_lines).toBe(1);
-    expect(s.deps.jobs.job('9000001', 1)).toBe('FBP');
+    expect(await s.inShop((q) => s.deps.jobs.job(q, s.shopId, '9000001', 1))).toBe('FBP');
     const del = await s.call('/api/job-map/delete', { im_code: 'LABOR', words: ['PADS', 'FRONT'] }, a);
     expect([del.status, del.body]).toEqual([200, { deleted: true }]);
-    expect(s.deps.jobs.job('9000001', 1)).toBeNull();
+    expect(await s.inShop((q) => s.deps.jobs.job(q, s.shopId, '9000001', 1))).toBeNull();
     expect((await s.call('/api/job-map?page=2', undefined, a)).body).toMatchObject({ groups: [], page: 2 });
   });
 
@@ -344,7 +377,7 @@ describe('job-map routes', () => {
     expect((await del({ im_code: 'LABOR', words: ['12'] }))[0]).toBe(400);
     expect(await del({ im_code: 'LABOR', words: [] })).toEqual([400, { error: 'a LABOR or INSTALL- rule needs words' }]);
     expect(await del({ im_code: 'LABOR', words: ['5W30'] })).toEqual([200, { deleted: true }]);
-    expect(s.deps.jobs.map.rules().map((x) => [x.im_code, x.words])).toEqual([
+    expect((await s.inShop((q) => s.deps.jobs.map.rules(q))).map((x) => [x.im_code, x.words])).toEqual([
       ['LABOR', ['MISC']],
       ['FBP', []],
     ]);
@@ -356,7 +389,7 @@ describe('job-map routes', () => {
 
   it('too many rules is 400 for a new one, a stored one still changes', async () => {
     const a = await s.admin();
-    for (let i = 0; i < 300; i++) s.deps.jobs.map.put({ im_code: 'LABOR', words: [`W${i}`], job: 'FBP' }, 'admin#1');
+    for (let i = 0; i < 300; i++) await s.inShop((q) => s.deps.jobs.map.put(q, { im_code: 'LABOR', words: [`W${i}`], job: 'FBP' }, 'admin#1'));
     const r = await s.call('/api/job-map', { im_code: 'LABOR', words: ['PADS'], job: 'FBP' }, a);
     expect([r.status, r.body]).toEqual([400, { error: 'too many rules' }]);
     expect((await s.call('/api/job-map', { im_code: 'LABOR', words: ['W0'], job: 'RBP' }, a)).status).toBe(200);

@@ -2,9 +2,9 @@
 // the route. Made-up values only.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { MAX_QTY } from '@shop/domain';
+import { seedLegacy } from '@shop/pg-testing';
 import { ourSamples, suggest } from '../src/jobs/suggest';
 import { CAR, makeServer, type TestServer } from './helpers';
-import { seedLegacy } from './legacy-seed';
 
 jest.setTimeout(30_000);
 
@@ -117,8 +117,8 @@ describe('ourSamples and the route', () => {
   afterEach(() => srv.close());
 
   /** InvoMax bill 9000001, JANE DOE's, no lines. */
-  const oldBill = (): void =>
-    seedLegacy(srv.config.invomaxDb, [
+  const oldBill = (): Promise<void> =>
+    seedLegacy(srv.pg, srv.shopId, [
       { no: '9000001', date: '2026-10-05', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '', total: 0, lines: [] },
     ]);
 
@@ -133,7 +133,7 @@ describe('ourSamples and the route', () => {
     const d = await make([{ desc: 'OIL', code: 'OIL', qty: 1, price: 5, labor: 5 }]);
     await make([{ desc: 'PADS', code: 'FBP', qty: 1, price: 70, labor: 120 }]); // not filled
     for (const id of [a, b, c, d]) await fill(srv, id, '2026-10-05T09:00:00');
-    oldBill();
+    await oldBill();
     await finalRow(srv, b, '9000001', 'invomax');
     await finalRow(srv, c, null, 'none');
     const part = await ours('FBP', 'part');
@@ -196,7 +196,7 @@ describe('ourSamples and the route', () => {
     const id = await fillNew(70); // another filled ticket
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(4);
     expect(list).toHaveBeenCalledTimes(2);
-    oldBill();
+    await oldBill();
     await finalRow(srv, id, '9000001', 'invomax'); // now its bill carries it
     expect(((await srv.call(Q, undefined, a)).body as { part: { count: number } }).part.count).toBe(3);
     expect(list).toHaveBeenCalledTimes(3);

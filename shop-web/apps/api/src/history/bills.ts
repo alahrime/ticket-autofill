@@ -1,15 +1,10 @@
-// Bill history: our filled tickets and InvoMax's old bills, side by side. Reads tickets.db on its own read-only
-// connection with invomax.db attached read-only as `im` (with no invomax.db, empty TEMP tables of the same names
-// stand in: no old bills, and no file made). The old-bill tables are named unqualified, so either is found; each
-// call is one read transaction, so it sees one snapshot of both. Money out is in dollars.
-import { existsSync } from 'node:fs';
-import type { DatabaseSync as Db } from 'node:sqlite';
-import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+// Bill history: our filled tickets and the shop's old (v1) bills (legacy_invoices / legacy_lines), side by side. Every
+// call reads in the request's shop transaction (`q`), so row-level security shows only that shop's tickets, links
+// and old bills, and one call's statements see that transaction's view. Money out is in dollars.
 import { type Line, normalPlate, phoneDigits, type Ticket, totals } from '@shop/domain';
-import type { BillSnapshot, OwnBill } from '../billing/ownbills';
-import { imSchema } from '../legacy/imdb';
-import { SqliteTickets } from '../sqlite-tickets';
+import type { BillSnapshot, OwnBill, OwnBills } from '../billing/ownbills';
+import type { Q } from '../pg/db';
+import type { TicketStore } from '../store';
 
 export const PER_PAGE = 50;
 
@@ -106,19 +101,26 @@ const dollars = (cents: number): number => Math.round(cents) / 100;
 const cents = (d: number): number => Math.round(d * 100);
 /** %x% for LIKE ... ESCAPE '\': the user's % and _ are plain text. */
 const contains = (s: string): string => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-const like = (col: string, param: string): string => `${col} LIKE ${param} ESCAPE '\\'`;
+/**
+ * col LIKE param as SQLite's LIKE matched: ASCII letters in either case, every other character only as itself
+ * (lower() under the "C" collation folds A-Z alone).
+ */
+const like = (col: string, param: string): string => `lower((${col}) COLLATE "C") LIKE lower(${param}::text COLLATE "C") ESCAPE '\\'`;
+/** phoneDigits() in SQL: the digits only. */
+const digits = (col: string): string => `regexp_replace(${col}, '[^0-9]', '', 'g')`;
+/** normalPlate() in SQL: upper-cased, A-Z and 0-9 only. */
+const plateNorm = (col: string): string => `regexp_replace(upper(${col}), '[^A-Z0-9]', '', 'g')`;
 
-// Filled tickets as columns (a row whose JSON won't parse is left out, never an error).
+// Filled tickets as columns (data->>: a JSON number comes back as its text, a missing or null field as '').
 const TICKETS = `SELECT id,
-    coalesce(CAST(json_extract(data, '$.first') AS TEXT), '') AS first,
-    coalesce(CAST(json_extract(data, '$.last') AS TEXT), '') AS last,
-    coalesce(CAST(json_extract(data, '$.phone') AS TEXT), '') AS phone,
-    coalesce(CAST(json_extract(data, '$.plate') AS TEXT), '') AS plate,
-    coalesce(CAST(json_extract(data, '$.vin') AS TEXT), '') AS vin,
-    trim(coalesce(CAST(json_extract(data, '$.year') AS TEXT), '') || ' ' || coalesce(CAST(json_extract(data, '$.make') AS TEXT), '')
-      || ' ' || coalesce(CAST(json_extract(data, '$.model') AS TEXT), '')) AS vehicle,
-    substr(coalesce(CAST(json_extract(data, '$.updated') AS TEXT), ''), 1, 10) AS day
-  FROM main.tickets WHERE status = 'filled' AND json_valid(data)`;
+    coalesce(data->>'first', '') AS first,
+    coalesce(data->>'last', '') AS last,
+    coalesce(data->>'phone', '') AS phone,
+    coalesce(data->>'plate', '') AS plate,
+    coalesce(data->>'vin', '') AS vin,
+    trim(coalesce(data->>'year', '') || ' ' || coalesce(data->>'make', '') || ' ' || coalesce(data->>'model', '')) AS vehicle,
+    substr(coalesce(data->>'updated', ''), 1, 10) AS day
+  FROM tickets WHERE status = 'filled'`;
 
 type Where = { im: string[]; t: string[]; args: Record<string, string> };
 
@@ -135,8 +137,8 @@ function conditions(q: Search & { phoneIs?: string }): Where {
   if (invoice) {
     // part of the bill's number: InvoMax's, or the one our ticket was billed or typed with (a bill-less ticket has none)
     w.args['invoice'] = contains(invoice);
-    w.im.push(like('upper(i.invoice_no)', '$invoice'));
-    w.t.push(`(f.invoice_no IS NOT NULL AND ${like('upper(f.invoice_no)', '$invoice')})`);
+    w.im.push(like('i.invoice_no', '$invoice'));
+    w.t.push(`(f.invoice_no IS NOT NULL AND ${like('f.invoice_no', '$invoice')})`);
   }
   const name = (q.name ?? '').trim().replace(/\s+/g, ' ');
   if (name) {
@@ -151,26 +153,26 @@ function conditions(q: Search & { phoneIs?: string }): Where {
   const phone = phoneDigits(q.phone ?? '');
   if (phone) {
     w.args['phone'] = contains(phone);
-    w.im.push(`(${like('i.phone', '$phone')} OR (t.id IS NOT NULL AND ${like('digits(t.phone)', '$phone')}))`);
-    w.t.push(like('digits(t.phone)', '$phone'));
+    w.im.push(`(${like('i.phone', '$phone')} OR (t.id IS NOT NULL AND ${like(digits('t.phone'), '$phone')}))`);
+    w.t.push(like(digits('t.phone'), '$phone'));
   }
   if (q.phoneIs) {
     w.args['phoneIs'] = q.phoneIs;
-    w.im.push(`(i.phone = $phoneIs OR (t.id IS NOT NULL AND digits(t.phone) = $phoneIs))`);
-    w.t.push('digits(t.phone) = $phoneIs');
+    w.im.push(`(i.phone = $phoneIs OR (t.id IS NOT NULL AND ${digits('t.phone')} = $phoneIs))`);
+    w.t.push(`${digits('t.phone')} = $phoneIs`);
   }
   const tag = normalPlate(q.tag ?? '');
   if (tag) {
     w.args['tag'] = contains(tag);
-    w.im.push(`(${like('i.plate_norm', '$tag')} OR (t.id IS NOT NULL AND ${like('plate_norm(t.plate)', '$tag')}))`);
-    w.t.push(like('plate_norm(t.plate)', '$tag'));
+    w.im.push(`(${like('i.plate_norm', '$tag')} OR (t.id IS NOT NULL AND ${like(plateNorm('t.plate'), '$tag')}))`);
+    w.t.push(like(plateNorm('t.plate'), '$tag'));
   }
   const vin = (q.vin ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (vin) {
     // InvoMax keeps no VIN: only bills with one of our tickets can match
     w.args['vin'] = contains(vin);
-    w.im.push(`(t.id IS NOT NULL AND ${like('upper(t.vin)', '$vin')})`);
-    w.t.push(like('upper(t.vin)', '$vin'));
+    w.im.push(`(t.id IS NOT NULL AND ${like('t.vin', '$vin')})`);
+    w.t.push(like('t.vin', '$vin'));
   }
   if (q.from) {
     w.args['from'] = q.from;
@@ -201,24 +203,40 @@ function rowsSql(w: Where): string {
       CASE WHEN t.id IS NULL THEN '' ELSE t.vehicle END AS vehicle,
       CASE WHEN t.id IS NULL OR t.plate = '' THEN i.plate ELSE t.plate END AS plate,
       i.total AS total,
-      CASE WHEN t.id IS NULL OR t.plate = '' THEN i.plate_norm ELSE plate_norm(t.plate) END AS pn,
+      CASE WHEN t.id IS NULL OR t.plate = '' THEN i.plate_norm ELSE ${plateNorm('t.plate')} END AS pn,
       coalesce(t.vin, '') AS vin, i.invoice_no AS im_no
-    FROM im_invoices i
-    LEFT JOIN main.invoice_finals f ON f.invoice_no = i.invoice_no AND f.source = 'invomax'
+    FROM legacy_invoices i
+    LEFT JOIN invoice_finals f ON f.invoice_no = i.invoice_no AND f.source = 'invomax'
     LEFT JOIN t ON t.id = f.ticket_id
-    WHERE 1${and(w.im)}
+    WHERE true${and(w.im)}
     UNION ALL
-    SELECT 't' || t.id, ${T_DAY}, f.invoice_no, t.id, trim(t.first || ' ' || t.last), digits(t.phone), t.vehicle, t.plate,
-      CASE WHEN f.source IN ('typed', 'ours') THEN f.total END, plate_norm(t.plate), t.vin, NULL
-    FROM t LEFT JOIN main.invoice_finals f ON f.ticket_id = t.id
+    SELECT 't' || t.id, ${T_DAY}, f.invoice_no, t.id, trim(t.first || ' ' || t.last), ${digits('t.phone')}, t.vehicle, t.plate,
+      CASE WHEN f.source IN ('typed', 'ours') THEN f.total END, ${plateNorm('t.plate')}, t.vin, NULL
+    FROM t LEFT JOIN invoice_finals f ON f.ticket_id = t.id
     WHERE (f.ticket_id IS NULL OR f.source <> 'invomax'
-      OR NOT EXISTS (SELECT 1 FROM im_invoices x WHERE x.invoice_no = f.invoice_no))${and(w.t)}
+      OR NOT EXISTS (SELECT 1 FROM legacy_invoices x WHERE x.invoice_no = f.invoice_no))${and(w.t)}
   )`;
 }
 
-const ORDER = 'ORDER BY date DESC, key DESC';
+// byte order, as SQLite compared text (BINARY), whatever the database's collation
+const ORDER = 'ORDER BY date COLLATE "C" DESC, key COLLATE "C" DESC';
 // oldest first: bills with no date still go last
-const ORDER_OLDEST = "ORDER BY coalesce(date, '') = '', date, key";
+const ORDER_OLDEST = `ORDER BY coalesce(date, '') = '', date COLLATE "C", key COLLATE "C"`;
+
+/** sql with its $name parameters as $1, $2, ... (one number per name) and the values in that order. */
+function bind(sql: string, args: Record<string, string>): [string, string[]] {
+  const values: string[] = [];
+  const at = new Map<string, number>();
+  const text = sql.replace(/\$([a-zA-Z]+)/g, (_m, name: string) => {
+    let n = at.get(name);
+    if (n === undefined) {
+      values.push(args[name] as string);
+      at.set(name, (n = values.length));
+    }
+    return `$${n}`;
+  });
+  return [text, values];
+}
 
 /** What a new ticket for a past bill's customer starts with. */
 export type NewTicketFields = { first: string; last: string; phone: string; plate: string; year: string; make: string; model: string };
@@ -237,48 +255,22 @@ export function splitVehicle(text: string, now = new Date()): Pick<NewTicketFiel
 }
 
 export class History {
-  private readonly db: Db;
-  private readonly tickets: SqliteTickets;
+  /** `store` reads the tickets, `own` our own bills' snapshots and revisions. */
+  constructor(
+    private readonly store: TicketStore,
+    private readonly own: OwnBills,
+  ) {}
 
-  /**
-   * tickets.db must exist (with the tables sqliteBillTables makes). invomax.db is only read, and never made: a
-   * missing one is no old bills.
-   */
-  constructor(ticketsDb: string, invomaxDb: string) {
-    this.db = new DatabaseSync(ticketsDb, { readOnly: true });
-    try {
-      this.db.exec('PRAGMA busy_timeout = 5000');
-      if (existsSync(invomaxDb)) this.db.prepare('ATTACH DATABASE ? AS im').run(`${pathToFileURL(invomaxDb).href}?mode=ro`);
-      else this.db.exec(imSchema('temp')); // TEMP is this connection's own, in memory: tickets.db stays read-only
-      this.db.function('digits', { deterministic: true }, (s) => phoneDigits(String(s ?? '')));
-      this.db.function('plate_norm', { deterministic: true }, (s) => normalPlate(String(s ?? '')));
-    } catch (e) {
-      this.db.close();
-      throw e;
-    }
-    this.tickets = new SqliteTickets(this.db);
-  }
-
-  close(): void {
-    this.db.close();
-  }
-
-  /** f inside one read transaction: one snapshot of both files. */
-  private read<T>(f: () => T): T {
-    this.db.exec('BEGIN');
-    try {
-      return f();
-    } finally {
-      if (this.db.isTransaction) this.db.exec('COMMIT');
-    }
-  }
-
-  /** Rows of a page (or all with page 0), each im-only row given the vehicle of its first line that has one. */
-  private rows(q: Search & { phoneIs?: string }, page: number): Row[] {
-    const w = conditions(q);
+  /** Rows of a page (or all with page 0), each old-bill-only row given the vehicle of its first line that has one. */
+  private async rows(q: Q, s: Search & { phoneIs?: string }, page: number): Promise<Row[]> {
+    const w = conditions(s);
     const limit = page > 0 ? ` LIMIT ${PER_PAGE} OFFSET ${(page - 1) * PER_PAGE}` : '';
-    const rows = this.db.prepare(`${rowsSql(w)} SELECT * FROM r ${q.order === 'oldest' ? ORDER_OLDEST : ORDER}${limit}`).all(w.args) as unknown as Row[];
-    for (const r of rows) if (!r.vehicle && r.im_no) r.vehicle = this.firstVehicle(r.im_no);
+    const rows = await q.rows<Row>(...bind(`${rowsSql(w)} SELECT * FROM r ${s.order === 'oldest' ? ORDER_OLDEST : ORDER}${limit}`, w.args));
+    const vehicles = await this.firstVehicles(
+      q,
+      rows.filter((r) => !r.vehicle && r.im_no !== null).map((r) => r.im_no as string),
+    );
+    for (const r of rows) if (!r.vehicle && r.im_no !== null) r.vehicle = vehicles.get(r.im_no) ?? '';
     return rows;
   }
 
@@ -297,62 +289,57 @@ export class History {
   }
 
   /** One page (50) of matching rows, newest first, and how many match in all. */
-  search(q: Search): { rows: BillRow[]; total: number; page: number; per_page: typeof PER_PAGE } {
-    const page = q.page ?? 1;
-    return this.read(() => {
-      const w = conditions(q);
-      const { n } = this.db.prepare(`${rowsSql(w)} SELECT count(*) AS n FROM r`).get(w.args) as { n: number };
-      return { rows: this.rows(q, page).map(History.out), total: n, page, per_page: PER_PAGE };
-    });
+  async search(q: Q, s: Search): Promise<{ rows: BillRow[]; total: number; page: number; per_page: typeof PER_PAGE }> {
+    const page = s.page ?? 1;
+    const w = conditions(s);
+    const { n } = (await q.one<{ n: number }>(...bind(`${rowsSql(w)} SELECT count(*)::int AS n FROM r`, w.args))) as { n: number };
+    return { rows: (await this.rows(q, s, page)).map(History.out), total: n, page, per_page: PER_PAGE };
   }
 
   /** A customer by phone digits: their vehicles (by plate, else VIN, else description), each with its bills. */
-  customer(phone: string): Customer | null {
+  async customer(q: Q, phone: string): Promise<Customer | null> {
     const digits = phoneDigits(phone);
     if (!digits) return null;
-    return this.read(() => {
-      const rows = this.rows({ phoneIs: digits }, 0);
-      if (!rows.length) return null;
-      const byVehicle = new Map<string, Customer['vehicles'][number]>();
-      for (const r of rows) {
-        const id = r.pn ? `p:${r.pn}` : r.vin ? `v:${r.vin}` : `d:${r.vehicle.toUpperCase()}`;
-        let v = byVehicle.get(id);
-        if (!v) byVehicle.set(id, (v = { plate: r.plate, vin: r.vin, vehicle: r.vehicle, bills: [] }));
-        if (!v.vin && r.vin) v.vin = r.vin;
-        if (!v.vehicle && r.vehicle) v.vehicle = r.vehicle;
-        v.bills.push(History.out(r));
-      }
-      return { phone: digits, vehicles: [...byVehicle.values()] };
-    });
+    const rows = await this.rows(q, { phoneIs: digits }, 0);
+    if (!rows.length) return null;
+    const byVehicle = new Map<string, Customer['vehicles'][number]>();
+    for (const r of rows) {
+      const id = r.pn ? `p:${r.pn}` : r.vin ? `v:${r.vin}` : `d:${r.vehicle.toUpperCase()}`;
+      let v = byVehicle.get(id);
+      if (!v) byVehicle.set(id, (v = { plate: r.plate, vin: r.vin, vehicle: r.vehicle, bills: [] }));
+      if (!v.vin && r.vin) v.vin = r.vin;
+      if (!v.vehicle && r.vehicle) v.vehicle = r.vehicle;
+      v.bills.push(History.out(r));
+    }
+    return { phone: digits, vehicles: [...byVehicle.values()] };
   }
 
-  private invoice(no: string): ImInvoice | null {
+  private async invoice(q: Q, no: string): Promise<ImInvoice | null> {
     return (
-      (this.db
-        .prepare(
-          `SELECT invoice_no, "date" AS date, name, "first" AS first, "last" AS last, phone, plate, parts, labor, supplies,
-             discount, deposit, tax, total, balance, gone_at FROM im_invoices WHERE invoice_no = ?`,
-        )
-        .get(no) as ImInvoice | undefined) ?? null
+      (await q.one<ImInvoice>(
+        `SELECT invoice_no, "date" AS date, name, "first" AS first, "last" AS last, phone, plate, parts, labor, supplies,
+           discount, deposit, tax, total, balance, gone_at FROM legacy_invoices WHERE invoice_no = $1`,
+        [no],
+      )) ?? null
     );
   }
 
-  private finalOf(col: 'ticket_id' | 'invoice_no', value: number | string): Final | null {
+  private async finalOf(q: Q, col: 'ticket_id' | 'invoice_no', value: number | string): Promise<Final | null> {
     const extra = col === 'invoice_no' ? " AND source = 'invomax'" : '';
     return (
-      (this.db
-        .prepare(
-          `SELECT ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version
-           FROM main.invoice_finals WHERE ${col} = ?${extra}`,
-        )
-        .get(value) as Final | undefined) ?? null
+      (await q.one<Final>(
+        `SELECT ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version
+         FROM invoice_finals WHERE ${col} = $1${extra}`,
+        [value],
+      )) ?? null
     );
   }
 
-  private lines(no: string): ImLineOut[] {
-    const rows = this.db
-      .prepare('SELECT code, description, kind, qty, unit, amount FROM im_lines WHERE invoice_no = ? ORDER BY line_no')
-      .all(no) as ImLineOut[];
+  private async lines(q: Q, no: string): Promise<ImLineOut[]> {
+    const rows = await q.rows<ImLineOut>(
+      'SELECT code, description, kind, qty, unit, amount FROM legacy_lines WHERE invoice_no = $1 ORDER BY line_no',
+      [no],
+    );
     return rows.map((l) => ({ code: l.code, description: l.description, kind: l.kind, qty: l.qty, unit: dollars(l.unit), amount: dollars(l.amount) }));
   }
 
@@ -360,127 +347,131 @@ export class History {
    * One row's both sides. `im<no>`: that bill (gone ones too) and the ticket linked to it; `t<id>`: a filled
    * ticket (or one with a final), which, when linked to a bill InvoMax has, is that pair (keyed im<no>). Else null.
    */
-  bill(key: string): Bill | null {
-    return this.read(() => {
-      let inv: ImInvoice | null = null;
-      let fin: Final | null = null;
-      let ticket: Ticket | null = null;
-      const im = /^im([^]{1,40})$/.exec(key);
-      const t = /^t(\d{1,9})$/.exec(key);
-      if (im) {
-        inv = this.invoice(im[1] as string);
-        if (!inv) return null;
-        fin = this.finalOf('invoice_no', inv.invoice_no);
-        ticket = fin ? this.tickets.get(fin.ticket_id) : null;
-      } else if (t) {
-        const id = Number(t[1]);
-        ticket = this.tickets.get(id);
-        fin = this.finalOf('ticket_id', id);
-        if (!ticket || (ticket.status !== 'filled' && !fin)) return null;
-        if (fin?.source === 'invomax' && fin.invoice_no) inv = this.invoice(fin.invoice_no);
-      } else return null;
+  async bill(q: Q, key: string): Promise<Bill | null> {
+    let inv: ImInvoice | null = null;
+    let fin: Final | null = null;
+    let ticket: Ticket | null = null;
+    const im = /^im([^]{1,40})$/.exec(key);
+    const t = /^t(\d{1,9})$/.exec(key);
+    if (im) {
+      inv = await this.invoice(q, im[1] as string);
+      if (!inv) return null;
+      fin = await this.finalOf(q, 'invoice_no', inv.invoice_no);
+      ticket = fin ? await this.store.get(q, fin.ticket_id) : null;
+    } else if (t) {
+      const id = Number(t[1]);
+      ticket = await this.store.get(q, id);
+      fin = await this.finalOf(q, 'ticket_id', id);
+      if (!ticket || (ticket.status !== 'filled' && !fin)) return null;
+      if (fin?.source === 'invomax' && fin.invoice_no) inv = await this.invoice(q, fin.invoice_no);
+    } else return null;
 
-      const before = ticket ? History.before(ticket) : null;
-      const isOurs = fin?.source === 'ours';
-      const ours = isOurs && fin?.invoice_no ? this.readOurs(fin.invoice_no) : null;
-      const after = ours
-        ? History.ours(ours.bill)
-        : isOurs && fin
-          ? { ...History.typed(fin, ticket), source: 'ours' as const } // the saved copy is missing: the final's amounts, no lines
-        : inv
-        ? {
-            invoice_no: inv.invoice_no,
-            date: inv.date,
-            parts: dollars(inv.parts),
-            labor: dollars(inv.labor),
-            supplies: dollars(inv.supplies),
-            discount: dollars(inv.discount),
-            deposit: dollars(inv.deposit),
-            tax: dollars(inv.tax),
-            total: dollars(inv.total),
-            balance: dollars(inv.balance),
-            lines: this.lines(inv.invoice_no),
-            source: 'invomax' as const,
-            gone: inv.gone_at !== '',
-          }
-        : fin?.source === 'typed'
-          ? History.typed(fin, ticket)
-          : null;
-      const link = fin
-        ? { source: fin.source, linked_by: fin.linked_by, linked_at: fin.linked_at, version: fin.version }
+    const before = ticket ? History.before(ticket) : null;
+    const isOurs = fin?.source === 'ours';
+    const ours = isOurs && fin?.invoice_no ? await this.readOurs(q, fin.invoice_no) : null;
+    const after = ours
+      ? History.ours(ours.bill)
+      : isOurs && fin
+        ? { ...History.typed(fin, ticket), source: 'ours' as const } // the saved copy is missing: the final's amounts, no lines
+      : inv
+      ? {
+          invoice_no: inv.invoice_no,
+          date: inv.date,
+          parts: dollars(inv.parts),
+          labor: dollars(inv.labor),
+          supplies: dollars(inv.supplies),
+          discount: dollars(inv.discount),
+          deposit: dollars(inv.deposit),
+          tax: dollars(inv.tax),
+          total: dollars(inv.total),
+          balance: dollars(inv.balance),
+          lines: await this.lines(q, inv.invoice_no),
+          source: 'invomax' as const,
+          gone: inv.gone_at !== '',
+        }
+      : fin?.source === 'typed'
+        ? History.typed(fin, ticket)
         : null;
-      const difference =
-        before && after ? (cents(before.subtotal) - cents(after.parts) - cents(after.labor)) / 100 : null;
-      const customer = ticket
-        ? {
-            name: `${ticket.first} ${ticket.last}`.trim(),
-            phone: phoneDigits(ticket.phone),
-            vehicle: [ticket.year, ticket.make, ticket.model].filter(Boolean).join(' '),
-            plate: ticket.plate,
-          }
-        : {
-            name: `${inv?.first ?? ''} ${inv?.last ?? ''}`.trim() || (inv?.name ?? ''),
-            phone: inv?.phone ?? '',
-            vehicle: inv ? this.firstVehicle(inv.invoice_no) : '',
-            plate: inv?.plate ?? '',
-          };
-      const newest = ours?.revisions.length && ours.revisions.length > 1 ? ours.revisions[ours.revisions.length - 1] : undefined;
-      const own = ours
-        ? {
-            invoice_no: ours.bill.invoice_no,
-            revisions: ours.revisions.length,
-            revised_at: newest?.at ?? null,
-            revised_by: newest?.by ?? null,
-            history: ours.revisions,
-          }
-        : isOurs && fin
-          ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [] }
-          : null;
-      return { key: inv ? imKey(inv.invoice_no) : `t${ticket?.id ?? ''}`, customer, before, after, link, difference, own };
-    });
+    const link = fin
+      ? { source: fin.source, linked_by: fin.linked_by, linked_at: fin.linked_at, version: fin.version }
+      : null;
+    const difference =
+      before && after ? (cents(before.subtotal) - cents(after.parts) - cents(after.labor)) / 100 : null;
+    const customer = ticket
+      ? {
+          name: `${ticket.first} ${ticket.last}`.trim(),
+          phone: phoneDigits(ticket.phone),
+          vehicle: [ticket.year, ticket.make, ticket.model].filter(Boolean).join(' '),
+          plate: ticket.plate,
+        }
+      : {
+          name: `${inv?.first ?? ''} ${inv?.last ?? ''}`.trim() || (inv?.name ?? ''),
+          phone: inv?.phone ?? '',
+          vehicle: inv ? await this.firstVehicle(q, inv.invoice_no) : '',
+          plate: inv?.plate ?? '',
+        };
+    const newest = ours?.revisions.length && ours.revisions.length > 1 ? ours.revisions[ours.revisions.length - 1] : undefined;
+    const own = ours
+      ? {
+          invoice_no: ours.bill.invoice_no,
+          revisions: ours.revisions.length,
+          revised_at: newest?.at ?? null,
+          revised_by: newest?.by ?? null,
+          history: ours.revisions,
+        }
+      : isOurs && fin
+        ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [] }
+        : null;
+    return { key: inv ? imKey(inv.invoice_no) : `t${ticket?.id ?? ''}`, customer, before, after, link, difference, own };
   }
 
   /**
    * A row's customer and car for a new ticket (the desk's "New ticket for this customer"): from our ticket when
    * there is one, else from InvoMax's bill (its first line's vehicle, split). Keys as bill(); null when unknown.
    */
-  newTicket(key: string): NewTicketFields | null {
-    return this.read(() => {
-      const im = /^im([^]{1,40})$/.exec(key);
-      const t = /^t(\d{1,9})$/.exec(key);
-      let ticket: Ticket | null = null;
-      let inv: ImInvoice | null = null;
-      if (im) {
-        inv = this.invoice(im[1] as string);
-        if (!inv) return null;
-        const fin = this.finalOf('invoice_no', inv.invoice_no);
-        ticket = fin ? this.tickets.get(fin.ticket_id) : null;
-      } else if (t) {
-        const id = Number(t[1]);
-        ticket = this.tickets.get(id);
-        if (!ticket || (ticket.status !== 'filled' && !this.finalOf('ticket_id', id))) return null;
-      } else return null;
-      if (ticket) {
-        const { first, last, phone, plate, year, make, model } = ticket;
-        return { first, last, phone, plate, year, make, model };
-      }
-      const i = inv as ImInvoice;
-      const named = (i.first + i.last).trim() !== '';
-      return {
-        first: named ? i.first.trim() : '',
-        last: named ? i.last.trim() : i.name.trim(), // no first or last kept: the whole name, to fix by hand
-        phone: i.phone,
-        plate: i.plate.trim(),
-        ...splitVehicle(this.firstVehicle(i.invoice_no)),
-      };
-    });
+  async newTicket(q: Q, key: string): Promise<NewTicketFields | null> {
+    const im = /^im([^]{1,40})$/.exec(key);
+    const t = /^t(\d{1,9})$/.exec(key);
+    let ticket: Ticket | null = null;
+    let inv: ImInvoice | null = null;
+    if (im) {
+      inv = await this.invoice(q, im[1] as string);
+      if (!inv) return null;
+      const fin = await this.finalOf(q, 'invoice_no', inv.invoice_no);
+      ticket = fin ? await this.store.get(q, fin.ticket_id) : null;
+    } else if (t) {
+      const id = Number(t[1]);
+      ticket = await this.store.get(q, id);
+      if (!ticket || (ticket.status !== 'filled' && !(await this.finalOf(q, 'ticket_id', id)))) return null;
+    } else return null;
+    if (ticket) {
+      const { first, last, phone, plate, year, make, model } = ticket;
+      return { first, last, phone, plate, year, make, model };
+    }
+    const i = inv as ImInvoice;
+    const named = (i.first + i.last).trim() !== '';
+    return {
+      first: named ? i.first.trim() : '',
+      last: named ? i.last.trim() : i.name.trim(), // no first or last kept: the whole name, to fix by hand
+      phone: i.phone,
+      plate: i.plate.trim(),
+      ...splitVehicle(await this.firstVehicle(q, i.invoice_no)),
+    };
   }
 
-  private firstVehicle(no: string): string {
-    const r = this.db
-      .prepare("SELECT vehicle FROM im_lines WHERE invoice_no = ? AND vehicle <> '' ORDER BY line_no LIMIT 1")
-      .get(no) as { vehicle: string } | undefined;
-    return (r?.vehicle ?? '').trim();
+  private async firstVehicle(q: Q, no: string): Promise<string> {
+    return (await this.firstVehicles(q, [no])).get(no) ?? '';
+  }
+
+  /** Each bill's first line's vehicle that has one, trimmed; a bill with none is left out. */
+  private async firstVehicles(q: Q, nos: string[]): Promise<Map<string, string>> {
+    if (!nos.length) return new Map();
+    const rows = await q.rows<{ invoice_no: string; vehicle: string }>(
+      `SELECT DISTINCT ON (invoice_no) invoice_no, vehicle FROM legacy_lines
+       WHERE invoice_no = ANY($1::text[]) AND vehicle <> '' ORDER BY invoice_no, line_no`,
+      [nos],
+    );
+    return new Map(rows.map((r) => [r.invoice_no, r.vehicle.trim()]));
   }
 
   private static before(t: Ticket): NonNullable<Bill['before']> {
@@ -489,31 +480,10 @@ export class History {
     return { ticket_id: t.id, lines, parts: tot.parts, labor: tot.labor, subtotal: tot.total };
   }
 
-  /**
-   * TEMPORARY (until Task 5 moves Bill history to Postgres): our bill's latest revision as tickets.db holds it,
-   * read as OwnBills.latest read it there. Our own bills are on Postgres now; this reads what tickets.db still has.
-   */
-  private latestOurs(no: string): OwnBill | null {
-    const row = this.db.prepare("SELECT ticket_id FROM main.invoice_finals WHERE invoice_no = ? AND source = 'ours'").get(no) as
-      | { ticket_id: number }
-      | undefined;
-    if (!row) return null;
-    const revs = this.db
-      .prepare('SELECT revision, at, by, snapshot FROM main.own_bill_revisions WHERE invoice_no = ? ORDER BY revision')
-      .all(no) as { revision: number; at: string; by: string; snapshot: string }[];
-    const got = revs.at(-1);
-    if (!got) return null;
-    return {
-      bill: JSON.parse(got.snapshot) as BillSnapshot,
-      revisions: revs.map(({ revision, at, by }) => ({ revision, at, by })),
-      ticket_id: row.ticket_id,
-    };
-  }
-
   /** Our bill's latest snapshot and revisions; null when they are missing or damaged (never throws). */
-  private readOurs(no: string): OwnBill | null {
+  private async readOurs(q: Q, no: string): Promise<OwnBill | null> {
     try {
-      const got = this.latestOurs(no);
+      const got = await this.own.latest(q, no);
       const b = got?.bill as Partial<BillSnapshot> | undefined;
       const a = b?.amounts as Record<string, unknown> | undefined;
       if (!got || !b || typeof b !== 'object' || !a || typeof a !== 'object' || !Array.isArray(b.parts) || !Array.isArray(b.labor)) return null;

@@ -1,17 +1,10 @@
-// The links between tickets and bills (history/links.ts), per shop on Postgres; and invomax.db's reader
-// (legacy/imdb.ts), which the job index still uses.
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+// The links between tickets and bills (history/links.ts), per shop on Postgres.
 import type { Q } from '@shop/pg';
 import { freshDb, type TestDb } from '@shop/pg-testing';
 import { LinkStore } from '../src/history/links';
-import { emptyImDb, openImDb } from '../src/legacy/imdb';
-import { seedLegacy } from './legacy-seed';
-import { tempDir } from './tmp';
 
 // What is left of the links: old InvoMax links are kept and read (LinkStore.invomaxLinked / invomaxMarker feed
 // the price suggestions). Nothing writes an InvoMax link any more.
-let tmp: { dir: string; done: () => void };
 let pg: TestDb;
 let shopId: number;
 const links = new LinkStore();
@@ -31,14 +24,12 @@ const linked = (shop = shopId): Promise<number[]> => inShop(async (q) => [...(aw
 const marker = (shop = shopId): Promise<string> => inShop((q) => links.invomaxMarker(q), shop);
 
 beforeEach(async () => {
-  tmp = tempDir();
   pg = await freshDb();
   shopId = await pg.shop();
 });
 
 afterEach(async () => {
   await pg.drop();
-  tmp.done();
 });
 
 describe('LinkStore', () => {
@@ -68,36 +59,5 @@ describe('LinkStore', () => {
     expect([await linked(other), await marker(other)]).toEqual([[], empty]);
     await insert(7, '9000001', 'invomax', '2026-11-21T09:00:00', 1, other); // the same number, the other shop's
     expect([await linked(), await linked(other)]).toEqual([[3], [7]]);
-  });
-});
-
-describe('invomax.db', () => {
-  it('openImDb reads an existing invomax.db and can never write it', () => {
-    const path = join(tmp.dir, 'invomax.db');
-    seedLegacy(path, [{ no: '9000001', date: '2026-11-20', name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS-4827', vehicle: '', total: 100, lines: [] }]);
-    const im = openImDb(path);
-    try {
-      expect(im.prepare('SELECT invoice_no, phone, plate_norm FROM im_invoices').all()).toEqual([
-        { invoice_no: '9000001', phone: '5550100000', plate_norm: 'XKS4827' },
-      ]);
-      expect(() => im.exec('UPDATE im_invoices SET total = 0')).toThrow(/readonly/);
-    } finally {
-      im.close();
-    }
-  });
-
-  it('with no invomax.db: openImDb fails, emptyImDb has the tables with no rows and takes no writes, and no file is made', () => {
-    const path = join(tmp.dir, 'invomax.db');
-    expect(() => openImDb(path)).toThrow();
-    const im = emptyImDb();
-    try {
-      for (const t of ['im_invoices', 'im_lines', 'im_imports'])
-        expect((im.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).toBe(0);
-      expect(() => im.exec("INSERT INTO im_imports (started, finished, ok, tries, invoices, lines, added, changed, gone) VALUES ('', '', 1, 1, 0, 0, 0, 0, 0)")).toThrow(/readonly/);
-    } finally {
-      im.close();
-    }
-    expect(existsSync(path)).toBe(false);
-    expect(readdirSync(tmp.dir).filter((f) => f.startsWith('invomax'))).toEqual([]);
   });
 });

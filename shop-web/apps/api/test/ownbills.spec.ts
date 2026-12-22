@@ -624,7 +624,7 @@ describe('invoice_finals', () => {
   });
 });
 
-describe('in Bill history (Bill history moves to Postgres in Task 5)', () => {
+describe('in Bill history', () => {
   let s: TestServer;
   let sb: ShopBills;
   let st: ShopTickets;
@@ -640,7 +640,7 @@ describe('in Bill history (Bill history moves to Postgres in Task 5)', () => {
     const id = (await st.create(JANE)).id;
     await sb.approve(id, 1, BY, NOW);
     await sb.fix('9000010', { first: 'john' }, 2, 'admin#2', LATER);
-    expect(s.deps.history.bill(`t${id}`)?.own).toEqual({
+    expect((await s.inShop((q) => s.deps.history.bill(q, `t${id}`)))?.own).toEqual({
       invoice_no: '9000010',
       revisions: 2,
       revised_at: '2026-11-24T09:05:00',
@@ -663,19 +663,22 @@ describe('in Bill history (Bill history moves to Postgres in Task 5)', () => {
         '2026-12-02T10:00:00',
       ]),
     );
-    const h = s.deps.history;
-    const day = h.search({ from: '2026-11-23', to: '2026-11-23' }).rows.filter((r) => r.ticket_id === id);
+    const search = (from: string, to: string) => s.inShop((q) => s.deps.history.search(q, { from, to }));
+    const day = (await search('2026-11-23', '2026-11-23')).rows.filter((r) => r.ticket_id === id);
     expect(day).toMatchObject([{ key: `t${id}`, date: '2026-11-23', invoice_no: '9000010' }]);
-    expect(h.search({ from: '2026-12-02', to: '2026-12-02' }).rows.filter((r) => r.ticket_id === id)).toEqual([]);
+    expect((await search('2026-12-02', '2026-12-02')).rows.filter((r) => r.ticket_id === id)).toEqual([]);
   });
 
   it('the deleted bill leaves Bill history (the ticket is approved, not filled)', async () => {
     const id = (await st.create(JANE)).id;
     await sb.approve(id, 1, BY, NOW);
-    await sb.remove('9000010', 2, '', BY, NOW);
     const h = s.deps.history;
-    expect(h.search({ from: '2026-11-23', to: '2026-11-23' }).rows.filter((r) => r.ticket_id === id)).toEqual([]);
-    expect(h.bill(`t${id}`)?.own ?? null).toBeNull();
+    // listed while it is there, so that it is gone after the delete means something
+    expect((await s.inShop((q) => h.search(q, { from: '2026-11-23', to: '2026-11-23' }))).rows.filter((r) => r.ticket_id === id)).toHaveLength(1);
+    expect((await s.inShop((q) => h.bill(q, `t${id}`)))?.own?.invoice_no).toBe('9000010');
+    await sb.remove('9000010', 2, '', BY, NOW);
+    expect((await s.inShop((q) => h.search(q, { from: '2026-11-23', to: '2026-11-23' }))).rows.filter((r) => r.ticket_id === id)).toEqual([]);
+    expect((await s.inShop((q) => h.bill(q, `t${id}`)))?.own ?? null).toBeNull();
   });
 });
 

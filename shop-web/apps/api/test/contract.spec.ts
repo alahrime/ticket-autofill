@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import type { Express } from 'express';
+import { seedLegacy } from '@shop/pg-testing';
 import { parse } from 'yaml';
 import { createApp } from '../src/app';
 import { loadContract, specPath, validRequest } from '../src/http/contract';
 import { CAR, makeServer, send, type TestServer } from './helpers';
-import { seedLegacy } from './legacy-seed';
 import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
@@ -68,7 +68,7 @@ async function seedBillHistory(): Promise<void> {
       "UPDATE tickets SET status = 'filled', updated = '2026-11-20T10:00:00', data = jsonb_set(data, '{updated}', '\"2026-11-20T10:00:00\"') WHERE id = 2",
     ),
   );
-  seedLegacy(s.config.invomaxDb, [
+  await seedLegacy(s.pg, s.shopId, [
     {
       no: '9000001', date: '2026-11-20', name: 'JANE DOE', phone: '5550100000', plate: 'XKS-4827', vehicle: '2019 Cadillac XT5',
       parts: 12000, labor: 9000, supplies: 1050, tax: 783, total: 22833, balance: 22833, tax_rate: 0.0375,
@@ -79,7 +79,7 @@ async function seedBillHistory(): Promise<void> {
 
 let s: TestServer;
 beforeEach(async () => {
-  s = await makeServer({ legacy: [] }); // an empty invomax.db: seedBillHistory adds bill 9000001
+  s = await makeServer({ legacy: [] }); // no old bills yet: seedBillHistory adds bill 9000001
 });
 afterEach(() => s.close());
 

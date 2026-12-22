@@ -2,16 +2,14 @@
 // tests do; DATABASE_URL then points every server this run starts at it, each serving its own shop: SHOPS) and a
 // fresh temp SHOP_ROOT: a copy of web/, parts.csv and
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
-// looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
-// through the API, and Bill history's made-up data (two old InvoMax bills seeded into invomax.db before the server
-// starts, and two filled XKS-4827 tickets, one linked).
-// Never the real tickets.db. Returns the teardown.
+// looks), the admin made with the server's own `admin <name>` command, two mechanics added through the API, and Bill
+// history's made-up data (two old InvoMax bills seeded into the main shop's legacy_invoices, and two filled XKS-4827
+// tickets, one linked). Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { freshDb, prepareTemplate, type TestDb } from '@shop/pg-testing';
-import { seedLegacy } from './legacy-seed';
+import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
@@ -121,10 +119,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO, f), join(root, f));
-  // The old InvoMax bills, made up, as v1's import stored them (plate already a key), before the server starts.
+  // The old InvoMax bills, made up, as v1's import stored them (plate already a key), in the main shop's legacy_invoices.
   // Job mapping gets more unmapped groups from the second LABOR lines (generic: one group per description's words).
   const JANE = { name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS4827', vehicle: '' };
-  seedLegacy(join(root, 'invomax.db'), [
+  await seedLegacy(pg.db, main, [
     { no: '9000001', date: '2026-11-20', ...JANE, parts: 12000, labor: 9000, total: 21000, lines: [
       { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
       { code: 'LABOR', desc: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000 },

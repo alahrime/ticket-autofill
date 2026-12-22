@@ -1,9 +1,10 @@
 // Bill history (/api/invoices and /api/customers) over a real server.
 // Every name, phone and plate here is made up.
 import { existsSync } from 'node:fs';
-import { splitVehicle } from '../src/history/bills';
+import type { Q } from '@shop/pg';
+import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
+import { type Search, splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
-import { type SeedInvoice, seedLegacy } from './legacy-seed';
 
 jest.setTimeout(60_000);
 
@@ -14,8 +15,8 @@ let s: TestServer;
 let a: string;
 
 /** A filled ticket, filled on `day`, with one $100 part and $50 labor unless lines are given. */
-function filled(day: string, extra: Record<string, unknown> = {}): number {
-  const t = s.sqliteTickets.create({
+async function filled(day: string, extra: Record<string, unknown> = {}): Promise<number> {
+  const t = await s.tickets.create({
     first: 'Jane',
     last: 'Testcase',
     phone: '555 010 0000',
@@ -26,10 +27,12 @@ function filled(day: string, extra: Record<string, unknown> = {}): number {
     lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 }],
     ...extra,
   });
-  const row = s.db.prepare('SELECT data FROM tickets WHERE id = ?').get(t.id) as { data: string };
-  const data = JSON.parse(row.data) as Record<string, unknown>;
-  data['updated'] = `${day}T10:00:00`;
-  s.db.prepare("UPDATE tickets SET status = 'filled', data = ? WHERE id = ?").run(JSON.stringify(data), t.id);
+  await s.inShop((q) =>
+    q.run("UPDATE tickets SET status = 'filled', updated = $2, data = jsonb_set(data, '{updated}', to_jsonb($2::text)) WHERE id = $1", [
+      t.id,
+      `${day}T10:00:00`,
+    ]),
+  );
   return t.id;
 }
 
@@ -45,13 +48,19 @@ function oldBill(no: string, date: string | null, b: Partial<SeedInvoice> = {}, 
     ...b,
   };
 }
-/** Old bills added while the server runs (its invomax.db was there when it started). */
-const bill = (...list: SeedInvoice[]): void => seedLegacy(s.config.invomaxDb, list);
-const link = (ticket: number, no: string): void => {
-  s.db
-    .prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', '2026-11-21T09:00:00', 'auto')")
-    .run(ticket, no);
-};
+/** Old bills added to shop-1's while the server runs. */
+const bill = (...list: SeedInvoice[]): Promise<void> => seedLegacy(s.pg, s.shopId, list);
+/** A v1 link row of shop-1, straight into the table (no code makes one now). */
+const link = (ticket: number, no: string): Promise<number> =>
+  s.inShop((q) =>
+    q.run(
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by)
+       VALUES (current_setting('app.shop_id')::int, $1, $2, 'invomax', '2026-11-21T09:00:00', 'auto')`,
+      [ticket, no],
+    ),
+  );
+/** Bill history's search in shop-1, straight on the module. */
+const search = (q: Search) => s.inShop((x) => s.history.search(x, q));
 const get = async (path: string, cookie: string | undefined = a): Promise<[number, J]> => {
   const r = await s.call(path, undefined, cookie);
   return [r.status, r.body];
@@ -73,9 +82,9 @@ describe('Bill history', () => {
       ],
     });
     a = await s.admin();
-    t1 = filled('2026-11-20', { vin: '1TESTVIN000000001' });
-    link(t1, '9000001');
-    t2 = filled('2026-11-15', { first: 'Ann', last: 'Sample', phone: '(555) 010-0003', plate: 'qqq-111' });
+    t1 = await filled('2026-11-20', { vin: '1TESTVIN000000001' });
+    await link(t1, '9000001');
+    t2 = await filled('2026-11-15', { first: 'Ann', last: 'Sample', phone: '(555) 010-0003', plate: 'qqq-111' });
   });
   afterEach(() => s.close());
 
@@ -139,7 +148,7 @@ describe('Bill history', () => {
       { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
     ]);
     expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
-    bill(oldBill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' }));
+    await bill(oldBill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' }));
     expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
       first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
     });
@@ -170,7 +179,7 @@ describe('Bill history', () => {
   });
 
   it('pages 50 at a time, newest first', async () => {
-    bill(...Array.from({ length: 120 }, (_, i) => oldBill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { name: `PAGE TEST${i}` })));
+    await bill(...Array.from({ length: 120 }, (_, i) => oldBill(String(9000100 + i), `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, { name: `PAGE TEST${i}` })));
     const [, p1] = await get('/api/invoices?name=page');
     expect([p1.total, p1.rows.length, p1.page, p1.per_page]).toEqual([120, 50, 1, 50]);
     const [, p3] = await get('/api/invoices?name=page&page=3');
@@ -181,7 +190,7 @@ describe('Bill history', () => {
   });
 
   it('order=oldest lists oldest first, a bill with no date last; newest is the default', async () => {
-    bill(oldBill('9000050', null, { name: 'NODATE TEST' }));
+    await bill(oldBill('9000050', null, { name: 'NODATE TEST' }));
     const keys = async (q: string) => (await get(`/api/invoices${q}`))[1].rows.map((r: J) => r.key);
     expect(await keys('?order=oldest')).toEqual(['im9000002', `t${t2}`, 'im9000001', 'im9000050']);
     expect(await keys('?order=newest')).toEqual(await keys(''));
@@ -221,7 +230,7 @@ describe('Bill history', () => {
   });
 
   it('a bill InvoMax no longer has is still shown, marked gone', async () => {
-    bill(oldBill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' }));
+    await bill(oldBill('9000003', '2026-09-01', { gone_at: '2026-11-20T02:00:00' }));
     expect((await get('/api/invoices/im9000003'))[1].after.gone).toBe(true);
   });
 
@@ -232,7 +241,7 @@ describe('Bill history', () => {
       ['90000050', 'im90000050'],
       ['9000 06', 'im9000%2006'],
     ]) {
-      bill(oldBill(no, '2026-08-01', { name: 'ODD NUMBER' }, 1));
+      await bill(oldBill(no, '2026-08-01', { name: 'ODD NUMBER' }, 1));
       expect(await keys(`?name=odd&from=2026-08-01&to=2026-08-01`)).toContain(key);
       const [code, b] = await get(`/api/invoices/${key}`);
       expect([no, code, b.key, b.after?.invoice_no, b.after?.lines.length]).toEqual([no, 200, key, no, 1]);
@@ -243,7 +252,7 @@ describe('Bill history', () => {
   it('a bad or unknown key is 404', async () => {
     for (const k of ['x1', 'im', 'im12345678', 't', 't0', 't1234567890', 'IM9000001', 'im9000009', 't999', 'im9000001%20'])
       expect([k, (await get(`/api/invoices/${k}`))[0]]).toEqual([k, 404]);
-    const waiting = s.sqliteTickets.create({ first: 'Jane', last: 'Testcase', phone: '5550100000', year: '2019', make: 'Kia', model: 'Rio' });
+    const waiting = await s.tickets.create({ first: 'Jane', last: 'Testcase', phone: '5550100000', year: '2019', make: 'Kia', model: 'Rio' });
     expect((await get(`/api/invoices/t${waiting.id}`))[0]).toBe(404); // not filled
   });
 
@@ -305,7 +314,7 @@ describe('who may', () => {
   beforeEach(async () => {
     s = await makeServer({ legacy: [oldBill('9000001', '2026-11-20')] });
     a = await s.admin();
-    filled('2026-11-15');
+    await filled('2026-11-15');
   });
   afterEach(() => s.close());
 
@@ -334,7 +343,7 @@ describe('search speed', () => {
     }
     s = await makeServer({ legacy });
     a = await s.admin();
-    for (let i = 0; i < 200; i++) filled('2026-11-15', { plate: `tst-${i}`, vin: `1TESTVIN00000${String(i).padStart(4, '0')}` });
+    for (let i = 0; i < 200; i++) await filled('2026-11-15', { plate: `tst-${i}`, vin: `1TESTVIN00000${String(i).padStart(4, '0')}` });
   });
   afterAll(() => s.close());
 
@@ -353,16 +362,16 @@ describe('search speed', () => {
     { page: 900 },
   ];
 
-  it('each search of 50 000 bills and 250 000 lines takes under 300 ms', () => {
-    expect((s.im.prepare('SELECT count(*) AS n FROM im_lines').get() as { n: number }).n).toBe(250_000);
-    s.history.search({}); // warm the page cache once, as a running server is
+  it('each search of 50 000 bills and 250 000 lines takes under 300 ms', async () => {
+    expect(await s.inShop((q) => q.one('SELECT count(*)::int AS n FROM legacy_lines'))).toEqual({ n: 250_000 });
+    await search({}); // warm the page cache once, as a running server is
     for (const q of SEARCHES) {
       // the best of 3: what the search costs, not a moment when other test workers held the CPU
       let ms = Infinity;
-      let r = s.history.search(q);
+      let r = await search(q);
       for (let k = 0; k < 3; k++) {
         const t0 = performance.now();
-        r = s.history.search(q);
+        r = await search(q);
         ms = Math.min(ms, performance.now() - t0);
       }
       // everyday searches (page 1, filtered) must stay under 300 ms. Paging deep with OFFSET (page 900 reads past
@@ -370,7 +379,7 @@ describe('search speed', () => {
       const limit = (q.page ?? 1) > 1 ? 1000 : 300;
       expect([q, r.rows.length <= 50, ms < limit]).toEqual([q, true, true]);
     }
-    expect(s.history.search({ name: 'case69' }).total).toBeGreaterThan(0);
+    expect((await search({ name: 'case69' })).total).toBeGreaterThan(0);
   });
 
   it('over HTTP too', async () => {
@@ -416,7 +425,7 @@ describe('our own bills in Bill history', () => {
 
   it('is found by tag, name, phone, VIN and date', async () => {
     for (const q of ['tag=xks4827', 'name=jane', 'phone=5550100000', 'vin=1TESTVIN000000009']) expect([q, await keys(`?${q}`)]).toEqual([q, [`t${id}`]]);
-    const day = s.deps.history.search({ name: 'jane' }).rows[0]?.date;
+    const day = (await search({ name: 'jane' })).rows[0]?.date;
     expect(await keys(`?from=${day}&to=${day}`)).toEqual([`t${id}`]);
   });
 
@@ -475,11 +484,11 @@ describe('our own bills in Bill history', () => {
   });
 
   it.each([
-    ['revision rows are missing', () => s.db.prepare('DELETE FROM own_bill_revisions').run()],
-    ['a snapshot is damaged', () => s.db.prepare("UPDATE own_bill_revisions SET snapshot = '{\"amounts\":5'").run()],
-    ['a snapshot has the wrong shape', () => s.db.prepare("UPDATE own_bill_revisions SET snapshot = '{\"parts\":1}'").run()],
+    ['revision rows are missing', 'DELETE FROM own_bill_revisions'],
+    ['a snapshot is damaged', `UPDATE own_bill_revisions SET snapshot = '{"amounts":5'`],
+    ['a snapshot has the wrong shape', `UPDATE own_bill_revisions SET snapshot = '{"parts":1}'`],
   ])('when %s: 200, from the final, own.revisions 0', async (_n, damage) => {
-    damage();
+    await s.inShop((q) => q.run(damage));
     const [code, b] = await get(`/api/invoices/t${id}`);
     expect(code).toBe(200);
     expect(b.after).toMatchObject({ source: 'ours', invoice_no: '9000010', total: 180.65, lines: [] });
@@ -488,7 +497,7 @@ describe('our own bills in Bill history', () => {
   });
 
   it('other bills have own: null', async () => {
-    const other = filled('2026-11-15', { first: 'Ann', last: 'Sample', plate: 'qqq-111', phone: '(555) 010-0003' });
+    const other = await filled('2026-11-15', { first: 'Ann', last: 'Sample', plate: 'qqq-111', phone: '(555) 010-0003' });
     expect((await get(`/api/invoices/t${other}`))[1].own).toBeNull();
   });
 });
@@ -501,16 +510,21 @@ describe('v1 links (rows from InvoMax linking stay visible)', () => {
   afterEach(() => s.close());
 
   it('v1 links still show', async () => {
-    const t1 = filled('2026-11-20');
-    bill(oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 1));
-    const t2 = filled('2026-11-19', { first: 'Ann', last: 'Sample', phone: '5550100003', plate: 'qqq-111' });
-    const t3 = filled('2026-11-18', { first: 'Bob', last: 'Sample', phone: '5550100004', plate: 'rrr-222' });
-    const ins = s.db.prepare(
-      'INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    );
-    ins.run(t1, '9000001', 'invomax', '2026-11-21T09:00:00', 'auto', null, null, null, null, null, 1);
-    ins.run(t2, '9000555', 'typed', '2026-11-21T10:00:00', 'admin#7', 12000, 9050, 1025, 783, 22858, 2);
-    ins.run(t3, null, 'none', '2026-11-21T11:00:00', 'admin#7', null, null, null, null, null, 1);
+    const t1 = await filled('2026-11-20');
+    await bill(oldBill('9000001', '2026-11-20', { plate: 'TST-0001' }, 1));
+    const t2 = await filled('2026-11-19', { first: 'Ann', last: 'Sample', phone: '5550100003', plate: 'qqq-111' });
+    const t3 = await filled('2026-11-18', { first: 'Bob', last: 'Sample', phone: '5550100004', plate: 'rrr-222' });
+    const ins = (...row: unknown[]): Promise<number> =>
+      s.inShop((q) =>
+        q.run(
+          `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, version)
+           VALUES (current_setting('app.shop_id')::int, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          row,
+        ),
+      );
+    await ins(t1, '9000001', 'invomax', '2026-11-21T09:00:00', 'auto', null, null, null, null, null, 1);
+    await ins(t2, '9000555', 'typed', '2026-11-21T10:00:00', 'admin#7', 12000, 9050, 1025, 783, 22858, 2);
+    await ins(t3, null, 'none', '2026-11-21T11:00:00', 'admin#7', null, null, null, null, null, 1);
     const out: Record<string, unknown> = { list: (await get('/api/invoices?from=2026-11-18&to=2026-11-20'))[1] };
     for (const k of ['im9000001', `t${t2}`, `t${t3}`]) out[k] = (await get(`/api/invoices/${k}`))[1];
     // captured from a run on 047637e, before linking was removed
@@ -698,15 +712,15 @@ describe('v1 links (rows from InvoMax linking stay visible)', () => {
   });
 });
 
-describe('no invomax.db', () => {
+describe('no old bills', () => {
   beforeEach(async () => {
-    s = await makeServer(); // no old bills seeded: the shop has no invomax.db
+    s = await makeServer(); // no old bills seeded: the shop has none
     a = await s.admin();
   });
   afterEach(() => s.close());
 
-  it('no invomax.db: history, suggestions, job map and first number answer with no old bills', async () => {
-    const t = filled('2026-11-15');
+  it('a shop with no old bills: history, suggestions, job map and first number answer with none', async () => {
+    const t = await filled('2026-11-15');
     expect(existsSync(s.config.invomaxDb)).toBe(false);
     const [code, list] = await get('/api/invoices');
     expect([code, list.rows.map((r: J) => r.key), list.total]).toEqual([200, [`t${t}`], 1]);
@@ -721,5 +735,60 @@ describe('no invomax.db', () => {
       { confirmed: false, proposed: '1000000', from: { source: 'none', invoice_no: null, date: null, ticket_id: null } },
     ]);
     expect(existsSync(s.config.invomaxDb)).toBe(false); // nothing made it
+  });
+});
+
+describe("another shop's old bills", () => {
+  const CAR_A = { first: 'Anna', last: 'Othershop', phone: '5550109876', year: '2019', make: 'Cadillac', model: 'XT5', plate: 'oth-0001' };
+  let other: number;
+  beforeEach(async () => {
+    s = await makeServer(); // shop-1 (the server's) has no old bills of its own
+    a = await s.admin();
+    other = await s.pgDb.shop('shop-a');
+    const inA = <T>(fn: (q: Q) => Promise<T>): Promise<T> => s.pg.withShop(other, fn);
+    await seedLegacy(s.pg, other, [
+      oldBill('9000001', '2026-11-20', { name: 'ANNA OTHERSHOP', phone: '5550109876', plate: 'OTH-0001' }, 2),
+      oldBill('9000002', '2026-11-21', { name: 'ANNA OTHERSHOP', phone: '5550109876', plate: 'OTH-0001' }, 1),
+    ]);
+    // shop A's own filled ticket for job FBP, linked to its bill 9000001, and a rule mapping its P1 lines to FBP
+    const t = await inA((q) =>
+      s.store.create(q, { ...CAR_A, lines: [{ desc: 'PADS', code: 'FBP', qty: 1, price: 77, labor: 33 }] }),
+    );
+    await inA((q) => q.run("UPDATE tickets SET status = 'filled' WHERE id = $1", [t.id]));
+    await inA((q) =>
+      q.run(
+        `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by)
+         VALUES (current_setting('app.shop_id')::int, $1, '9000002', 'typed', '2026-11-21T09:00:00', 'admin#1')`,
+        [t.id],
+      ),
+    );
+    await inA((q) => s.deps.jobs.map.put(q, { im_code: 'P1', words: [], job: 'FBP' }, 'admin#1'));
+    // A sees all of it (so what shop-1 sees below is not empty by accident), and A's job index is built first
+    expect((await inA((q) => s.history.search(q, {}))).total).toBe(3);
+    expect((await inA((q) => s.deps.jobs.coverage(q, other))).mapped_lines).toBe(2);
+    expect((await inA((q) => s.deps.jobs.samples(q, other, 'FBP', 'part'))).length).toBe(2);
+  });
+  afterEach(() => s.close());
+
+  it("shop B's Bill history, suggestions and job map never include shop A's old bills", async () => {
+    const replies: unknown[] = [];
+    const answer = async (path: string): Promise<[number, J]> => {
+      const r = await get(path);
+      replies.push(r[1]);
+      return r;
+    };
+    expect(await answer('/api/invoices')).toEqual([200, { rows: [], total: 0, page: 1, per_page: 50 }]);
+    expect((await answer('/api/invoices?name=othershop'))[1].rows).toEqual([]);
+    expect((await answer('/api/invoices?invoice=9000001'))[1].rows).toEqual([]);
+    for (const p of ['/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/invoices/t1', '/api/customers/5550109876'])
+      expect([p, (await answer(p))[0]]).toEqual([p, 404]);
+    const [sc, sug] = await answer('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1');
+    expect([sc, sug.part.count, sug.part.basis.level, sug.labor.count]).toEqual([200, 0, 'catalog', 0]);
+    expect(await answer('/api/job-map')).toEqual([
+      200,
+      { groups: [], coverage: { lines: 0, mapped_lines: 0, dollars: 0, mapped_dollars: 0 }, page: 1 },
+    ]);
+    expect(await answer('/api/job-map/rules')).toEqual([200, { rules: [] }]);
+    expect(JSON.stringify(replies)).not.toMatch(/OTHERSHOP|Othershop|0109876|OTH-?0001|9000001/);
   });
 });

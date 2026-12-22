@@ -89,7 +89,7 @@ export function suggestRoutes(): Router {
     }
     const now = new Date();
     const pick = async (kind: 'part' | 'labor'): Promise<Pick | null> =>
-      suggest([...d.jobs.samples(code, kind), ...(await ourSamples(q, shopId, d.store, d.links, code, kind))], car, now);
+      suggest([...(await d.jobs.samples(q, shopId, code, kind)), ...(await ourSamples(q, shopId, d.store, d.links, code, kind))], car, now);
     res.json({
       part: answer(await pick('part'), row.part_price, 1),
       labor: answer(await pick('labor'), row.labor_price, Math.max(qty, 1)), // as the samples count it: never below 1

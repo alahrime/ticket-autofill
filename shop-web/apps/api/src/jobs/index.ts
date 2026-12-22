@@ -1,13 +1,13 @@
-// JobIndex: every InvoMax bill line (invomax.db) with its job under the rules (tickets.db's job_map), kept in
-// memory per server process. Checked on each use with two cheap queries: the lines are read again when the
-// newest im_imports.id changes, and the rules applied again (no reading of lines) when the rule count, the newest
-// made_at or this process's rule writes change. Building only reads: no write lock on tickets.db is held.
-// Money out is dollars; Sample.unit is cents.
+// JobIndex: every old (v1) bill line of a shop (legacy_lines) with its job under the shop's rules (job_map), kept in
+// memory per server process and per shop: each shop's lines and rules are its own entry, read only in that shop's
+// transaction. Checked on each use with two cheap queries: the lines are read again when the shop's newest
+// legacy_imports.id changes, and the rules applied again (no reading of lines) when the rule count, the newest
+// made_at or this process's rule writes change. Building only reads. Money out is dollars; Sample.unit is cents.
 import { statSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
 import { GENERIC_CODES } from '@shop/domain';
+import type { Q } from '../pg/db';
 import { loadParts, type Part } from '../routes/catalog';
-import { IGNORE, type JobMap, matchPrepared, normalDesc, type Prepared, prepareRules } from './jobmap';
+import { IGNORE, type JobMap, matchPrepared, normalDesc, type Prepared, prepareRules, type Rule } from './jobmap';
 import { propose, type Proposal } from './propose';
 
 export type Sample = { unit: number; date: string; year: number | null; make: string; model: string };
@@ -79,51 +79,44 @@ const lineKey = (inv: string, line: number): string => `${inv}|${line}`;
 type At = { date: string; inv: string; line: number };
 const newer = (a: At, b: At): boolean => a.date > b.date || (a.date === b.date && (a.inv < b.inv || (a.inv === b.inv && a.line < b.line)));
 
+/** One shop's entry: its lines, and its rules applied to those lines. */
+type Shop = { lines: Lines; mapped: Mapped };
+
 export class JobIndex {
   /** How many times the lines were read / the rules applied (tests check neither runs when nothing changed). */
   builds = 0;
   applies = 0;
-  private lines: Lines | null = null;
-  private mapped: Mapped | null = null;
+  private readonly shops = new Map<number, Shop>();
 
   constructor(
     readonly map: JobMap,
-    private readonly im: DatabaseSync,
     private readonly catalog: string,
   ) {}
 
-  private current(): { l: Lines; m: Mapped } {
-    const r = this.im.prepare('SELECT MAX(id) AS id FROM im_imports WHERE ok = 1').get() as { id: number | null };
+  /**
+   * Shop `shopId`'s lines and rules, up to date; `q` is in that shop (its transaction sees only its rows). Built in
+   * locals and kept as one pair: a request for the same shop running between this one's queries can't mix its
+   * lines with this one's rules.
+   */
+  private async current(q: Q, shopId: number): Promise<{ l: Lines; m: Mapped }> {
+    const had = this.shops.get(shopId);
+    const r = (await q.one<{ id: number | null }>('SELECT max(id) AS id FROM legacy_imports WHERE ok = 1')) as { id: number | null };
     const linesKey = String(r.id ?? 0);
-    if (this.lines?.key !== linesKey) {
-      this.lines = this.readLines(linesKey);
-      this.mapped = null;
-    }
-    const rulesKey = this.map.version();
-    if (this.mapped?.key !== rulesKey) this.mapped = this.apply(this.lines, rulesKey);
-    return { l: this.lines, m: this.mapped };
+    const l = had?.lines.key === linesKey ? had.lines : await this.readLines(q, linesKey);
+    const rulesKey = await this.map.version(q);
+    const m = had?.lines === l && had.mapped.key === rulesKey ? had.mapped : this.apply(l, await this.map.rules(q), rulesKey);
+    this.shops.set(shopId, { lines: l, mapped: m });
+    return { l, m };
   }
 
-  /** One read transaction: the count and the rows are one snapshot even while an import writes (WAL). */
-  private readLines(key: string): Lines {
-    const own = !this.im.isTransaction;
-    if (own) this.im.exec('BEGIN');
-    try {
-      return this.readSnapshot(key);
-    } finally {
-      if (own && this.im.isTransaction) this.im.exec('COMMIT');
-    }
-  }
-
-  private readSnapshot(key: string): Lines {
-    const n = (this.im.prepare('SELECT COUNT(*) AS n FROM im_lines').get() as { n: number }).n;
-    const rows = this.im
-      .prepare(
-        `SELECT l.invoice_no, l.line_no, l.code, l.description, l.kind, l.unit, l.amount, l.year, l.make, l.model,
-                i."date" AS date, i.gone_at
-         FROM im_lines l LEFT JOIN im_invoices i ON i.invoice_no = l.invoice_no`,
-      )
-      .iterate() as IterableIterator<LineRow>;
+  /** One statement: the rows are one snapshot even while another transaction writes. */
+  private async readLines(q: Q, key: string): Promise<Lines> {
+    const rows = await q.rows<LineRow>(
+      `SELECT l.invoice_no, l.line_no, l.code, l.description, l.kind, l.unit, l.amount, l.year, l.make, l.model,
+              i."date" AS date, i.gone_at
+       FROM legacy_lines l LEFT JOIN legacy_invoices i ON i.invoice_no = l.invoice_no`,
+    );
+    const n = rows.length;
     const strings = new Map<string, string>(); // one copy of each repeated date / make / model
     const one = (v: string): string => {
       const had = strings.get(v);
@@ -155,7 +148,6 @@ export class JobIndex {
     };
     let i = 0;
     for (const l of rows) {
-      if (i >= n) break; // cannot happen inside the snapshot
       let w = words.get(l.description);
       if (!w) {
         w = normalDesc(l.description);
@@ -230,8 +222,8 @@ export class JobIndex {
     return out;
   }
 
-  private apply(l: Lines, key: string): Mapped {
-    const byCode = prepareRules(this.map.rules()); // each rule's word set once
+  private apply(l: Lines, rules: Rule[], key: string): Mapped {
+    const byCode = prepareRules(rules); // each rule's word set once
     const pairJob = l.pairs.map((p) => {
       const codeRules = byCode.get(p.code);
       return codeRules ? (matchPrepared(new Set(p.words), codeRules)?.job ?? null) : null;
@@ -255,17 +247,17 @@ export class JobIndex {
     return { key, byCode, pairJob, groupMapped, coverage, samples: new Map() };
   }
 
-  /** The line's job ('ignore' included), or null: no rule, or no such line. */
-  job(invoiceNo: string, lineNo: number): string | null {
-    const { l, m } = this.current();
+  /** The line's job ('ignore' included), or null: no rule, or no such line. `q`: in shop `shopId`, as for all below. */
+  async job(q: Q, shopId: number, invoiceNo: string, lineNo: number): Promise<string | null> {
+    const { l, m } = await this.current(q, shopId);
     const i = l.at.get(lineKey(invoiceNo, lineNo));
     return i === undefined ? null : (m.pairJob[l.pair[i] as number] ?? null);
   }
 
   /** What the job's lines of this kind charged each, newest first: bills InvoMax still has, unit > 0. */
-  samples(job: string, kind: Kind): Sample[] {
+  async samples(q: Q, shopId: number, job: string, kind: Kind): Promise<Sample[]> {
     if (job === IGNORE) return [];
-    const { l, m } = this.current();
+    const { l, m } = await this.current(q, shopId);
     const sk = `${job}|${kind}`;
     let list = m.samples.get(sk);
     if (!list) {
@@ -308,8 +300,8 @@ export class JobIndex {
    * Part and labor lines on bills InvoMax still has, grouped: one group per code, but one per description words
    * for a generic code. Biggest first. unmappedOnly: only groups with a line no rule maps.
    */
-  groups(opts: { unmappedOnly: boolean }): Group[] {
-    const { l, m } = this.current();
+  async groups(q: Q, shopId: number, opts: { unmappedOnly: boolean }): Promise<Group[]> {
+    const { l, m } = await this.current(q, shopId);
     const proposed = this.proposals(l);
     const out: Group[] = [];
     l.groups.forEach((g, i) => {
@@ -329,7 +321,7 @@ export class JobIndex {
     return out;
   }
 
-  coverage(): Coverage {
-    return { ...this.current().m.coverage };
+  async coverage(q: Q, shopId: number): Promise<Coverage> {
+    return { ...(await this.current(q, shopId)).m.coverage };
   }
 }

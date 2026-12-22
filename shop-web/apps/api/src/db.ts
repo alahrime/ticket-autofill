@@ -1,5 +1,5 @@
-// tickets.db (SQLite): the tables not on Postgres yet (the job map, and what Bill history reads), each made by its
-// own module. Tickets, links and our own bills are on Postgres. Deleted once the last of those modules is ported.
+// tickets.db (SQLite). Nothing opens it any more: every table is on Postgres. Left for phase 2's last task, which
+// removes the last node:sqlite code.
 import { DatabaseSync } from 'node:sqlite';
 
 /** Opens tickets.db. Journal mode is left as is. */

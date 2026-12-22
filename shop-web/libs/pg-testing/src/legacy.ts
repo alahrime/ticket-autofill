@@ -1,7 +1,8 @@
 // Made-up old (v1) bills for tests, written into a shop's legacy_invoices, legacy_lines and legacy_imports as v1's
 // InvoMax import left them: nothing in the app writes old bills any more. The derived columns the readers use are
 // filled by the import's own rules, copied from the deleted apps/api/src/invomax/import.ts and libs/invomax
-// (vehicle.ts, records.ts), as phase 1's apps/api/test/legacy-seed.ts did for invomax.db:
+// (vehicle.ts, records.ts), as phase 1's apps/api/test/legacy-seed.ts (deleted) did for invomax.db. This is now the
+// only copy of those rules:
 // - plate_norm: normalPlate(plate); phone: phoneDigits(phone). Unlike v1's import, which stored normalPlate(plate)
 //   as the plate, this stores `plate` as given, so pass an already-normalized plate where v1's would be;
 // - first and last: the name's words (last is the last word), unless given;
@@ -153,37 +154,56 @@ export async function seedLegacy(
   const amount = (l: SeedLine): number => Math.round(l.qty * l.unit);
   const sum = (i: SeedInvoice, kind: string): number =>
     i.lines.filter((l) => (l.kind ?? 'part') === kind).reduce((n, l) => n + amount(l), 0);
+  const bills: unknown[][] = [];
+  const lines: unknown[][] = [];
+  for (const i of invoices) {
+    const named = nameParts(i.name);
+    bills.push([
+      i.no, i.date ?? '', i.name, i.first ?? named.first, i.last ?? named.last, phoneDigits(i.phone), i.plate,
+      i.parts ?? sum(i, 'part'), i.labor ?? sum(i, 'labor'), i.supplies ?? 0, i.discount ?? 0, i.deposit ?? 0,
+      i.tax ?? 0, i.total, i.balance ?? 0, i.tax_rate ?? 0, i.gone_at ?? '', normalPlate(i.plate),
+    ]);
+    const v = vehicleOf(i.vehicle);
+    for (const [k, l] of i.lines.entries())
+      lines.push([i.no, k + 1, l.code, l.desc, l.kind ?? 'part', l.qty, l.unit, amount(l), i.vehicle, v.year, v.make, v.model, v.trim]);
+  }
   await db.withShop(shopId, async (q) => {
-    let lines = 0;
-    for (const i of invoices) {
-      const named = nameParts(i.name);
+    // many rows per statement (one array per column, unnest'ed): 50 000 bills seed in seconds, not minutes
+    for (let at = 0; at < bills.length; at += CHUNK) {
       await q.run(
         `INSERT INTO legacy_invoices (shop_id, invoice_no, "date", "key", name, "first", "last", phone, plate, address, parts,
            labor, supplies, discount, deposit, tax, total, balance, tax_rate, hash, lines_hash, first_seen, updated_at,
            gone_at, plate_norm)
-         VALUES ($1, $2, $3, '', $4, $5, $6, $7, $8, '', $9, $10, $11, $12, $13, $14, $15, $16, $17, '', '', $18, $19,
-           $20, $21)`,
-        [
-          shopId, i.no, i.date ?? '', i.name, i.first ?? named.first, i.last ?? named.last, phoneDigits(i.phone), i.plate,
-          i.parts ?? sum(i, 'part'), i.labor ?? sum(i, 'labor'), i.supplies ?? 0, i.discount ?? 0, i.deposit ?? 0,
-          i.tax ?? 0, i.total, i.balance ?? 0, i.tax_rate ?? 0, now, now, i.gone_at ?? '', normalPlate(i.plate),
-        ],
+         SELECT $1, no, d, '', name, f, l, phone, plate, '', parts, labor, supplies, discount, deposit, tax, total, balance,
+           rate, '', '', $2, $2, gone, pn
+         FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::int[],
+           $12::int[], $13::int[], $14::int[], $15::int[], $16::int[], $17::int[], $18::float8[], $19::text[], $20::text[])
+           AS x(no, d, name, f, l, phone, plate, parts, labor, supplies, discount, deposit, tax, total, balance, rate, gone, pn)`,
+        [shopId, now, ...columns(bills.slice(at, at + CHUNK), 18)],
       );
-      const v = vehicleOf(i.vehicle);
-      for (const [k, l] of i.lines.entries()) {
-        await q.run(
-          `INSERT INTO legacy_lines (shop_id, invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle,
-             year, make, model, trim)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [shopId, i.no, k + 1, l.code, l.desc, l.kind ?? 'part', l.qty, l.unit, amount(l), i.vehicle, v.year, v.make, v.model, v.trim],
-        );
-        lines++;
-      }
+    }
+    for (let at = 0; at < lines.length; at += CHUNK) {
+      await q.run(
+        `INSERT INTO legacy_lines (shop_id, invoice_no, line_no, code, description, kind, qty, unit, amount, vehicle, year,
+           make, model, trim)
+         SELECT $1, x.* FROM unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::float8[], $8::int[],
+           $9::int[], $10::text[], $11::int[], $12::text[], $13::text[], $14::text[]) AS x`,
+        [shopId, ...columns(lines.slice(at, at + CHUNK), 13)],
+      );
     }
     await q.run(
       `INSERT INTO legacy_imports (shop_id, started, finished, ok, tries, invoices, lines, added, changed, gone)
        VALUES ($1, $2, $3, 1, 1, $4, $5, $6, 0, 0)`,
-      [shopId, now, now, invoices.length, lines, invoices.length],
+      [shopId, now, now, invoices.length, lines.length, invoices.length],
     );
   });
+}
+
+const CHUNK = 5000;
+
+/** Rows as `n` column arrays. */
+function columns(rows: unknown[][], n: number): unknown[][] {
+  const out: unknown[][] = Array.from({ length: n }, () => []);
+  for (const r of rows) for (let c = 0; c < n; c++) (out[c] as unknown[]).push(r[c]);
+  return out;
 }
