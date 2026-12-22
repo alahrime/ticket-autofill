@@ -241,8 +241,30 @@ const MIGRATIONS_READABLE = `
 GRANT SELECT ON schema_migrations TO {{app}};
 `;
 
+/**
+ * sessions has a shop_id, so it is walled too (spec §4). A request finds its shop from its token before any shop is
+ * set, and logout has no shop: with no shop set a session row may be read and deleted, but never written. In a shop,
+ * only that shop's rows are seen, deleted or written. The app role's grants stay as 001 made them.
+ */
+const SESSIONS_WALLED = `
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sessions FORCE ROW LEVEL SECURITY;
+CREATE POLICY sessions_read ON sessions FOR SELECT
+  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
+    OR shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+CREATE POLICY sessions_delete ON sessions FOR DELETE
+  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
+    OR shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+CREATE POLICY sessions_insert ON sessions FOR INSERT
+  WITH CHECK (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+CREATE POLICY sessions_update ON sessions FOR UPDATE
+  USING (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int)
+  WITH CHECK (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { name: '001_init', sql: INIT },
   { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
   { name: '003_schema_migrations_readable', sql: MIGRATIONS_READABLE },
+  { name: '004_sessions_walled', sql: SESSIONS_WALLED },
 ];

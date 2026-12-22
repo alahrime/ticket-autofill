@@ -238,7 +238,7 @@ export function ticketRoutes(): Router {
   );
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
-  r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user }, req, res) => {
+  r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user, onCommit }, req, res) => {
     const { store, accounts, config } = depsOf(req);
     const choices = await technicianChoices(q, accounts, config.technicianNames);
     const s = asSession(user);
@@ -273,15 +273,18 @@ export function ticketRoutes(): Router {
     // deleted one stays deleted (the desk's: 200; the mechanic's: 410), never made again
     if (t && unreachable(res, s, t, 'not found')) return;
     if (!t) {
-      t = await store.create(q, d);
-      if (key !== null) {
-        made.delete(key); // the newest again
-        made.set(key, [t.id, t.created]);
-        for (const old of made.keys()) {
-          if (made.size <= MAX_MADE) break;
-          made.delete(old);
-        }
-      }
+      const fresh = await store.create(q, d);
+      t = fresh;
+      // remembered only once kept: a rolled-back create's id is given out again, and must not answer this token
+      if (key !== null)
+        onCommit(() => {
+          made.delete(key); // the newest again
+          made.set(key, [fresh.id, fresh.created]);
+          for (const old of made.keys()) {
+            if (made.size <= MAX_MADE) break;
+            made.delete(old);
+          }
+        });
     }
     res.json(asJson(t, s.role));
   }));

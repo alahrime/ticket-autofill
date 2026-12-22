@@ -1,8 +1,9 @@
 // Shop accounts on Postgres (accounts.py): admin and mechanic users per shop, hashed secrets, sessions and a login
 // lockout per name and per client. The server maps Invalid -> 400, LoginFailed -> 401, Locked -> 429.
-// Users are a shop table (row-level security: every call takes the shop's q); sessions are a platform table that
-// says which shop a token signs in to. The kiosk role is not ported: kiosk session rows are never valid here and
-// are deleted on read.
+// Users are a shop table (row-level security: every call takes the shop's q). sessions says which shop a token signs
+// in to: walled by shop like the rest, except that with no shop set a row can be read and deleted (the token lookup
+// and logout), never written; a session is made in its shop's transaction. The kiosk role is not ported: kiosk
+// session rows are never valid here and are deleted on read.
 import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { Invalid, nowIso, squash } from '@shop/domain';
@@ -314,7 +315,7 @@ const SHOP = "current_setting('app.shop_id')::int";
 const lookable = (n: string): boolean => utf8(n) && !n.includes('\0');
 const UNIQUE_VIOLATION = '23505';
 
-/** Users (per shop) and sessions (platform) in Postgres. */
+/** Users and sessions in Postgres, per shop (a session token is looked up before its shop is known). */
 export class Accounts {
   readonly iterations: number;
   readonly now: () => number;
@@ -524,7 +525,6 @@ export class Accounts {
   private async insertSession(q: Q, userId: number, role: string, verified: string | null): Promise<string | null> {
     const token = randomBytes(32).toString('base64url');
     const t = this.now();
-    await q.run('DELETE FROM sessions WHERE expires <= $1', [t]); // prune on every new session
     const made = await q.run(
       'WITH u AS (SELECT id FROM users WHERE id = $5 AND active = 1 AND role = $2 AND ($6::text IS NULL OR hash = $6) FOR SHARE) ' +
         `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) SELECT $1, ${SHOP}, id, $2, $3, $4 FROM u`,
@@ -595,6 +595,8 @@ export class Accounts {
     let token: string | null = null;
     if (ok && row && row.active && row.role === role) {
       const { id, hash } = row;
+      // expired sessions of every shop go on each login, in their own transaction: no shop's rows are held by a login
+      await this.db.platform((q) => q.run('DELETE FROM sessions WHERE expires <= $1', [this.now()]));
       token = await this.db.withShop(shopId, (q) => this.insertSession(q, id, role, hash));
     }
     if (token === null || !row) {
@@ -613,8 +615,8 @@ export class Accounts {
   }
 
   /**
-   * The user and shop of a live session, else null. The token is looked up without a shop (sessions is a platform
-   * table); the user is then checked in that shop. Expired, account off or role changed, or kiosk: deleted.
+   * The user and shop of a live session, else null. The token is looked up without a shop (sessions allows that
+   * read); the user is then checked in that shop. Expired, account off or role changed, or kiosk: deleted.
    */
   async session(token: unknown): Promise<{ user: User; shopId: number } | null> {
     if (typeof token !== 'string' || token.length > 400 || !utf8(token))

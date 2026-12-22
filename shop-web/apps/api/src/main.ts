@@ -10,6 +10,8 @@ import { startServer } from './server';
 const EXIT_PORT_IN_USE = 3;
 
 async function main(args: string[]): Promise<number | null> {
+  // before loadConfig: a host that only migrates the database needs no shop folder (web/, parts.csv), just the URL
+  if (args.length === 1 && args[0] === 'migrate') return runMigrateCommand(terminalIo(), process.env['DATABASE_OWNER_URL'] ?? '');
   const config = loadConfig();
   if (!args.length) {
     const server = await startServer(config);
@@ -24,7 +26,6 @@ async function main(args: string[]): Promise<number | null> {
     );
     return null; // keeps running
   }
-  if (args.length === 1 && args[0] === 'migrate') return runMigrateCommand(terminalIo(), process.env['DATABASE_OWNER_URL'] ?? '');
   try {
     return await runAdminCommand(args, terminalIo(), config);
   } catch (e) {

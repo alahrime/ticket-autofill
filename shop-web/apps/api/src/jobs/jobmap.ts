@@ -94,24 +94,24 @@ const SHOP = "current_setting('app.shop_id')::int";
 const RULE_WRITES = 0x6a6d6170; // 'jmap'
 
 /**
- * A shop's job_map. `changes` counts this process's writes (the index's version key uses it). Writes to one shop's
- * rules take turns (as tickets.db's BEGIN IMMEDIATE made them): the caps hold, and a new rule's id is the shop's
- * highest plus one, as SQLite numbered them; other shops never wait.
+ * A shop's job_map. Writes to one shop's rules take turns (as tickets.db's BEGIN IMMEDIATE made them): the caps hold,
+ * and a new rule's id is the shop's highest plus one, as SQLite numbered them; other shops never wait.
  */
 export class JobMap {
-  changes = 0;
-
   async rules(q: Q): Promise<Rule[]> {
     return (await q.rows<Row>(`SELECT ${COLUMNS} FROM job_map ORDER BY id`)).map(toRule);
   }
 
-  /** Rule count and newest made_at: one cheap query, for the index's version key. */
+  /**
+   * A digest of every rule of the shop as this transaction sees them, for the index's version key: any committed
+   * write (in any server process, in any second) changes it, and an uncommitted one doesn't. At most MAX_RULES rows.
+   */
   async version(q: Q): Promise<string> {
-    const r = (await q.one<{ n: number; at: string | null }>('SELECT count(*)::int AS n, max(made_at) AS at FROM job_map')) as {
-      n: number;
-      at: string | null;
-    };
-    return `${r.n}|${r.at ?? ''}|${this.changes}`;
+    const r = (await q.one<{ v: string }>(
+      `SELECT md5(coalesce(json_agg(json_build_array(id, im_code, words, job, made_by, made_at) ORDER BY id)::text, '')) AS v
+       FROM job_map`,
+    )) as { v: string };
+    return r.v;
   }
 
   /**
@@ -138,14 +138,11 @@ export class JobMap {
         args,
       )) as Row;
     }
-    this.changes++;
     return toRule(row);
   }
 
   /** Drops the rule with this code and words; false when there was none. */
   async remove(q: Q, imCode: string, words: string[]): Promise<boolean> {
-    const n = await q.run('DELETE FROM job_map WHERE im_code = $1 AND words = $2', [imCode, ruleWords(words).join(' ')]);
-    this.changes++;
-    return n > 0;
+    return (await q.run('DELETE FROM job_map WHERE im_code = $1 AND words = $2', [imCode, ruleWords(words).join(' ')])) > 0;
   }
 }

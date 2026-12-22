@@ -1,8 +1,8 @@
 // JobIndex: every old (v1) bill line of a shop (legacy_lines) with its job under the shop's rules (job_map), kept in
 // memory per server process and per shop: each shop's lines and rules are its own entry, read only in that shop's
 // transaction. Checked on each use with two cheap queries: the lines are read again when the shop's newest
-// legacy_imports.id changes, and the rules applied again (no reading of lines) when the rule count, the newest
-// made_at or this process's rule writes change. Building only reads. Money out is dollars; Sample.unit is cents.
+// legacy_imports.id changes, and the rules applied again (no reading of lines) when the digest of the shop's
+// committed rules (JobMap.version) changes. Building only reads. Money out is dollars; Sample.unit is cents.
 import { statSync } from 'node:fs';
 import { GENERIC_CODES } from '@shop/domain';
 import type { Q } from '../pg/db';

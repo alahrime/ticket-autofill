@@ -51,5 +51,6 @@ export async function pending(db: Db): Promise<string[]> {
     if (code !== '42P01' && code !== '42501') throw e; // 42P01: no such table; 42501: not allowed to read it
     done = new Set();
   }
+  // Names in the database that this code doesn't know (newer migrations) are tolerated on purpose: rolling back to older code must still start.
   return MIGRATIONS.map((m) => m.name).filter((name) => !done.has(name));
 }

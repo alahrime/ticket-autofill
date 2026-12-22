@@ -536,6 +536,47 @@ describe('tickets', () => {
     expect(other).toBeGreaterThan(0);
   });
 
+  it('a create whose transaction rolls back after the handler remembers nothing: the retry makes a new ticket', async () => {
+    const a = await s.admin();
+    // the clock stands still: the rolled-back ticket and the next one have the same id and the same created
+    jest.useFakeTimers({
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval',
+        'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const realWithShop = s.pg.withShop.bind(s.pg);
+    const realCreate = s.store.create.bind(s.store);
+    let armed = true;
+    let created = false;
+    const spies = [
+      jest.spyOn(s.store, 'create').mockImplementation((q, d) => {
+        created = armed;
+        return realCreate(q, d);
+      }),
+      jest.spyOn(s.pg, 'withShop').mockImplementation((shopId, fn) =>
+        realWithShop(shopId, async (q) => {
+          const out = await fn(q);
+          if (created) {
+            created = armed = false;
+            throw new Error('COMMIT failed'); // after the handler: the whole request rolls back
+          }
+          return out;
+        }),
+      ),
+    ];
+    try {
+      const token = 'tok-' + 'r'.repeat(20);
+      expect((await call('/api/tickets', { ...CAR, first: 'Rolled', token }, a))[0]).toBe(500);
+      const between = (await call('/api/tickets', { ...CAR, first: 'Between' }, a))[1]; // takes the rolled-back id
+      const retry = (await call('/api/tickets', { ...CAR, first: 'Retried', token }, a))[1];
+      expect(retry.id).not.toBe(between.id);
+      expect(retry.first).not.toBe(between.first);
+      expect((await call(`/api/tickets/${retry.id}`, undefined, a))[1].first).toBe(retry.first);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   it('remembers the last 500 create tokens', async () => {
     const a = await s.admin();
     const tok = (i: number): string => `token-${String(i).padStart(4, '0')}`;

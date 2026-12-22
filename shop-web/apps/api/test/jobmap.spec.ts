@@ -145,7 +145,8 @@ describe('JobIndex', () => {
   let map: JobMap;
   let jobs: JobIndex;
   const inShop: Inside = (fn) => pg.db.withShop(shop, fn);
-  const put = (r: { im_code: string; words: string[]; job: string }, by = 'admin#1', m = map): Promise<Rule> => inShop((q) => m.put(q, r, by));
+  const put = (r: { im_code: string; words: string[]; job: string }, by = 'admin#1', m = map, now?: Date): Promise<Rule> =>
+    inShop((q) => m.put(q, r, by, now));
   const rules = (): Promise<Rule[]> => inShop((q) => map.rules(q));
   const job = (no: string, lineNo: number): Promise<string | null> => inShop((q) => jobs.job(q, shop, no, lineNo));
   const samples = (j: string, kind: 'part' | 'labor') => inShop((q) => jobs.samples(q, shop, j, kind));
@@ -263,6 +264,34 @@ describe('JobIndex', () => {
     expect((await coverage()).mapped_lines).toBe(0);
     await put({ im_code: 'FBP', words: [], job: 'FBP' }, 'admin#2', new JobMap());
     expect((await coverage()).mapped_lines).toBe(3);
+  });
+
+  it('a replace by another process that keeps the count and made_at (same second) is seen by the next use', async () => {
+    const at = new Date('2026-11-21T10:00:00');
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }, 'admin#1', map, at);
+    expect(await job('9000002', 2)).toBe('ignore');
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'FBP' }, 'admin#2', new JobMap(), at);
+    expect(await job('9000002', 2)).toBe('FBP');
+  });
+
+  it('a use while a rule write is still open sees the old rule, and the first use after its COMMIT sees the new one', async () => {
+    const at = new Date('2026-11-21T10:00:00');
+    await put({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }, 'admin#1', map, at);
+    expect(await job('9000002', 2)).toBe('ignore');
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let written!: () => void;
+    const wrote = new Promise<void>((r) => (written = r));
+    const open = inShop(async (q) => {
+      await map.put(q, { im_code: 'LABOR', words: ['MISC'], job: 'FBP' }, 'admin#1', at);
+      written();
+      await hold; // not committed yet
+    });
+    await wrote;
+    expect(await job('9000002', 2)).toBe('ignore'); // the write isn't committed: the old rule, cached
+    release();
+    await open;
+    expect(await job('9000002', 2)).toBe('FBP');
   });
 
   it('upserts by (im_code, words): words are a set, digit-only tokens dropped', async () => {

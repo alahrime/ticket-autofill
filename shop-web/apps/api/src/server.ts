@@ -4,7 +4,7 @@ import type { Socket } from 'node:net';
 import { Accounts, shopIdBySlug } from './accounts';
 import { OwnBills } from './billing/ownbills';
 import { createApp } from './app';
-import { className, logLine } from './http/log';
+import { className, logLine, poolGuard } from './http/log';
 import { type Config, NO_DATABASE } from './config';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
@@ -82,7 +82,7 @@ export async function startServer(
 ): Promise<{ port: number; close(): Promise<void> }> {
   const { clock, schedule, ...listenOpts } = opts;
   if (!config.databaseUrl) throw new Error(NO_DATABASE);
-  const pg = Db.open(config.databaseUrl);
+  const pg = Db.open(config.databaseUrl, { onError: poolGuard(config.log) });
   let server: Server;
   let purge: ReturnType<typeof startPurge>;
   try {

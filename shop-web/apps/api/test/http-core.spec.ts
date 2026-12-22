@@ -10,7 +10,7 @@ import { Locked, LoginFailed, tokenHash } from '../src/accounts';
 import { errorHandler } from '../src/app';
 import { loadConfig } from '../src/config';
 import { BadInput, NotFound } from '../src/errors';
-import { crashExit, processGuard } from '../src/http/log';
+import { crashExit, poolGuard, processGuard } from '../src/http/log';
 import { clientIp, jsonBody } from '../src/http/security';
 import { listen, startServer } from '../src/server';
 import { CAR, makeServer, PINS, send, ADMIN, PASSWORD, type TestServer } from './helpers';
@@ -42,7 +42,7 @@ describe('one server per port', () => {
       const shop = await t.shop('shop-1');
       const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: t.url });
       const kiosk = "INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 0, 'kiosk', 4e9, 0)";
-      await t.db.platform((q) => q.run(kiosk, [tokenHash('k'.repeat(43)), shop]));
+      await t.db.withShop(shop, (q) => q.run(kiosk, [tokenHash('k'.repeat(43)), shop]));
       const first = await startServer(config);
       try {
         const kiosks = "SELECT COUNT(*)::int AS n FROM sessions WHERE role = 'kiosk'";
@@ -102,6 +102,26 @@ describe('one server per port', () => {
       expect(() => processGuard(join(dir, 'no', 'such', 'dir.log'))(new Error('x'))).not.toThrow(); // log unwritable
       const lines = readFileSync(log, 'utf8').trim().split('\n');
       expect(lines.map((l) => l.slice(20))).toEqual(['error TypeError', 'error string', 'error Object']);
+    } finally {
+      done();
+    }
+  });
+
+  it("a dropped database connection is logged with its class and code only, never its message", () => {
+    const { dir, done } = tempDir();
+    try {
+      const log = join(dir, 'shop.log');
+      const guard = poolGuard(log);
+      guard(Object.assign(new Error('terminating connection: secret 555-0100'), { code: '57P01' }));
+      guard(Object.assign(new Error('read secret'), { code: 'ECONNRESET\nforged line' }));
+      guard(new Error('no code, secret'));
+      expect(() => poolGuard(join(dir, 'no', 'such', 'dir.log'))(new Error('x'))).not.toThrow(); // log unwritable
+      const lines = readFileSync(log, 'utf8').trim().split('\n');
+      expect(lines.map((l) => l.slice(20))).toEqual([
+        'error database connection Error 57P01',
+        'error database connection Error ECONNRESETforgedline',
+        'error database connection Error',
+      ]);
     } finally {
       done();
     }

@@ -22,10 +22,20 @@ const executor = (client: pg.PoolClient): Q => ({
 export class Db {
   private constructor(private readonly pool: pg.Pool) {}
 
-  /** A pool on `url` (`max` connections, pg's default 10). */
-  static open(url: string, opts: { max?: number } = {}): Db {
+  /**
+   * A pool on `url` (`max` connections, pg's default 10). `onError` hears of an idle connection that dropped (the
+   * pool replaces it on next use); the server logs it.
+   */
+  static open(url: string, opts: { max?: number; onError?: (e: Error) => void } = {}): Db {
     const pool = new pg.Pool({ connectionString: url, ...(opts.max ? { max: opts.max } : {}) });
-    pool.on('error', () => undefined); // an idle client's connection dropped: the pool replaces it on next use
+    const onError = opts.onError;
+    pool.on('error', (e) => {
+      try {
+        onError?.(e);
+      } catch {
+        // a reporter that throws must not take the process down
+      }
+    });
     return new Db(pool);
   }
 

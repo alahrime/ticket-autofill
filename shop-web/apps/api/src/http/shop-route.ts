@@ -7,7 +7,13 @@ import type { Q } from '../pg/db';
 import { admit } from '../view';
 import { depsOf } from './deps';
 
-export type ShopCtx = { q: Q; shopId: number; user: User };
+export type ShopCtx = {
+  q: Q;
+  shopId: number;
+  user: User;
+  /** `fn` runs once the transaction has committed, just before the reply goes; never when it rolls back. */
+  onCommit(fn: () => void): void;
+};
 
 /** The ServerResponse methods that put bytes on the wire. */
 const WRITERS = ['writeHead', 'write', 'end', 'flushHeaders'] as const;
@@ -62,12 +68,15 @@ export function shopRoute(
     if (!found) return;
     const { user, shopId } = found;
     const reply = holdReply(res);
+    const committed: Array<() => void> = [];
+    const onCommit = (fn: () => void): void => void committed.push(fn);
     try {
-      await depsOf(req).pg.withShop(shopId, (q) => handler({ q, shopId, user }, req, res));
+      await depsOf(req).pg.withShop(shopId, (q) => handler({ q, shopId, user, onCommit }, req, res));
     } catch (e) {
       reply.drop();
       throw e;
     }
+    for (const fn of committed) fn();
     reply.send();
   };
 }

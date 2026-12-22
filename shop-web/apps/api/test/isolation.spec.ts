@@ -45,6 +45,9 @@ type ShopData = {
   code: string;
   labor: number;
   words: string[];
+  /** Its tickets' deposit (dollars) and bill lines. */
+  deposit: number;
+  lines: Array<Record<string, unknown>>;
 };
 
 const A: ShopData = {
@@ -58,6 +61,11 @@ const A: ShopData = {
   code: 'LABOR',
   labor: 9000,
   words: ['FRONT', 'PADS'],
+  deposit: 20,
+  lines: [
+    { desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 },
+    { desc: 'DIAGNOSTIC', labor: 55 },
+  ],
 };
 
 const B: ShopData = {
@@ -82,20 +90,26 @@ const B: ShopData = {
   code: 'QZWX',
   labor: 9137, // $91.37: what a price suggestion built on B's bill would show
   words: ['WOMBAT', 'FLANGE'],
+  // made-up amounts no A value has: a leaked bare number of B's shows up in dollars or in cents
+  deposit: 13.57,
+  lines: [
+    { desc: 'BRAKE PADS', qty: 1, price: 46.19, labor: 28.64 },
+    { desc: 'DIAGNOSTIC', labor: 37.82 },
+  ],
 };
+
+/** B's made-up amounts in dollars and in cents: deposit, line prices and labor. */
+const B_AMOUNTS = ['13.57', '1357', '46.19', '4619', '28.64', '2864', '37.82', '3782'];
 
 /**
  * B's values that must never reach A, lower case: names, phone (every way it is written), plate, VIN, request and
- * notes, its line code and rule words, its staff, every invoice number it has, and its old bill's labor price.
+ * notes, its line code and rule words, its staff, every invoice number it has and its next one, its old bill's
+ * labor price, and its tickets' amounts.
  */
 const B_MARKERS = [
   'quentin', 'xylophone', '0137777', '013-7777', '013 7777', 'zqx-9071', 'zqx9071', '1zqxb7uq9wv000731', 'gronkulator',
-  'wombat', 'flange', 'qzwx', 'bexley', 'quillon', 'zebulon', 'quarrel', '6600417', '6600999', '7300100', '7300101', '91.37',
-];
-
-const BILL_LINES = [
-  { desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 },
-  { desc: 'DIAGNOSTIC', labor: 55 },
+  'wombat', 'flange', 'qzwx', 'bexley', 'quillon', 'zebulon', 'quarrel', '6600417', '6600999', '7300100', '7300101',
+  '7300102', '91.37', ...B_AMOUNTS,
 ];
 
 let s: TestServer;
@@ -143,13 +157,13 @@ async function stock(shopId: number, d: ShopData, admin: string): Promise<Stocke
       ],
     },
   ]);
-  const car = { ...d.car, mechanic: d.tech, lines: BILL_LINES };
+  const car = { ...d.car, mechanic: d.tech, lines: d.lines };
   const make = async (moves: string[], extra: Record<string, unknown> = {}): Promise<J> => {
     let t = await ok(admin, 'post', '/api/tickets', { ...car, ...extra });
     for (const to of moves) t = await ok(admin, 'post', `/api/tickets/${t.id}/move`, { version: t.version, to, mechanic: d.tech });
     return t;
   };
-  const waiting = await make([], { deposits: [{ amount: 20, method: 'cash' }] });
+  const waiting = await make([], { deposits: [{ amount: d.deposit, method: 'cash' }] });
   const working = await make(['working']);
   const review = await make(['working', 'review']);
   const approved = await make(['approved']);
@@ -235,6 +249,8 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/own-bills/deleted', '7300101', 'wombat');
     await seen('/api/users', 'bexley', 'quarrel');
     await seen('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1', '91.37');
+    await seen('/api/tickets', '13.57', '46.19', '28.64', '37.82');
+    await seen('/api/own-bills/first-number', '7300102');
   });
 
   it("every route in openapi.yaml, as A's admin and A's technician with B's ids and values: no B data, no B change", async () => {
@@ -274,6 +290,10 @@ describe('one shop never sees or changes another', () => {
     const exercised = new Set<string>();
     const problems: string[] = [];
     let answered = 0;
+    const byWho: Record<'A admin' | 'A technician', { ok: number; signIn: number }> = {
+      'A admin': { ok: 0, signIn: 0 },
+      'A technician': { ok: 0, signIn: 0 },
+    };
     // the reads first (a write below may store B's values sent in it in A, which a later read would rightly show),
     // then the writes in file order, the deletes last
     const rank = (m: string): number => (m === 'get' ? 0 : m === 'delete' ? 2 : 1);
@@ -308,7 +328,11 @@ describe('one shop never sees or changes another', () => {
             exercised.add(`${method.toUpperCase()} ${path}`);
             const where = `${who}: ${method.toUpperCase()} ${url}${q} -> ${r.status}`;
             if (r.status >= 500) problems.push(`${where}: server error`);
-            if (r.status >= 200 && r.status < 300) answered++;
+            if (r.status >= 200 && r.status < 300) {
+              answered++;
+              byWho[who].ok++;
+            }
+            if (r.status === 401) byWho[who].signIn++;
             // a value sent in the request may come back in the reply (an echo); every other B value must not
             const sent = `${url}${q} ${JSON.stringify(body ?? '')}`.toLowerCase();
             const text = r.text.toLowerCase();
@@ -327,6 +351,8 @@ describe('one shop never sees or changes another', () => {
     // every operation in the spec was called (a route the spec gains is called the next run, or the test fails above)
     expect([...exercised].sort()).toEqual(operations().map(([m, p]) => `${m.toUpperCase()} ${p}`).sort());
     expect(answered).toBeGreaterThan(30); // not just refusals: A's own data answered too
+    // each of A's identities stayed signed in the whole sweep, and was answered at least once
+    for (const [who, n] of Object.entries(byWho)) expect([who, n.ok > 0, n.signIn]).toEqual([who, true, 0]);
     expect(await snapshotB()).toEqual(before);
   });
 });

@@ -565,6 +565,17 @@ describe('accounts', () => {
     expect((await rows('SELECT * FROM sessions')).length).toBe(1);
   });
 
+  it("a login prunes every shop's expired sessions in its own transaction (a shop's transaction can't touch another's)", async () => {
+    const other = await t.shop();
+    await t.db.withShop(other, (q) => a.add(q, 'Bo', 'mechanic', PIN));
+    await a.login(other, 'Bo', PIN, 'mechanic', 'c');
+    clock.t += 31 * 86400;
+    await add('Sam', 'mechanic', PIN);
+    await login('Sam', PIN, 'mechanic', 'c');
+    expect(await t.db.withShop(other, (q) => q.rows('SELECT user_id FROM sessions'))).toEqual([]); // B's expired one went
+    expect((await rows('SELECT * FROM sessions')).length).toBe(1);
+  });
+
   it('revoke on reset and deactivate', async () => {
     const sam = await add('Sam', 'mechanic', PIN);
     const ann = await add('Ann', 'mechanic', PIN2);

@@ -33,6 +33,18 @@ export function processGuard(path: string): (e: unknown) => void {
 }
 
 /**
+ * For Db.open's onError: an idle database connection dropped. Logs `error database connection <Class> <code>`; the
+ * message is left out (it can quote data). Never throws.
+ */
+export function poolGuard(path: string): (e: Error) => void {
+  return (e) => {
+    const raw = (e as { code?: unknown }).code;
+    const code = typeof raw === 'string' ? raw.replace(/[^\w]/g, '').slice(0, 40) : '';
+    logLine(path, `error database connection ${className(e)}${code ? ` ${code}` : ''}`);
+  };
+}
+
+/**
  * For process.on('uncaughtException') while serving (ruling R13): logs `error <Class>` (synchronously), then
  * exits 1, so run-shop.cmd starts a clean copy instead of serving on with state half-updated.
  */

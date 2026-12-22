@@ -30,6 +30,20 @@ test('withShop sets app.shop_id only inside its transaction', async () => {
   }
 });
 
+test("an idle connection that drops is reported to Db.open's onError, and the pool goes on", async () => {
+  const errors: Error[] = [];
+  const one = Db.open(t.url, { max: 1, onError: (e) => void errors.push(e) });
+  try {
+    const pid = (await one.platform((q) => q.one<{ pid: number }>('SELECT pg_backend_pid() AS pid')))?.pid;
+    await asOwner(t.ownerUrl, `SELECT pg_terminate_backend(${Number(pid)})`);
+    for (let i = 0; i < 50 && !errors.length; i++) await new Promise((ok) => setTimeout(ok, 20));
+    expect(errors.map((e) => (e as { code?: string }).code)).toEqual(['57P01']); // admin_shutdown
+    expect(await one.platform((q) => q.one('SELECT 1 AS n'))).toEqual({ n: 1 }); // a new connection
+  } finally {
+    await one.close();
+  }
+});
+
 test('a throw inside withShop rolls everything back', async () => {
   const shop = await t.shop();
   const boom = new Error('boom');
@@ -59,16 +73,20 @@ test('a failed statement caught inside withShop or platform still fails the call
   ).rejects.toThrow(/rolled back/);
   expect(await t.db.withShop(shop, (q) => q.rows('SELECT id FROM tickets'))).toEqual([]);
 
+  // platform: a session row (made in its shop: sessions takes no writes without one) deleted, then a failed statement
   const token = `tok-${shop}`;
   const session = `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, 'admin', 0, 0)`;
+  await t.db.withShop(shop, (q) => q.run(session, [token, shop]));
   await expect(
     t.db.platform(async (q) => {
-      await q.run(session, [token, shop]);
-      await q.run(session, [token, shop]).catch(() => 0);
+      expect(await q.run('DELETE FROM sessions WHERE token_hash = $1', [token])).toBe(1);
+      await q.run('SELECT 1 / 0').catch(() => 0); // swallowed: the transaction is aborted
       return 'ok';
     }),
   ).rejects.toThrow(/rolled back/);
-  expect(await t.db.platform((q) => q.rows('SELECT token_hash FROM sessions WHERE token_hash = $1', [token]))).toEqual([]);
+  expect(await t.db.platform((q) => q.rows('SELECT token_hash FROM sessions WHERE token_hash = $1', [token]))).toEqual([
+    { token_hash: token },
+  ]); // the delete wasn't kept
 });
 
 test('migrate is idempotent', async () => {
