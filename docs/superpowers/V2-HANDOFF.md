@@ -40,6 +40,12 @@ Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-sh
 - The job index cache is unbounded per shop, and two cold requests for one shop both build it.
 - The own-password re-sign-in skips the client lockout. A session made that way (`sessionFor`) doesn't prune expired sessions; logins do.
 - A test database leaks if `makeServer` throws after `freshDb()`; `prepareTemplate` doesn't update an existing `myopic_app` role.
+- An `onCommit` callback that throws leaves the held reply unsent, so the request hangs. Today's only callback can't throw; wrap callbacks in try/catch and log them before phase 3 adds more.
+- The expired-session prune in `login` is unguarded, so a lock or connection error there fails the sign-in. Wrap it in try/catch and log it in phase 4. It still covers all shops in one no-shop transaction.
+- `isolation.spec`'s bare 4-digit cent markers could flag a 4-digit run in shop A's replies as a leak. Tighten them if that ever happens.
+- `rls.spec` checks table grants but not schema-level `CREATE` for the app role or PUBLIC. Add that check when hosting is hardened (phase 5).
+- Parallel test runs against one Postgres server drop each other's `myopic_template`; a per-run template name would fix it.
+- The ticket create-token, the job index and sign-in lockouts are per process. Revisit all three before running more than one app instance (phase 5).
 
 ## What phase 1 removed, by commit
 
