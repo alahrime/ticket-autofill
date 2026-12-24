@@ -24,7 +24,7 @@ test('desk: New ticket and Bill history are big and visible; the rest is in the 
   await menuButton(page).click();
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
   for (const name of ['Technicians & admins', 'Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeVisible();
-  await expect(header.getByRole('link', { name: 'Job mapping' })).toBeVisible();
+  await expect(header.getByRole('link', { name: 'Job mapping' })).toHaveCount(0);
   await expect(header.getByText('Signed in as Owner Test')).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.keyboard.press('Escape');
@@ -45,6 +45,14 @@ test('desk: #new, #users and #deleted open that screen, once', async ({ page }) 
   await desk(page, '#new');
   await expect(page.locator('#title')).toHaveText('New ticket');
   await expect(page).toHaveURL(/\/admin$/);
+  // its text boxes type in capitals
+  for (const k of ['first', 'last', 'street', 'city', 'state', 'plate', 'vin', 'make', 'model']) {
+    await page.locator(`#t-${k}`).pressSequentially('ab c');
+    await expect(page.locator(`#t-${k}`)).toHaveValue('AB C');
+  }
+  await page.locator('#d-note').pressSequentially('paid at desk');
+  await expect(page.locator('#d-note')).toHaveValue('PAID AT DESK');
+  page.on('dialog', (d) => void d.accept());
   await page.goto('/admin#users');
   await expect(page.locator('#title')).toHaveText('Technicians & admins');
   await page.goto('/admin#deleted');

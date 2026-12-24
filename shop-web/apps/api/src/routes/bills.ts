@@ -16,11 +16,17 @@ const validKey: RequestHandler = (req, _res, next) => {
   next(typeof key === 'string' && BILL_KEY.test(key) ? undefined : 'route');
 };
 
-/** YYYY-MM-DD that is a real day. */
+/**
+ * YYYY-MM-DD that is a real day, in year 1000 or later. A date input sends a year half typed (0002-, 0020-, 0202-)
+ * as it is, which would ask for every bill since then; and Postgres has no year 0 (a 500 in the query, not a 400
+ * here). The year is set with setFullYear: new Date(y, ...) reads 0-99 as 1900-1999.
+ */
 function day(v: string, name: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
-  if (!m || !d || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) throw new BadInput(`${name} must be a date (YYYY-MM-DD)`);
+  const d = new Date(2000, 0, 1);
+  if (m) d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!m || Number(m[1]) < 1000 || d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3]))
+    throw new BadInput(`${name} must be a date (YYYY-MM-DD)`);
   return v;
 }
 
@@ -51,6 +57,15 @@ export function billRoutes(): Router {
         order: first(url, 'order') === 'oldest' ? 'oldest' : 'newest',
       }),
     );
+  }));
+
+  r.get('/api/reports/tax', admin, validRequest, shopRoute('admin', async ({ q }, req, res) => {
+    const url = req.originalUrl;
+    const from = day(first(url, 'from') ?? '', 'from');
+    const to = day(first(url, 'to') ?? '', 'to');
+    if (from > to) throw new BadInput('from must be on or before to');
+    const deps = depsOf(req);
+    res.json({ shop: deps.config.shopInfo.name, ...(await deps.history.taxReport(q, from, to)) });
   }));
 
   r.get('/api/invoices/:key', admin, validKey, shopRoute('admin', async ({ q }, req, res) => {

@@ -15,6 +15,10 @@ export interface NewTicket {
   first: string;
   last: string;
   phone: string;
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   year: string;
   make: string;
   model: string;
@@ -32,4 +36,6 @@ export interface NewTicket {
      * @maxLength 64
      */
   token?: string;
+  /** true makes an estimate (deposits dropped) instead of a waiting ticket. */
+  estimate?: boolean;
 }

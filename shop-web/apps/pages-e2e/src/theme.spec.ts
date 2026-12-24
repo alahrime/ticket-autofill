@@ -52,7 +52,8 @@ test('desk board at 375px: dark, no serious axe findings', async ({ browser }) =
   await page.goto('/admin');
   await expect(page.locator('#board .card').first()).toBeVisible();
   await dark(page);
-  // the top bar: New ticket, Bill history and the menu in one row, nothing hidden off the side
+  // the top bar: New ticket, Bill history and the menu in one row, the estimate's and the tax report's buttons under
+  // them (own billing is always on in v2, so Estimate shows), nothing hidden off the side
   const bar = await page.locator('header .tools').evaluate((t) => {
     const shown = [...t.children].filter((c) => (c as HTMLElement).offsetParent !== null);
     return {
@@ -61,7 +62,7 @@ test('desk board at 375px: dark, no serious axe findings', async ({ browser }) =
       shown: shown.map((c) => (c.classList.contains('menu') ? c.querySelector('button')?.getAttribute('aria-label') : c.textContent?.trim())),
     };
   });
-  expect(bar).toEqual({ rows: 1, overflows: false, shown: ['New ticket', 'Bill history', 'Menu'] });
+  expect(bar).toEqual({ rows: 3, overflows: false, shown: ['New ticket', 'Estimate', 'Bill history', 'Monthly Tax Gross Income', 'Menu'] });
   await noSerious(page);
   await shot(page, 'desk-board', false); // the board holds every test's tickets: the first screenful
   await context.close();

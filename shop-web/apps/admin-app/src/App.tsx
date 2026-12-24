@@ -1,16 +1,20 @@
 // The admin app's shell: the header (AppHeader: back to the board, New ticket, Bill history, the menu) and the page for
-// location.pathname. /bills, /jobs and /bills/<no>/print are served by the shop server to a signed-in admin only.
-// The print page is bare (no header): it is what goes to the printer.
+// location.pathname. /bills, /jobs, /tax-report, /estimates, /bills/<no>/print and /estimates/<id>/print are served by the shop server to a signed-in admin only.
+// The print pages are bare (no header): they are what goes to the printer.
 import { AppHeader } from './AppHeader';
 import { BillHistory } from './bills/BillHistory';
+import { Estimates } from './estimates/Estimates';
 import { JobMapping } from './jobs/JobMapping';
 import { useDocumentTitle } from './lib/useDocumentTitle';
 import { usePathname } from './lib/useQueryState';
-import { BillPrint } from './print/BillPrint';
+import { BillPrint, EstimatePrint } from './print/BillPrint';
+import { TaxReport } from './reports/TaxReport';
 
 const PAGES = [
   { path: '/bills', title: 'Bill history', Page: BillHistory },
+  { path: '/estimates', title: 'Saved estimates', Page: Estimates },
   { path: '/jobs', title: 'Job mapping', Page: JobMapping },
+  { path: '/tax-report', title: 'Monthly Tax Gross Income', Page: TaxReport },
 ] as const;
 
 function NotFound() {
@@ -39,9 +43,12 @@ function Shell({ path }: { path: string }) {
 }
 
 const PRINT = /^\/bills\/(\d{1,7})\/print$/;
+const PRINT_ESTIMATE = /^\/estimates\/(\d{1,9})\/print$/;
 
 export function App() {
   const path = usePathname();
+  const estimate = PRINT_ESTIMATE.exec(path);
+  if (estimate) return <EstimatePrint id={estimate[1]} />;
   const print = PRINT.exec(path);
   return print ? <BillPrint no={print[1]} /> : <Shell path={path} />;
 }

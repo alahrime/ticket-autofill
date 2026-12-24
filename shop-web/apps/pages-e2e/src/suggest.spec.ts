@@ -134,7 +134,7 @@ test('changing the make offers Update suggested prices, and nothing changes unti
   const seen2 = await stub(page, { part: { ...PART, price: 52.5 }, labor: null });
   await link.click();
   await expect(row(page).locator('.p')).toHaveValue('52.50');
-  expect(seen2[0].searchParams.get('make')).toBe('Honda');
+  expect(seen2[0].searchParams.get('make')).toBe('HONDA');
   await expect(link).toHaveCount(0);
 
   await row(page).locator('.q').fill('3'); // the price depends on qty
@@ -217,6 +217,6 @@ for (const [what, change] of [
     await link.click();
     await expect.poll(() => seen.length).toBe(2);
     if (what === 'qty') expect(seen[1].searchParams.get('qty')).toBe('2');
-    else expect(seen[1].searchParams.get('make')).toBe('Honda');
+    else expect(seen[1].searchParams.get('make')).toBe('HONDA');
   });
 }

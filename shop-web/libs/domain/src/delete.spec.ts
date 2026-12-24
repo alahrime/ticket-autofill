@@ -56,7 +56,7 @@ describe('purgeable', () => {
 
   it('is 14 days after the delete', () => {
     expect(PURGE_DAYS).toBe(14);
-    expect(PURGED_FROM).toEqual(['waiting', 'working', 'review']);
+    expect(PURGED_FROM).toEqual(['waiting', 'working', 'review', 'estimate']);
     for (const from of PURGED_FROM) {
       expect(purgeable(del(from), after(14, 1))).toBe(true);
       expect(purgeable(del(from), after(14, 0))).toBe(true);

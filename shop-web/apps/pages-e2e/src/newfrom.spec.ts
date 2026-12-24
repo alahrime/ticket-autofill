@@ -3,7 +3,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './shop';
 
-const FIELDS = { first: 'JANE', last: 'DOE', phone: '(555)010-0000', plate: 'XKS-4827', year: '2015', make: 'HONDA', model: 'CIVIC LX' };
+const FIELDS = { first: 'JANE', last: 'DOE', phone: '(555)010-0000', street: '1 TEST ST', city: 'TESTVILLE', state: 'VA', zip: '22000', plate: 'XKS-4827', year: '2015', make: 'HONDA', model: 'CIVIC LX' };
 
 async function stub(page: Page, status = 200): Promise<string[]> {
   const asked: string[] = [];

@@ -25,13 +25,13 @@ describe('App', () => {
     renderWithClient(<App />);
     const button = screen.getByRole('button', { name: 'Menu' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('link', { name: 'Job mapping' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Deleted' })).not.toBeInTheDocument();
     await user.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const panel = document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
     const links = within(panel).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual([
-      ['Job mapping', '/jobs'],
+      ['Saved estimates', '/estimates'],
       ['Technicians & admins', '/admin#users'],
       ['Deleted', '/admin#deleted'],
     ]);
@@ -59,6 +59,14 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded/i);
     expect(screen.queryByRole('link', { name: 'Back to board' })).not.toBeInTheDocument();
     expect(screen.queryByRole('banner')).not.toBeInTheDocument();
+  });
+
+  it('routes /tax-report to the report, its button marked in the header', () => {
+    mockFetch(() => undefined);
+    window.history.replaceState(null, '', '/tax-report');
+    renderWithClient(<App />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Monthly Tax Gross Income' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Monthly Tax Gross Income' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('anything else says so', () => {

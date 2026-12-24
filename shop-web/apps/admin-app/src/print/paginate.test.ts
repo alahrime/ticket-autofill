@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fitScale,
   type HeaderText,
   headScale,
   LABOR_DESC_IN,
   linesOf,
+  linesRoom,
+  MIN_LINE_SCALE,
   MIN_ROWS,
   pageBudget,
   paginatePairs,
@@ -11,14 +14,15 @@ import {
   pieces,
   rowsLeft,
   ROWS_PER_PAGE,
+  titleFits,
   wrap,
 } from './paginate';
 
 describe('paginatePairs', () => {
   const ones = (n: number): number[] => Array<number>(n).fill(1);
 
-  it('the page size print uses is 14 (what fits beside the shop header in the 9.2in an iPhone prints)', () => {
-    expect(ROWS_PER_PAGE).toBe(14);
+  it('the full-size page is 15 lines (what fits beside the shop header on the 8.9in sheet)', () => {
+    expect(ROWS_PER_PAGE).toBe(15);
   });
 
   it('an empty bill is one empty page', () => {
@@ -117,6 +121,27 @@ describe('wrap, linesOf and pieces', () => {
   });
 });
 
+describe('fitScale', () => {
+  it('full size while the lines fit, then just small enough, never under the minimum', () => {
+    expect(fitScale(3, () => 15)).toBe(1);
+    const k = fitScale(3, () => 20) as number;
+    expect(k).toBeLessThan(1);
+    expect(k * 20 * 0.2).toBeLessThanOrEqual(3 + 1e-6);
+    expect(k * 20 * 0.2).toBeGreaterThan(2.9); // no smaller than it must be
+    expect(fitScale(3, () => 22)).toBeGreaterThanOrEqual(MIN_LINE_SCALE);
+    expect(fitScale(3, () => 23)).toBeNull();
+  });
+
+  it('counts the lines again at each size: smaller text wraps less', () => {
+    expect(fitScale(3, (k) => (k > 0.8 ? 30 : 18))).toBeCloseTo(0.8, 5);
+  });
+
+  it('no room is no fit', () => {
+    expect(fitScale(-1, () => 1)).toBeNull();
+    expect(linesRoom('W'.repeat(400), { addressLine: '', contactLine: '', customer: [], vehicle: [] })).toBeLessThan(0);
+  });
+});
+
 describe('pageBudget', () => {
   const typical: HeaderText = {
     addressLine: '3413 WILSON BLVD | ARLINGTON, VA 22201',
@@ -126,8 +151,10 @@ describe('pageBudget', () => {
   };
   const W = 'W'.repeat(80);
 
-  it('the shop header keeps the full page: 14 rows', () => {
+  it('the shop header keeps the full page: 15 rows, with the hours on two lines too', () => {
     expect(pageBudget('JAPANESE AUTO SERVICE', typical)).toBe(ROWS_PER_PAGE);
+    const hours = { ...typical, contactLine: 'TEL (703) 522-3100 HOURS MON–FRI 8:00 AM – 7:00 PM, SAT 9:00 AM – 3:00 PM' };
+    expect(pageBudget('JAPANESE AUTO SERVICE', hours)).toBe(ROWS_PER_PAGE);
   });
 
   it('a header at the caps (80 W characters, 5 address lines) gets fewer rows, never under the minimum', () => {
@@ -161,7 +188,9 @@ describe('pageBudget', () => {
 
   it('a longer shop name costs rows only when it wraps', () => {
     expect(rowsLeft('JAPANESE', typical)).toBe(rowsLeft('JAPANESE AUTO', typical));
-    expect(rowsLeft('JAPANESE AUTO SERVICE', typical)).toBeLessThan(rowsLeft('JAPANESE AUTO', typical)); // 2 lines, as iOS prints it
+    expect(titleFits('JAPANESE AUTO SERVICE')).toBe(true); // one line, and kept so (print.css .one-line)
+    expect(rowsLeft('JAPANESE AUTO SERVICE', typical)).toBe(rowsLeft('JAPANESE AUTO', typical));
+    expect(titleFits('W'.repeat(40))).toBe(false);
     expect(rowsLeft('W'.repeat(40), typical)).toBeLessThan(rowsLeft('JAPANESE AUTO', typical));
   });
 });

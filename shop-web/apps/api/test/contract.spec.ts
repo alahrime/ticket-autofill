@@ -121,6 +121,7 @@ describe('the OpenAPI contract', () => {
     const a = await s.admin();
     expect((await s.call('/api/tickets', CAR, a)).body).toMatchObject({ id: 1 }); // the examples' ticket 1
     await seedBillHistory(); // the Bill history examples' filled ticket 2 and bill 9000001
+    expect((await s.call('/api/tickets', { ...CAR, estimate: true }, a)).body).toMatchObject({ id: 3 }); // the examples' estimate
     // the first number is then 9000003, above InvoMax's 9000001, and ticket 1 (working, version 5) is billed
     const check = responseChecker();
     // in file order, the deletes last: a delete removes what the other examples read (ticket 1's bill)

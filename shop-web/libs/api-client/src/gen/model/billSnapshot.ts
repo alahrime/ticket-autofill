@@ -8,6 +8,7 @@
 import type { BillAmounts } from './billAmounts.js';
 import type { BillSnapshotCustomer } from './billSnapshotCustomer.js';
 import type { BillSnapshotVehicle } from './billSnapshotVehicle.js';
+import type { FromEstimate } from './fromEstimate.js';
 import type { LaborRow } from './laborRow.js';
 import type { PartRow } from './partRow.js';
 import type { ShopInfo } from './shopInfo.js';
@@ -30,4 +31,5 @@ export interface BillSnapshot {
   parts: PartRow[];
   amounts: BillAmounts;
   shop: ShopInfo;
+  estimate?: FromEstimate;
 }

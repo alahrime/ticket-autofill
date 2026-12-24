@@ -1,12 +1,12 @@
 // Deleting a ticket (the desk, or a mechanic for one they may see), restoring it, and when the purge removes it.
 import { nowIso } from './clean.js';
-import { MOVES, Refused, type Ticket } from './ticket.js';
+import { ESTIMATE, MOVES, Refused, type Ticket } from './ticket.js';
 
 export const PURGE_DAYS = 14;
 /** Deleted from one of these, a ticket is removed for good PURGE_DAYS later; an invoice is kept. */
-export const PURGED_FROM: readonly string[] = ['waiting', 'working', 'review'];
-/** The live statuses (everything a move can reach); `deleted` is not one of them. */
-export const STATUSES: ReadonlySet<string> = new Set([...MOVES].flatMap((m) => m.split('>')));
+export const PURGED_FROM: readonly string[] = ['waiting', 'working', 'review', ESTIMATE];
+/** The live statuses (everything a move can reach, and an estimate); `deleted` is not one of them. */
+export const STATUSES: ReadonlySet<string> = new Set([...[...MOVES].flatMap((m) => m.split('>')), ESTIMATE]);
 
 const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$/;
 const DAY = (d: Date): string => nowIso(d).slice(0, 10);

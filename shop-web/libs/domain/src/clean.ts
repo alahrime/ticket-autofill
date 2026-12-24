@@ -1,5 +1,7 @@
 // Typed values -> clean ticket fields (tickets.py: text, money, cents, normalize). Messages match Python's.
 import {
+  ADDRESS,
+  ADDRESS_KEYS,
   DEPOSIT_DAYS,
   type Deposit,
   type Line,
@@ -240,8 +242,9 @@ export function normalize(
   for (const k of [...UPPER, ...TEXT, 'phone', 'year']) {
     if (has(fields, k)) asText(fields[k], k, LONG.includes(k) ? 2000 : 80);
   }
+  for (const k of ADDRESS_KEYS) if (has(fields, k)) asText(fields[k], k, ADDRESS[k]);
   for (const [k, v] of Object.entries(raw)) {
-    if ((UPPER as readonly string[]).includes(k)) out[k] = pySplit(v).join(' ').toUpperCase();
+    if ([...UPPER, ...ADDRESS_KEYS].some((x) => x === k)) out[k] = pySplit(v).join(' ').toUpperCase();
     else if (k === 'mechanic') out[k] = pySplit(v).join(' ');
     else if ((TEXT as readonly string[]).includes(k)) out[k] = v;
   }

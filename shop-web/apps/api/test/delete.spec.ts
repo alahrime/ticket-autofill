@@ -436,6 +436,51 @@ describe('purge', () => {
     expect(ticks).toHaveLength(0); // the hourly timer stopped on close
   });
 
+  it('a deleted estimate is purged after 14 days; a live one never; per shop', async () => {
+    const shopB = await s.pgDb.shop('shop-b');
+    const b = shopTickets(s.pg, shopB, s.store);
+    /** An estimate in `on`, made 30 days ago, deleted `days` ago (null: left alone). */
+    async function est(on: typeof b, days: number | null): Promise<number> {
+      const t = await on.create({ ...CAR, lines: [{ desc: 'BRAKE PADS', qty: 1, price: 100 }] });
+      t.status = 'estimate';
+      const made = new Date();
+      made.setDate(made.getDate() - 30);
+      t.created = nowIso(made);
+      await on.save(t, 1);
+      if (days === null) return t.id;
+      const when = new Date();
+      when.setDate(when.getDate() - days);
+      await on.save(markDeleted((await on.get(t.id)) as Ticket, 'admin#1', nowIso(when)), 2);
+      return t.id;
+    }
+    const aOld = await est(s.tickets, 15);
+    const aRecent = await est(s.tickets, 13);
+    const aLive = await est(s.tickets, null);
+    const bOld = await est(b, 15);
+    const bLive = await est(b, null);
+    expect((await s.tickets.get(aOld))?.deleted_from).toBe('estimate');
+    // A's purge: A's old deleted estimate only
+    expect(await s.tickets.purge(new Date())).toBe(1);
+    expect(await s.tickets.get(aOld)).toBeNull();
+    expect((await s.tickets.get(aRecent))?.status).toBe('deleted');
+    expect((await s.tickets.get(aLive))?.status).toBe('estimate');
+    expect((await b.get(bOld))?.status).toBe('deleted'); // B's purge hasn't run: A's never touches it
+    expect((await b.get(bLive))?.status).toBe('estimate');
+    // two days on the recent one is 15 days old; a live estimate is never purged, however old
+    const later = new Date();
+    later.setDate(later.getDate() + 2);
+    expect(await s.tickets.purge(later)).toBe(1);
+    expect(await s.tickets.get(aRecent)).toBeNull();
+    const far = new Date();
+    far.setFullYear(far.getFullYear() + 10);
+    expect(await s.tickets.purge(far)).toBe(0);
+    expect((await s.tickets.get(aLive))?.status).toBe('estimate');
+    // B's own purge takes B's deleted one and keeps B's live one
+    expect(await b.purge(far)).toBe(1);
+    expect(await b.get(bOld)).toBeNull();
+    expect((await b.get(bLive))?.status).toBe('estimate');
+  });
+
   it('purges every active shop in its own transaction, and no other', async () => {
     const shopB = await s.pgDb.shop('shop-b');
     const shopC = await s.pgDb.shop('shop-c');

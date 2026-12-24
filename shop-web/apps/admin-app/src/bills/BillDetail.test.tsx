@@ -34,7 +34,7 @@ const OURS: Bill = {
   after: { ...(BILL.after as NonNullable<Bill['after']>), invoice_no: '9000010', source: 'ours' },
   link: { source: 'ours', linked_by: 'admin#1', linked_at: '2026-11-23T14:22:05', version: 2 },
   difference: 0,
-  own: { invoice_no: '9000010', revisions: 1, revised_at: null, revised_by: null, history: [] },
+  own: { invoice_no: '9000010', revisions: 1, revised_at: null, revised_by: null, history: [], estimate: null },
 };
 
 describe('BillDetail', () => {
@@ -102,7 +102,7 @@ describe('BillDetail', () => {
   });
 
   it('our bill with no saved copy says so: no Reprint, no link controls', async () => {
-    const lost: Bill = { ...OURS, own: { invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [] } };
+    const lost: Bill = { ...OURS, own: { invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [], estimate: null } };
     api(lost);
     show(lost);
     expect(await screen.findByText("This bill's saved copy is missing; it can't be reprinted.")).toBeInTheDocument();
@@ -125,7 +125,7 @@ describe('BillDetail', () => {
     ];
     const fixed: Bill = {
       ...OURS,
-      own: { invoice_no: '9000010', revisions: 3, revised_at: '2026-11-25T10:30:00', revised_by: 'admin#1', history },
+      own: { invoice_no: '9000010', revisions: 3, revised_at: '2026-11-25T10:30:00', revised_by: 'admin#1', history, estimate: null },
     };
     api(fixed);
     show(fixed);

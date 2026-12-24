@@ -17,6 +17,10 @@ export interface Edit {
   first?: string;
   last?: string;
   phone?: string;
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   year?: string;
   make?: string;
   model?: string;

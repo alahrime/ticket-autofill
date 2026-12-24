@@ -235,6 +235,107 @@ test.describe('own billing on', () => {
     await context.close();
   });
 
+  test('a deposit on a new ticket before any save, then more in Fix bill: on the bill each time, the original unchanged', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/')) posts.push(new URL(r.url()).pathname);
+    });
+    const deposit = async (amount: string): Promise<void> => {
+      await page.locator('#d-amount').fill(amount);
+      await page.getByRole('button', { name: 'Add deposit' }).click();
+    };
+    const row = (tab: Page, label: RegExp) => tab.locator('.copy').first().locator('table.totals tr', { hasText: label });
+    await page.goto('/admin');
+    await expect(page.locator('#linkBills')).toBeVisible();
+    await page.getByRole('button', { name: 'New ticket' }).click();
+    const c = car();
+    for (const k of ['first', 'last', 'phone', 'year', 'make', 'model', 'plate']) await page.locator(`#t-${k}`).fill(c[k] as string);
+    await page.locator('#t-mechanic').selectOption('Al Fixit');
+    await page.getByRole('button', { name: 'Add labor' }).click();
+    await page.locator('#tEntry').getByLabel('Description').fill('TEST LABOR XKS');
+    await page.locator('#tEntry').getByLabel('Labor charge').fill('200.00');
+    await page.locator('#tEntry').getByRole('button', { name: 'Add to bill' }).click();
+
+    // staged: shown and counted, nothing sent; one added by mistake comes off again
+    await deposit('50');
+    await deposit('7');
+    await expect(page.locator('#tDeps')).toHaveText('$57.00');
+    await page.getByRole('button', { name: 'Remove deposit of $7.00' }).click();
+    await expect(page.locator('#tDeps')).toHaveText('$50.00');
+    await expect(page.locator('#t-last')).toHaveValue((c['last'] as string).toUpperCase()); // the typing is untouched
+    expect(posts).toEqual([]);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    // typed but not added: nothing is saved or billed until it is added or cleared
+    await page.locator('#d-amount').fill('9');
+    for (const name of ['Save ticket', 'Approve & print']) {
+      await page.getByRole('button', { name }).click();
+      await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+    }
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('');
+    await page.getByRole('button', { name: 'Save ticket' }).click();
+    await expect(page.locator('#title')).toHaveText(/^Ticket #\d+/);
+    await expect(page.locator('#tDepBox .deps tr')).toHaveCount(1);
+    const tab = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await expect(row(tab, /^Deposit/)).toContainText('50.00');
+    await tab.close();
+    const no = await billedAs(page);
+
+    // Fix bill: one more; it waits for Save & reprint
+    posts.length = 0;
+    await page.getByRole('button', { name: 'Fix bill' }).click();
+    await deposit('25.50');
+    await expect(page.locator('#tDeps')).toHaveText('$75.50');
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('9');
+    await page.getByRole('button', { name: 'Save & reprint' }).click();
+    await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+    expect(posts).toEqual([]);
+    await page.locator('#d-amount').fill('');
+    const fixed = await printTab(context, () => page.getByRole('button', { name: 'Save & reprint' }).click(), no);
+    await expect(row(fixed, /^Deposit/)).toContainText('75.50');
+    await fixed.close();
+    // ... and the first one taken off in another fix
+    await page.getByRole('button', { name: 'Fix bill' }).click();
+    await page.getByRole('button', { name: 'Remove deposit of $50.00' }).click();
+    const again = await printTab(context, () => page.getByRole('button', { name: 'Save & reprint' }).click(), no);
+    await expect(row(again, /^Deposit/)).toContainText('25.50');
+    await again.close();
+    const got = async (rev: number) =>
+      ((await (await context.request.get(`/api/own-bills/${no}?rev=${rev}`)).json()) as { bill: { amounts: { deposit: number } } }).bill.amounts.deposit;
+    expect([await got(1), await got(2), await got(3)]).toEqual([50, 75.5, 25.5]);
+    await context.close();
+  });
+
+  test('a fix refused for a newer copy keeps its deposit; leaving the fix, or a new ticket, drops it', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    page.on('dialog', (d) => void d.accept());
+    const t = await billable(context);
+    const billed = await context.request.post(`/api/tickets/${t.id}/bill`, { data: { version: t.version } });
+    const no = ((await billed.json()) as { invoice_no: string }).invoice_no;
+    await page.goto(`/admin#fix=${no}`);
+    await page.locator('#d-amount').fill('5');
+    await page.getByRole('button', { name: 'Add deposit' }).click();
+    const other = await context.request.post(`/api/own-bills/${no}/fix`, { data: { version: t.version + 1, fields: { odometer: '777' } } });
+    expect(other.status(), await other.text()).toBe(200);
+    await page.getByRole('button', { name: 'Save & reprint' }).click();
+    await expect(page.locator('#tErr')).toContainText('showing the current ticket');
+    await expect(page.locator('#t-odometer')).toHaveValue('777');
+    await expect(page.locator('#tDeps')).toHaveText('$5.00');
+    await page.getByRole('button', { name: 'New ticket' }).or(page.locator('#btnBoard')).first().click();
+    if (await page.getByRole('button', { name: 'New ticket' }).isVisible()) await page.getByRole('button', { name: 'New ticket' }).click();
+    await expect(page.locator('#title')).toHaveText('New ticket');
+    await expect(page.locator('#tDeps')).toHaveText('$0.00');
+    await page.goto('/admin');
+    await page.goto(`/admin#fix=${no}`);
+    await expect(page.locator('#tDeps')).toHaveText('$0.00');
+    await context.close();
+  });
+
   test('a ticket already billed says so and offers Reprint; no tab is left open', async ({ browser }) => {
     const context = await ownContext(browser);
     const page = await context.newPage();
@@ -500,6 +601,173 @@ test.describe('own billing on', () => {
     await other.close();
     await context.close();
   });
+
+  test('an estimate: printed, found again, agreed with a line and a deposit added, billed; then in Bill history and the tax report', async ({ browser }, info) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    const c = car();
+    const last = (c['last'] as string).toUpperCase();
+    const labor = async (desc: string, charge: string, button: string): Promise<void> => {
+      await page.getByRole('button', { name: 'Add labor' }).click();
+      await page.locator('#tEntry').getByLabel('Description').fill(desc);
+      await page.locator('#tEntry').getByLabel('Labor charge').fill(charge);
+      await page.locator('#tEntry').getByRole('button', { name: button }).click();
+    };
+    /** The new tab a click opens, once it has printed. */
+    const opens = async (click: () => Promise<void>): Promise<Page> => {
+      const [tab] = await Promise.all([context.waitForEvent('page'), click()]);
+      await expect.poll(() => tab.evaluate(() => (window as unknown as { printed: number }).printed).catch(() => 0)).toBe(1);
+      return tab;
+    };
+
+    // from the desk's header to a new estimate: no technician needed, no deposits, no way to bill it yet
+    await page.goto('/admin');
+    await page.getByRole('banner').getByRole('link', { name: 'Estimate' }).click();
+    await expect(page.locator('#title')).toHaveText('New estimate'); // the form itself, no page in between
+    await expect(page).toHaveURL(/\/admin$/);
+    // the ones made before are a link away, there and in the menu
+    await page.getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Saved estimates' })).toBeVisible();
+    await page.goto('/admin');
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('banner').getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page).toHaveURL(/\/estimates$/);
+    await page.getByRole('banner').getByRole('link', { name: 'Estimate', exact: true }).click();
+    await expect(page.locator('#title')).toHaveText('New estimate');
+    // typed something: the link asks first, and No keeps the form
+    // every text box types in capitals, the caret staying where it was
+    for (const k of ['last', 'street', 'city', 'state', 'plate', 'vin', 'make', 'model']) {
+      await page.locator(`#t-${k}`).pressSequentially('ab c');
+      await expect(page.locator(`#t-${k}`)).toHaveValue('AB C');
+    }
+    await page.locator('#t-first').pressSequentially('kpt');
+    await page.locator('#t-first').press('ArrowLeft');
+    await page.locator('#t-first').press('ArrowLeft');
+    await page.locator('#t-first').pressSequentially('e');
+    page.once('dialog', (d) => void d.dismiss());
+    await page.getByRole('link', { name: 'Saved estimates' }).click();
+    await expect(page.locator('#t-first')).toHaveValue('KEPT');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    if (process.env['LOOK']) await page.screenshot({ path: process.env['LOOK'] + '/newest.png' });
+    for (const k of ['first', 'last', 'phone', 'year', 'make', 'model', 'plate']) await page.locator(`#t-${k}`).fill(c[k] as string);
+    await expect(page.locator('#tDepBox')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Approve & print' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save & print' }).click(); // nothing on it yet: said, not printed
+    await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('Add the parts and labor first.');
+    await labor('TEST LABOR XKS', '100.00', 'Add to estimate');
+
+    // Save & print: the paper
+    const paper = await opens(() => page.getByRole('button', { name: 'Save & print' }).click());
+    const copy = paper.locator('.copy').first();
+    await expect(paper.locator('.copy')).toHaveCount(2);
+    await expect(copy.getByText('This is an estimate').first()).toBeVisible();
+    await expect(copy).not.toContainText(/STORAGE|BALANCE DUE|INVOICE|Continued/);
+    await expect(copy.locator('table.totals')).toContainText('105.30'); // 100 + supplies 5 + tax 0.30
+    await paper.emulateMedia({ media: 'print' });
+    expect(((await paper.locator('.sheet').first().boundingBox())?.height ?? 0) / 96).toBeLessThanOrEqual(8.91);
+    await info.attach('estimate', { body: await paper.screenshot({ path: info.outputPath('estimate.png'), fullPage: true }), contentType: 'image/png' });
+    expect((await new AxeBuilder({ page: paper }).analyze()).violations).toEqual([]);
+    await paper.close();
+    const id = Number(/E-(\d+)/.exec((await page.locator('#title').textContent()) ?? '')?.[1]);
+
+    // it is on no board, in no search and in no report
+    await page.getByRole('button', { name: 'Back to board' }).click();
+    await expect(page.locator('#board')).not.toContainText(last);
+    const found = async (): Promise<number> =>
+      ((await (await context.request.get(`/api/invoices?name=${last}`)).json()) as { total: number }).total;
+    const taxed = async (): Promise<string> => (await context.request.get(`/api/reports/tax?from=${day(0)}&to=${day(0)}`)).text();
+    expect(await found()).toBe(0);
+    expect(await taxed()).not.toContain(last);
+
+    // the customer calls back: found by name, and it opens
+    await page.goto('/estimates');
+    await page.getByRole('searchbox', { name: 'Find' }).fill(last);
+    await expect(page.getByRole('link', { name: /^Open estimate/ })).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole('link', { name: `Open estimate E-${id}` }).click();
+    await expect(page.locator('#title')).toHaveText(`Estimate E-${id}`);
+
+    // agreed, then back: what was added since is not kept
+    page.on('dialog', (d) => void d.accept());
+    const deposit = async (): Promise<void> => {
+      await page.locator('#d-amount').fill('20');
+      await page.locator('#d-note').fill('paid at desk');
+      await expect(page.locator('#d-note')).toHaveValue('PAID AT DESK');
+      await page.getByRole('button', { name: 'Add deposit' }).click();
+    };
+    await page.getByRole('button', { name: 'Customer approved' }).click();
+    await deposit();
+    await page.getByRole('button', { name: 'Back to estimate' }).click();
+    await expect(page.getByRole('button', { name: 'Customer approved' })).toBeVisible();
+    const stored = async (): Promise<{ status: string; deposits: unknown[]; version: number }> =>
+      (await context.request.get(`/api/tickets/${id}`)).json();
+    expect(await stored()).toMatchObject({ status: 'estimate', deposits: [] });
+
+    // agreed: a technician, one more line and a deposit, then the bill
+    await page.getByRole('button', { name: 'Customer approved' }).click();
+    await page.getByRole('button', { name: 'Approve & print' }).click(); // no technician yet: asked for, nothing billed
+    await expect(page.locator('.ferr[data-for="mechanic"]')).toHaveText('Pick the technician who did the work.');
+    await page.locator('#t-mechanic').selectOption('Al Fixit');
+    await labor('EXTRA LABOR', '50.00', 'Add to bill');
+    await deposit();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    const bill = await printTab(context, () => page.getByRole('button', { name: 'Approve & print' }).click(), ANY_NO);
+    await expect(totalOf(bill)).toContainText('157.95'); // 150 + supplies 7.50 + tax 0.45
+    await expect(bill.locator('table.totals').first()).toContainText('137.95'); // less the deposit
+    await expect(bill.getByText(new RegExp(`^Previously estimate E-${id}, \\d\\d/\\d\\d/\\d\\d$`))).toHaveCount(2);
+    await bill.emulateMedia({ media: 'print' });
+    expect(((await bill.locator('.sheet').first().boundingBox())?.height ?? 0) / 96).toBeLessThanOrEqual(8.91);
+    await bill.screenshot({ path: info.outputPath('bill.png'), fullPage: true });
+    await bill.close();
+    await expect(page.locator('#viewTicket')).toContainText('Billed as #');
+
+    // now it counts, and is no longer an estimate
+    expect(await found()).toBe(1);
+    expect(await taxed()).toContain(last);
+    await page.goto('/estimates');
+    await expect(page.getByRole('status')).toBeVisible();
+    await expect(page.getByRole('link', { name: `Open estimate E-${id}` })).toHaveCount(0);
+    await page.goto(`/bills?name=${last}`);
+    await page.getByRole('button', { name: /^Open bill/ }).click();
+    await expect(page.getByText(`Previously estimate E-${id}, ${day(0)}`)).toBeVisible();
+    await context.close();
+  });
+
+  test('an estimate: found again and fixed (customer, price, a part added) is kept, the customer says no (deleted, restored); a phone never scrolls sideways', async ({ browser }) => {
+    const context = await ownContext(browser);
+    const page = await context.newPage();
+    const t = await createTicket(context.request, { ...car(), estimate: true, lines: [{ desc: 'TEST LABOR XKS', labor: 100 }] });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto('/estimates');
+    await expect(page.getByRole('link', { name: `Open estimate E-${t.id}` })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (process.env['LOOK']) await page.screenshot({ path: process.env['LOOK'] + '/list-phone.png' });
+    await page.getByRole('link', { name: `Edit estimate E-${t.id}` }).click();
+    await page.locator('#tLines tr .l').fill('80.00');
+    await page.locator('#t-first').fill('FIXED');
+    await page.getByRole('button', { name: 'Add part' }).click();
+    const entry = page.locator('#tEntry');
+    await entry.getByLabel('Description').fill('ADDED PART');
+    await entry.getByLabel('Price').fill('25.00');
+    await entry.getByRole('button', { name: 'Add to estimate' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#saved')).toHaveText('Saved.');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const dlg = page.getByRole('dialog', { name: new RegExp(`Delete estimate E-${t.id}`) });
+    await expect(dlg).toContainText('Deleted estimates can be restored for 14 days.');
+    await dlg.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#flash')).toContainText(`Deleted estimate E-${t.id}`);
+    await page.goto('/admin#deleted');
+    await page.getByRole('button', { name: `Restore ticket #${t.id}` }).click();
+    await expect(page.locator('#flash')).toContainText('to Estimates');
+    await page.goto(`/admin#estimate=${t.id}`);
+    await expect(page.locator('#tLines tr .l')).toHaveValue('80.00');
+    await expect(page.locator('#t-first')).toHaveValue('FIXED');
+    await expect(page.locator('#tLines tr .p')).toHaveValue('25.00');
+    await context.close();
+  });
 });
 
 test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
@@ -554,11 +822,12 @@ test('a v1 approved ticket still offers Approve & print', async ({ page }) => {
   await expect(page.locator('#btnApprovePrint')).toBeVisible();
 });
 
-test('the board shows Bill history and Job mapping links and no upkeep footer', async ({ page }) => {
+test('the board shows Estimate, Bill history and the tax report, Saved estimates in the menu, and no upkeep footer', async ({ page }) => {
   await signIn(page.context().request, 'admin', ADMIN);
   await page.goto('/admin');
-  await expect(page.locator('#linkBills')).toBeVisible();
-  await page.getByRole('button', { name: 'Menu' }).click(); // Job mapping is in the menu
-  await expect(page.locator('#linkJobs')).toBeVisible();
+  for (const id of ['#linkEstimates', '#linkBills', '#linkTax']) await expect(page.locator(id)).toBeVisible(); // own billing is always on
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.locator('#linkSavedEst')).toBeVisible();
+  await expect(page.locator('#linkJobs')).toHaveCount(0); // Job mapping left the menu (v1's December change)
   await expect(page.locator('#upkeep')).toHaveCount(0);
 });

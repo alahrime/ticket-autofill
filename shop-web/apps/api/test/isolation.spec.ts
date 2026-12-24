@@ -109,7 +109,7 @@ const B_AMOUNTS = ['13.57', '1357', '46.19', '4619', '28.64', '2864', '37.82', '
 const B_MARKERS = [
   'quentin', 'xylophone', '0137777', '013-7777', '013 7777', 'zqx-9071', 'zqx9071', '1zqxb7uq9wv000731', 'gronkulator',
   'wombat', 'flange', 'qzwx', 'bexley', 'quillon', 'zebulon', 'quarrel', '6600417', '6600999', '7300100', '7300101',
-  '7300102', '91.37', ...B_AMOUNTS,
+  '7300102', '91.37', 'quokkavale', 'zarnwick', ...B_AMOUNTS,
 ];
 
 let s: TestServer;
@@ -219,6 +219,7 @@ describe('one shop never sees or changes another', () => {
   let aTech: string;
   let bAdmin: string;
   let b: Stocked;
+  let bEstimate: number;
 
   beforeAll(async () => {
     s = await makeServer(); // shop-1 is A, with its admin and two technicians
@@ -233,6 +234,11 @@ describe('one shop never sees or changes another', () => {
     // B first and with more tickets: B's highest ticket ids are not A's, its lower ones are A's too
     b = await stock(shopB, B, bAdmin);
     b.tickets.push((await ok(bAdmin, 'post', '/api/tickets', { ...B.car, mechanic: B.tech })).id);
+    // and B's customer address (made up) on a ticket and on an estimate
+    const address = { street: '88 Quokkavale Rd', city: 'Zarnwick', state: 'VA', zip: '22999' };
+    b.tickets.push((await ok(bAdmin, 'post', '/api/tickets', { ...B.car, ...address, mechanic: B.tech })).id);
+    bEstimate = (await ok(bAdmin, 'post', '/api/tickets', { ...B.car, ...address, lines: B.lines, estimate: true })).id;
+    b.tickets.push(bEstimate);
     await stock(s.shopId, A, aAdmin);
   });
   afterAll(() => s?.close());
@@ -251,6 +257,10 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1', '91.37');
     await seen('/api/tickets', '13.57', '46.19', '28.64', '37.82');
     await seen('/api/own-bills/first-number', '7300102');
+    await seen('/api/tickets', 'quokkavale', 'zarnwick');
+    await seen('/api/estimates', 'xylophone', 'zqx-9071');
+    await seen(`/api/estimates/${bEstimate}`, 'quokkavale', 'zarnwick', '46.19');
+    await seen('/api/reports/tax?from=2026-11-01&to=2099-12-31', '6600417', '6600999', '7300100', 'quentin');
   });
 
   it("every route in openapi.yaml, as A's admin and A's technician with B's ids and values: no B data, no B change", async () => {

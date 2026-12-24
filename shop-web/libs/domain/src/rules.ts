@@ -1,6 +1,7 @@
 // Who may change a ticket and how it moves (tickets.py: edit, move, totals). Pure: no storage.
 import { normalize, nowIso, parseDec, pyStrip, squash, toCents } from './clean.js';
 import {
+  ADDRESS_KEYS,
   Invalid,
   MECHANIC_EDITS,
   MECHANIC_KEYS,
@@ -12,7 +13,7 @@ import {
   UPPER,
 } from './ticket.js';
 
-const KNOWN = new Set<string>([...UPPER, ...TEXT, ...REQUIRED, 'lines', 'deposits']);
+const KNOWN = new Set<string>([...UPPER, ...ADDRESS_KEYS, ...TEXT, ...REQUIRED, 'lines', 'deposits']);
 
 /** Python's repr() of a string, enough for an error message. */
 function repr(s: string): string {
