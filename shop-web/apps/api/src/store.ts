@@ -3,6 +3,7 @@
 // data jsonb. jsonb keeps no key order, so a ticket's field order is built here (complete), never read back.
 import {
   type Deposit,
+  ESTIMATE,
   Invalid,
   type Line,
   newTicket,
@@ -108,14 +109,15 @@ const SELECT = 'SELECT id, status, data FROM tickets';
 
 export class TicketStore {
   /**
-   * New waiting ticket from desk fields; throws Invalid. Its number is the shop's next (shop_counters), whose row
-   * stays locked until the transaction ends: one create at a time per shop, and a rolled-back one gives its
-   * number back, so the numbers run on with no gaps. Other shops' counters are other rows: never blocked.
+   * New ticket from desk fields, waiting or an estimate; throws Invalid. Its number is the shop's next
+   * (shop_counters), whose row stays locked until the transaction ends: one create at a time per shop, and a
+   * rolled-back one gives its number back, so the numbers run on with no gaps. Other shops' counters are other
+   * rows: never blocked.
    */
-  async create(q: Q, fields: Record<string, unknown>): Promise<Ticket> {
+  async create(q: Q, fields: Record<string, unknown>, status: 'waiting' | typeof ESTIMATE = 'waiting'): Promise<Ticket> {
     const { clean, errors } = normalize(fields, { create: true });
     if (Object.keys(errors).length) throw new Invalid(errors);
-    const t = newTicket(clean, nowIso());
+    const t = newTicket({ ...clean, status }, nowIso());
     const data = toData(t); // refused before a number is taken
     const next = (await q.one<{ id: number }>(
       `INSERT INTO shop_counters (shop_id, next_ticket) VALUES (${SHOP}, 2) ` +
@@ -147,11 +149,11 @@ export class TicketStore {
     return `${r.n}|${r.u ?? ''}|${r.v ?? 0}`;
   }
 
-  /** Newest first; no statuses (or an empty list, as in Python) = all but deleted ones (those only when asked). */
+  /** Newest first; no statuses (or an empty list, as in Python) = all but deleted ones and estimates (those only when asked). */
   async list(q: Q, statuses?: string[]): Promise<Ticket[]> {
     const rows = statuses?.length
       ? await q.rows<Row>(`${SELECT} WHERE status = ANY($1::text[]) ORDER BY id DESC`, [statuses])
-      : await q.rows<Row>(`${SELECT} WHERE status <> 'deleted' ORDER BY id DESC`);
+      : await q.rows<Row>(`${SELECT} WHERE status <> ALL($1::text[]) ORDER BY id DESC`, [['deleted', ESTIMATE]]);
     return rows.map(fromRow);
   }
 

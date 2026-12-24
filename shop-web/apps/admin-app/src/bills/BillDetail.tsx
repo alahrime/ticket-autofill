@@ -234,6 +234,11 @@ export function BillDetail({ billKey, onClose, onDeleted, focus = false }: Props
             <a href={`/admin#new-from=${bill.key}`}>New bill for this customer</a>
           </p>
           {bill.link && <p className="linked">{linkedHow(bill.link)}</p>}
+          {bill.own?.estimate && (
+            <p className="linked">
+              Previously estimate {bill.own.estimate.no}, {bill.own.estimate.date}
+            </p>
+          )}
           {bill.own && bill.own.revisions > 1 && (
             <p className="linked">
               Revised {(bill.own.revised_at ?? '').slice(0, 10)} by {bill.own.revised_by ?? ''}

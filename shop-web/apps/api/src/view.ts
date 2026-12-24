@@ -1,6 +1,7 @@
 // What a signed-in caller may see of a ticket (shop.py: as_json, sees, mine) and the guard that finds them.
 import type { Request, RequestHandler, Response } from 'express';
 import {
+  ADDRESS_KEYS,
   type Deposit,
   type Line,
   type Ticket,
@@ -64,6 +65,8 @@ export function asJson(t: Ticket, role: string): Json {
       vin_warning: vinWarning(t.vin),
     };
   }
+  // the address only when there is one (as stored); the desk's only
+  for (const k of ADDRESS_KEYS) if (t[k]) d[k] = t[k];
   return { ...d, totals: tot, vin_warning: vinWarning(t.vin) };
 }
 

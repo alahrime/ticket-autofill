@@ -40,10 +40,13 @@ import type {
   DeleteOwnBill200,
   Edit,
   Error,
+  EstimateList,
+  EstimatePrint,
   FirstNumber,
   FirstNumberIn,
   GetCatalogParams,
   GetOwnBillParams,
+  GetTaxReportParams,
   GoneResponse,
   Hint,
   JobRuleIn,
@@ -70,6 +73,7 @@ import type {
   SignInResponse,
   SuggestPrices200,
   SuggestPricesParams,
+  TaxReport,
   Ticket,
   TicketOwnBill,
   User,
@@ -2056,6 +2060,146 @@ export function useListInvoices<TData = Awaited<ReturnType<typeof listInvoices>>
 
 
 
+export type getTaxReportResponse200 = {
+  data: TaxReport
+  status: 200
+}
+
+export type getTaxReportResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type getTaxReportResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type getTaxReportResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type getTaxReportResponseSuccess = (getTaxReportResponse200) & {
+  headers: Headers;
+};
+export type getTaxReportResponseError = (getTaxReportResponse400 | getTaxReportResponse401 | getTaxReportResponse403) & {
+  headers: Headers;
+};
+
+export type getTaxReportResponse = (getTaxReportResponseSuccess | getTaxReportResponseError)
+
+export const getGetTaxReportUrl = (params: GetTaxReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/reports/tax?${stringifiedParams}` : `/api/reports/tax`
+}
+
+/**
+ * InvoMax's bills still in InvoMax, our own, and typed finals InvoMax's copy lacks, oldest first, in dollars.
+ * gross = parts + labor + supplies + tax; taxable + nontaxable = gross - tax. taxable is parts + supplies, or
+ * tax / rate where the tax charged shows part of the bill was not taxed.
+ * @summary Every bill dated in a range, for the Monthly Tax Gross Income report (admin)
+ */
+export const getTaxReport = async (params: GetTaxReportParams, options?: Parameters<typeof shopFetch>[1]): Promise<getTaxReportResponse> => {
+
+  return shopFetch<getTaxReportResponse>(getGetTaxReportUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTaxReportQueryKey = (params?: GetTaxReportParams,) => {
+    return [
+    `/api/reports/tax`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetTaxReportQueryOptions = <TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTaxReportQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaxReport>>> = ({ signal }) => getTaxReport(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTaxReportQueryResult = NonNullable<Awaited<ReturnType<typeof getTaxReport>>>
+export type GetTaxReportQueryError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>
+
+
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaxReport>>,
+          TError,
+          Awaited<ReturnType<typeof getTaxReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaxReport>>,
+          TError,
+          Awaited<ReturnType<typeof getTaxReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Every bill dated in a range, for the Monthly Tax Gross Income report (admin)
+ */
+
+export function useGetTaxReport<TData = Awaited<ReturnType<typeof getTaxReport>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>>(
+ params: GetTaxReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaxReport>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTaxReportQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export type getInvoiceResponse200 = {
   data: Bill
   status: 200
@@ -3605,6 +3749,274 @@ export function useGetOwnBillOfTicket<TData = Awaited<ReturnType<typeof getOwnBi
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetOwnBillOfTicketQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type listEstimatesResponse200 = {
+  data: EstimateList
+  status: 200
+}
+
+export type listEstimatesResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type listEstimatesResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type listEstimatesResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type listEstimatesResponseSuccess = (listEstimatesResponse200) & {
+  headers: Headers;
+};
+export type listEstimatesResponseError = (listEstimatesResponse401 | listEstimatesResponse403 | listEstimatesResponse404) & {
+  headers: Headers;
+};
+
+export type listEstimatesResponse = (listEstimatesResponseSuccess | listEstimatesResponseError)
+
+export const getListEstimatesUrl = () => {
+
+
+
+
+  return `/api/estimates`
+}
+
+/**
+ * An estimate is a ticket the customer has not agreed to: no board, search or report has it.
+ * POST /api/tickets with `estimate` makes one; POST /api/tickets/{id}/bill makes it a bill.
+ * @summary The open estimates, newest first (admin)
+ */
+export const listEstimates = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listEstimatesResponse> => {
+
+  return shopFetch<listEstimatesResponse>(getListEstimatesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListEstimatesQueryKey = () => {
+    return [
+    `/api/estimates`
+    ] as const;
+    }
+
+
+export const getListEstimatesQueryOptions = <TData = Awaited<ReturnType<typeof listEstimates>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListEstimatesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listEstimates>>> = ({ signal }) => listEstimates({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListEstimatesQueryResult = NonNullable<Awaited<ReturnType<typeof listEstimates>>>
+export type ListEstimatesQueryError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>
+
+
+export function useListEstimates<TData = Awaited<ReturnType<typeof listEstimates>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listEstimates>>,
+          TError,
+          Awaited<ReturnType<typeof listEstimates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListEstimates<TData = Awaited<ReturnType<typeof listEstimates>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listEstimates>>,
+          TError,
+          Awaited<ReturnType<typeof listEstimates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListEstimates<TData = Awaited<ReturnType<typeof listEstimates>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The open estimates, newest first (admin)
+ */
+
+export function useListEstimates<TData = Awaited<ReturnType<typeof listEstimates>>, TError = ErrorType<SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEstimates>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListEstimatesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type getEstimateResponse200 = {
+  data: EstimatePrint
+  status: 200
+}
+
+export type getEstimateResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type getEstimateResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type getEstimateResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type getEstimateResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type getEstimateResponseSuccess = (getEstimateResponse200) & {
+  headers: Headers;
+};
+export type getEstimateResponseError = (getEstimateResponse400 | getEstimateResponse401 | getEstimateResponse403 | getEstimateResponse404) & {
+  headers: Headers;
+};
+
+export type getEstimateResponse = (getEstimateResponseSuccess | getEstimateResponseError)
+
+export const getGetEstimateUrl = (id: number,) => {
+
+
+
+
+  return `/api/estimates/${id}`
+}
+
+/**
+ * 404 once it is billed or deleted; 400 when its lines can't be priced.
+ * @summary One open estimate, as it prints (admin)
+ */
+export const getEstimate = async (id: number, options?: Parameters<typeof shopFetch>[1]): Promise<getEstimateResponse> => {
+
+  return shopFetch<getEstimateResponse>(getGetEstimateUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetEstimateQueryKey = (id: number,) => {
+    return [
+    `/api/estimates/${id}`
+    ] as const;
+    }
+
+
+export const getGetEstimateQueryOptions = <TData = Awaited<ReturnType<typeof getEstimate>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>>(id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetEstimateQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getEstimate>>> = ({ signal }) => getEstimate(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetEstimateQueryResult = NonNullable<Awaited<ReturnType<typeof getEstimate>>>
+export type GetEstimateQueryError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>
+
+
+export function useGetEstimate<TData = Awaited<ReturnType<typeof getEstimate>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ id: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEstimate>>,
+          TError,
+          Awaited<ReturnType<typeof getEstimate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetEstimate<TData = Awaited<ReturnType<typeof getEstimate>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEstimate>>,
+          TError,
+          Awaited<ReturnType<typeof getEstimate>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetEstimate<TData = Awaited<ReturnType<typeof getEstimate>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary One open estimate, as it prints (admin)
+ */
+
+export function useGetEstimate<TData = Awaited<ReturnType<typeof getEstimate>>, TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEstimate>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetEstimateQueryOptions(id,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

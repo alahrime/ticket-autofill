@@ -4,12 +4,10 @@
 /**
  * The most printed lines per page (a one-line row is one line; a wrapped description takes more). Labor line N
  * and parts line N share a row, so a page counts rows by the taller side. A bill's own budget can be lower: see
- * pageBudget. 14: what fits beside the shop's own header (its name estimated on 2 lines, as iOS Safari printed it)
- * and the bottom block in the 8.8in left below the sheet's top inset (PAGE_IN, INSET_IN). It was 20 while a sheet
- * could take Chrome's 9.7in; 20 lines measured 9.49in tall in Chromium at the 7.2in width, past what an iPhone can
- * print on one sheet.
+ * pageBudget. 15: what fits, at full size, beside the shop's own header and the bottom block on the 8.9in sheet
+ * (PAGE_IN). A bill with a few more prints its lines smaller instead of taking a second sheet: see fitScale.
  */
-export const ROWS_PER_PAGE = 14;
+export const ROWS_PER_PAGE = 15;
 
 /**
  * The text width of each side's description cell (print.css: on the 7.2in sheet the labor cell is what the fixed
@@ -22,23 +20,22 @@ export const PARTS_DESC_IN = 1.77;
 /**
  * The tallest a sheet may be, its top inset included: iOS Safari ignores @page's margins and keeps about 0.6in at
  * the top and 1.1in at the foot for its own footer (measured on the owner's iPhone print preview), leaving about
- * 9.3in; 9.2in fits inside that. In Chrome (@page margin 0, print.css) it leaves 1.8in free at the foot of the
- * 11in page, so a printer that can't print near the bottom edge fits it too. On paper every sheet is at least 8.9in
- * tall (print.css .sheet min-height, 0.3in under this, slack for the iPhone): its lines box stretches over what the
- * lines leave, the bottom block at its foot; a full page's lines can make it up to this tall.
+ * 9.3in. 8.9in leaves 0.4in of slack there, and is what every sheet already takes (print.css .sheet min-height:
+ * the lines box stretches over what the lines leave, the bottom block at its foot), so a full page is no taller
+ * than a short one.
  */
-export const PAGE_IN = 9.2;
+export const PAGE_IN = 8.9;
 /**
  * The white space at the top of every sheet (print.css: .sheet's padding-top on paper). @page's margin is 0, so
  * Chrome prints no header or footer of its own (the page's title, its URL); the sheet keeps its own margin instead.
- * What is left below it (8.8in) is shared by the header, the column headings, the rows (0.2in a line) and, on the
+ * What is left below it (8.5in) is shared by the header, the column headings, the rows (0.2in a line) and, on the
  * last page, the bottom block (approval, signature, fine print and totals). The header is estimated from its text:
  * each piece's width is summed from rough per-letter widths (W and M widest), so long or wide values add lines and
  * take rows from the page, never the other way round.
  */
 export const INSET_IN = 0.4;
 export const ROW_IN = 0.2;
-export const BOTTOM_IN = 3.05; // measured 3.03in in Chromium on the 7.2in sheet, with any amounts (the totals' track is fixed: print.css); 2.76in since the approval column was widened, kept as cautious as it was
+export const BOTTOM_IN = 2.85; // measured 2.76in in Chromium on the 7.2in sheet, with any amounts (the totals' track is fixed: print.css), and a little over
 export const MIN_ROWS = 3;
 
 /**
@@ -120,33 +117,43 @@ function em(c: string, capEm: number): number {
   return capEm;
 }
 
-/** Lines `text` takes in a box `widthIn` wide (at least 1). */
-export function estLines(text: string, widthIn: number, font: Font): number {
+const estPt = (text: string, font: Font): number => {
   let pt = 0;
   for (const c of text) pt += em(c, font.capEm) * font.pt + font.spacingPt;
-  return Math.max(1, Math.ceil((pt * 1.05) / (widthIn * 72)));
+  return pt;
+};
+
+/** Lines `text` takes in a box `widthIn` wide (at least 1). */
+export function estLines(text: string, widthIn: number, font: Font): number {
+  return Math.max(1, Math.ceil((estPt(text, font) * 1.05) / (widthIn * 72)));
 }
+
+/**
+ * Whether the shop's name fits its column on one line. BillPrint then keeps it from wrapping (print.css .one-line),
+ * so a phone whose letters are a hair wider can't give it a second line this didn't count.
+ */
+export const titleFits = (title: string): boolean => estPt(title, TITLE) <= TEXT_COL_IN * 72;
 
 /** The header's text, as printed: the address on one line, the contact line, and the values of the info box. */
 export type HeaderText = {
   addressLine: string;
   contactLine: string;
-  /** Name, phone. */
+  /** Name, phone, then the address's lines (none when the bill has no address). */
   customer: string[];
   /** Year / Make / Model, then License, Technician (the `mechanic` field; left column), then Odometer, VIN (right column). */
   vehicle: string[];
 };
 
 /**
- * The rows left on a page beside this header printed at `scale` (and the bottom block), unclamped: below MIN_ROWS
- * means the header is too tall at that size. A zoomed header lays its text out in boxes 1/scale as wide (fewer
- * lines), then everything is `scale` as tall.
+ * The height (inches) left for lines on a page beside this header printed at `scale` (and the bottom block);
+ * negative when they don't fit. A zoomed header lays its text out in boxes 1/scale as wide (fewer lines), then
+ * everything is `scale` as tall.
  */
-export function rowsLeft(title: string, h: HeaderText, scale = 1): number {
+export function linesRoom(title: string, h: HeaderText, scale = 1): number {
   const lines = (text: string, widthIn: number, font: Font): number =>
     estLines(text, widthIn / scale, font);
   const text =
-    lines(title, TEXT_COL_IN, TITLE) * TITLE_LINE_IN +
+    (titleFits(title) ? 1 : lines(title, TEXT_COL_IN, TITLE)) * TITLE_LINE_IN +
     (lines(h.addressLine, TEXT_COL_IN, ADDRESS) +
       lines(h.contactLine, TEXT_COL_IN, CONTACT)) *
       SMALL_LINE_IN +
@@ -165,7 +172,31 @@ export function rowsLeft(title: string, h: HeaderText, scale = 1): number {
         INFO_EXTRA_IN +
         BAR_IN) +
     FIXED_IN;
-  return Math.floor((PAGE_IN - INSET_IN - head - BOTTOM_IN) / ROW_IN);
+  return PAGE_IN - INSET_IN - head - BOTTOM_IN;
+}
+
+/** The full-size rows that fit linesRoom, unclamped: below MIN_ROWS means the header is too tall at that size. */
+export const rowsLeft = (title: string, h: HeaderText, scale = 1): number =>
+  Math.floor(linesRoom(title, h, scale) / ROW_IN + 1e-9);
+
+/** The smallest the lines may print: two thirds of 9pt, 6pt. Smaller is too hard to read. */
+export const MIN_LINE_SCALE = 2 / 3;
+
+/**
+ * The size the lines print at so the whole bill is one page: the largest from 1 down to MIN_LINE_SCALE whose lines
+ * fit `roomIn` inches, or null when even the smallest doesn't. `linesAt(k)`: the printed lines at size k (smaller
+ * text wraps less, so fewer).
+ */
+export function fitScale(
+  roomIn: number,
+  linesAt: (k: number) => number,
+): number | null {
+  const STEPS = 20;
+  for (let i = 0; i <= STEPS; i++) {
+    const k = 1 - (i * (1 - MIN_LINE_SCALE)) / STEPS;
+    if (linesAt(k) * ROW_IN * k <= roomIn + 1e-9) return k;
+  }
+  return null;
 }
 
 /** The size this bill's header prints at: the first of HEAD_SCALES that leaves MIN_ROWS rows (else the smallest). */

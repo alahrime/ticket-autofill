@@ -9,6 +9,7 @@ import {
 } from 'express';
 import {
   edit,
+  ESTIMATE,
   Invalid,
   markDeleted,
   move,
@@ -243,6 +244,7 @@ export function ticketRoutes(): Router {
     const choices = await technicianChoices(q, accounts, config.technicianNames);
     const s = asSession(user);
     const body = req.body as Body;
+    const estimate = s.role === 'admin' && body['estimate'] === true;
     let d: Body;
     if (s.role === 'mechanic') {
       // waiting and unassigned: every other key (mechanic, status, lines, deposits...) is dropped
@@ -252,6 +254,7 @@ export function ticketRoutes(): Router {
     } else {
       d = { ...body };
       delete d['token'];
+      if (estimate) delete d['deposits']; // money is taken once the customer agrees
       if (
         d['mechanic'] === undefined ||
         d['mechanic'] === null ||
@@ -273,7 +276,7 @@ export function ticketRoutes(): Router {
     // deleted one stays deleted (the desk's: 200; the mechanic's: 410), never made again
     if (t && unreachable(res, s, t, 'not found')) return;
     if (!t) {
-      const fresh = await store.create(q, d);
+      const fresh = await store.create(q, d, estimate ? ESTIMATE : 'waiting');
       t = fresh;
       // remembered only once kept: a rolled-back create's id is given out again, and must not answer this token
       if (key !== null)

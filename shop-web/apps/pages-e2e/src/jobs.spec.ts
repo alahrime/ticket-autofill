@@ -18,10 +18,7 @@ async function linesPercent(page: Page): Promise<number> {
 test('Job mapping: accept 2 proposed groups, coverage goes up, no axe violations', async ({ page }) => {
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/admin');
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('link', { name: 'Job mapping' }).click();
-  await expect(page).toHaveURL(/\/jobs$/);
+  await page.goto('/jobs'); // no longer in the menu (owner, 2026-12-21): by its address
   await expect(page.getByRole('heading', { level: 1, name: 'Job mapping' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Back to board' })).toHaveAttribute('href', '/admin');
 

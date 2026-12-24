@@ -53,6 +53,15 @@ export function billRoutes(): Router {
     );
   }));
 
+  r.get('/api/reports/tax', admin, validRequest, shopRoute('admin', async ({ q }, req, res) => {
+    const url = req.originalUrl;
+    const from = day(first(url, 'from') ?? '', 'from');
+    const to = day(first(url, 'to') ?? '', 'to');
+    if (from > to) throw new BadInput('from must be on or before to');
+    const deps = depsOf(req);
+    res.json({ shop: deps.config.shopInfo.name, ...(await deps.history.taxReport(q, from, to)) });
+  }));
+
   r.get('/api/invoices/:key', admin, validKey, shopRoute('admin', async ({ q }, req, res) => {
     const b = await depsOf(req).history.bill(q, String(req.params['key']));
     if (!b) throw new NotFound('no such bill');

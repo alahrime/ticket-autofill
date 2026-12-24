@@ -10,4 +10,6 @@ export type BillSnapshotCustomer = {
   first: string;
   last: string;
   phone: string;
+  /** As printed, a line each; absent when there is none. */
+  address?: string[];
 };

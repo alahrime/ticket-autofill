@@ -5,6 +5,7 @@ import { type Line, normalPlate, phoneDigits, type Ticket, totals } from '@shop/
 import type { BillSnapshot, OwnBill, OwnBills } from '../billing/ownbills';
 import type { Q } from '../pg/db';
 import type { TicketStore } from '../store';
+import { type TaxReport, taxReport } from './taxreport';
 
 export const PER_PAGE = 50;
 
@@ -56,6 +57,8 @@ export type Bill = {
     revised_at: string | null;
     revised_by: string | null;
     history: { revision: number; at: string; by: string }[];
+    /** The estimate it was made from; else null. */
+    estimate: { no: string; date: string } | null;
   } | null;
 };
 
@@ -86,6 +89,7 @@ type ImInvoice = {
   last: string;
   phone: string;
   plate: string;
+  address: string;
   parts: number;
   labor: number;
   supplies: number;
@@ -112,7 +116,7 @@ const digits = (col: string): string => `regexp_replace(${col}, '[^0-9]', '', 'g
 const plateNorm = (col: string): string => `regexp_replace(upper(${col}), '[^A-Z0-9]', '', 'g')`;
 
 // Filled tickets as columns (data->>: a JSON number comes back as its text, a missing or null field as '').
-const TICKETS = `SELECT id,
+export const TICKETS = `SELECT id,
     coalesce(data->>'first', '') AS first,
     coalesce(data->>'last', '') AS last,
     coalesce(data->>'phone', '') AS phone,
@@ -239,7 +243,22 @@ function bind(sql: string, args: Record<string, string>): [string, string[]] {
 }
 
 /** What a new ticket for a past bill's customer starts with. */
-export type NewTicketFields = { first: string; last: string; phone: string; plate: string; year: string; make: string; model: string };
+export type NewTicketFields = {
+  first: string; last: string; phone: string; street: string; city: string; state: string; zip: string;
+  plate: string; year: string; make: string; model: string;
+};
+
+/**
+ * InvoMax's address text ("1 TEST ST, TESTVILLE, VA 22000") in our boxes; a street alone stays a street. Anything
+ * else is left blank ("ARLINGTON VA.22201, ," is InvoMax's default, not an address).
+ */
+export function splitAddress(text: string): Pick<NewTicketFields, 'street' | 'city' | 'state' | 'zip'> {
+  const none = { street: '', city: '', state: '', zip: '' };
+  const t = text.toUpperCase().replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
+  const m = /^(.*\d.*), ([A-Z .'-]+), ([A-Z]{2})\.? (\d{5}(?:-\d{4})?)$/.exec(t);
+  if (m) return { street: m[1] as string, city: m[2] as string, state: m[3] as string, zip: m[4] as string };
+  return /^\d[^,]*$/.test(t) ? { ...none, street: t } : none;
+}
 
 /**
  * InvoMax's vehicle text ("2015 HONDA CIVIC EX", "98 FORD F150") as year, make and model: a 2-digit year is this
@@ -314,10 +333,15 @@ export class History {
     return { phone: digits, vehicles: [...byVehicle.values()] };
   }
 
+  /** Every bill dated from..to (YYYY-MM-DD, both days in), for the Monthly Tax Gross Income report. */
+  taxReport(q: Q, from: string, to: string): Promise<TaxReport> {
+    return taxReport(q, TICKETS, from, to);
+  }
+
   private async invoice(q: Q, no: string): Promise<ImInvoice | null> {
     return (
       (await q.one<ImInvoice>(
-        `SELECT invoice_no, "date" AS date, name, "first" AS first, "last" AS last, phone, plate, parts, labor, supplies,
+        `SELECT invoice_no, "date" AS date, name, "first" AS first, "last" AS last, phone, plate, address, parts, labor, supplies,
            discount, deposit, tax, total, balance, gone_at FROM legacy_invoices WHERE invoice_no = $1`,
         [no],
       )) ?? null
@@ -418,9 +442,10 @@ export class History {
           revised_at: newest?.at ?? null,
           revised_by: newest?.by ?? null,
           history: ours.revisions,
+          estimate: ours.bill.estimate ?? null,
         }
       : isOurs && fin
-        ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [] }
+        ? { invoice_no: fin.invoice_no ?? '', revisions: 0, revised_at: null, revised_by: null, history: [], estimate: null }
         : null;
     return { key: inv ? imKey(inv.invoice_no) : `t${ticket?.id ?? ''}`, customer, before, after, link, difference, own };
   }
@@ -446,7 +471,8 @@ export class History {
     } else return null;
     if (ticket) {
       const { first, last, phone, plate, year, make, model } = ticket;
-      return { first, last, phone, plate, year, make, model };
+      const { street = '', city = '', state = '', zip = '' } = ticket;
+      return { first, last, phone, street, city, state, zip, plate, year, make, model };
     }
     const i = inv as ImInvoice;
     const named = (i.first + i.last).trim() !== '';
@@ -454,6 +480,7 @@ export class History {
       first: named ? i.first.trim() : '',
       last: named ? i.last.trim() : i.name.trim(), // no first or last kept: the whole name, to fix by hand
       phone: i.phone,
+      ...splitAddress(i.address),
       plate: i.plate.trim(),
       ...splitVehicle(await this.firstVehicle(q, i.invoice_no)),
     };

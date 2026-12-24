@@ -122,6 +122,33 @@ test('Add labor and Add part open an entry box with only its own boxes; Add to b
   await expect(rows(page).nth(1).locator('.kind')).toHaveText('PART');
 });
 
+test('Oil Change adds its three lines, the labor charge blank and asked for before anything is saved', async ({ page }) => {
+  const t = await openTicket(page, { lines: [{ desc: 'WIPERS', price: 10 }] });
+  await page.getByRole('button', { name: 'Oil Change' }).click();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(rows(page).nth(1).locator('.l')).toBeFocused();
+  await expect(rows(page).nth(1).locator('.l')).toHaveValue('');
+  await expect(page.locator('#tParts')).toHaveText('$94.94'); // 10 + 19.99 + 5 x 12.99
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.ferr[data-for="lines"]')).toHaveText('Line 2: type the labor charge.');
+  expect((await stored(page, t.id)).lines).toHaveLength(1);
+  await rows(page).nth(1).locator('.l').fill('45');
+  await rows(page).nth(3).locator('.q').fill('6'); // a bigger engine
+  if (process.env['LOOK']) await page.locator('#tLines').screenshot({ path: process.env['LOOK'] + '/oil.png' });
+  if (process.env['LOOK']) await page.screenshot({ path: process.env['LOOK'] + '/oilpage.png', fullPage: true });
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#saved')).toHaveText('Saved.');
+  expect((await stored(page, t.id)).lines.map((l) => [l['desc'], l['qty'], l['price'], l['labor']])).toEqual([
+    ['WIPERS', 1, 10, null],
+    ['OIL CHANGE', 1, null, 45],
+    ['OIL FILTER', 1, 19.99, null],
+    ['FULLY SYNTHETIC OIL', 6, 12.99, null],
+  ]);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
 test('adding a part then a labor leaves exactly 2 rows and no entry box open', async ({ page }) => {
   const t = await openTicket(page);
   await addLine(page, 'part', 'TEST PADS', '12.50', '2');
@@ -469,7 +496,7 @@ test('Update suggested prices on a Labor row: stale after a make change, refresh
   await link.click();
   await expect(last(page).locator('.l')).toHaveValue('95.00');
   expect(seen).toHaveLength(2);
-  expect(seen[1].searchParams.get('make')).toBe('Honda');
+  expect(seen[1].searchParams.get('make')).toBe('HONDA');
   expect(seen[1].searchParams.get('qty')).toBe('1');
   await expect(link).toHaveCount(0);
   await expect(page.locator('#tLabor')).toHaveText('$95.00');
@@ -558,6 +585,11 @@ test('a line still in the entry box stops Approve & print and Add deposit until 
   expect((await stored(page, t.id)).version).toBe(before.version);
 
   await entry(page).getByRole('button', { name: 'Add to bill' }).click();
+  // the deposit typed above was never added: it stops Approve & print too, rather than being lost
+  await page.getByRole('button', { name: 'Approve & print', exact: true }).click();
+  await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+  expect(posts).toBe(0);
+  await page.locator('#d-amount').fill('');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(async () => (await stored(page, t.id)).lines.map((l) => [l['desc'], l['labor']])).toEqual([
     ['TEST PADS', null],
@@ -596,5 +628,10 @@ test('a line still in the entry box stops Send back', async ({ page }) => {
   await page.getByRole('button', { name: 'Send back' }).click();
   await expect(entry(page).locator('.ferr')).toHaveText('Add this line to the bill, or Cancel it, first.');
   expect(asked).toBe(0); // not even the note's question
+  await entry(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('#d-amount').fill('10'); // a deposit typed, not added
+  await page.getByRole('button', { name: 'Send back' }).click();
+  await expect(page.locator('#tErr')).toHaveText('Press Add deposit first, or clear the deposit boxes.');
+  expect(asked).toBe(0);
   expect((await stored(page, made.id)).status).toBe('review');
 });

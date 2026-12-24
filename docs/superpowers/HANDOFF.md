@@ -1,6 +1,41 @@
 # Handoff — ticket-autofill
 
-**Updated:** 2026-12-01. **Resume here: "Own billing — where it stands" just below.** This PC (Windows 10, user `Owner`) **is the shop PC**: InvoMax runs here with real customers. Live today: still `shop.py`; the switch to the TS server (checklist step 5) is the owner's call. Older notes follow further down.
+**Updated:** 2026-12-21. **Resume here: the section just below.** This PC (Windows 10, user `Owner`) **is the shop PC**, with real customers. The TypeScript server in `shop-web` is live on 127.0.0.1:8081 through the Cloudflare tunnel, and prints the shop's own bills.
+
+**State (2026-12-21):** everything on `main` is live. Two older branches were never merged; ask the owner before picking either up, and expect them to be behind `main`: `sales-report` (1 commit, 2026-12-01: a printable monthly Sales report, totals only; replaced by the tax report below) and `line-cleanup` (9 commits, 2026-11-29: spelling fixes and bulk approval on Job mapping). Their worktrees are in `.claude/worktrees/`.
+
+**Before you change anything:**
+- **Work in a git worktree, never in this folder:** the live shop reads `web/` fresh from here, so saving `web/admin.html` changes the shop at once. In the worktree: `npm ci` in `shop-web`, then `NX_DAEMON=false npx nx run-many -t test lint typecheck`, `npx nx run-many -t build -p api admin-app`, and `npx playwright test` in `apps/pages-e2e` (port 18081, so one run at a time).
+- **Go live only on the owner's yes:** fast-forward merge into `main`, build `api admin-app` here, `start-shop.bat`, check a 401 on `/api/own-bills/deleted` locally and through the tunnel. Phones and the desk drop for a few seconds; open desk pages need a reload.
+- `tickets.db` holds real customers: open it read-only, and keep customer details out of git.
+
+## Estimates — LIVE (2026-12-21)
+- **Branch** `estimates` (worktree `.claude/worktrees/estimates`). Design: `docs/superpowers/specs/2026-12-21-estimates-design.md`; plan beside it in `plans/`.
+- **Live:** merged into `main` (e655054), built, `start-shop.bat` at 19:17 (owner's yes); 401 locally and through the tunnel, `/estimates` sends a signed-out visitor to `/admin`, 1 cloudflared. Pushed. The form opening at once, and Edit in Saved estimates (0ed3e08): live at 19:30, same checks. No signed-in check on the live server.
+- **What it is:** a ticket with status `estimate`: no move reaches or leaves it, phones never see it, and Bill history and the tax report read only filled tickets. Its number is `E-<ticket id>`.
+- **Where:** "+ Estimate" in both headers opens the blank form at once (owner's wish): the desk's, `/admin#new-estimate`, `/admin#estimate=<id>`. "Saved estimates" (on that form and in the menu) -> `/estimates` (`Estimates.tsx`, GET `/api/estimates`); paper at `/estimates/<id>/print` (`EstimatePrint` in BillPrint.tsx), saying "This is an estimate" (owner's wording).
+- **A yes:** Customer approved (`S.approving`) -> technician, more lines, deposits (staged) -> Approve & print -> `OwnBills.approve`. It sets `estimated` on the ticket, which puts "Previously estimate E-…" on the bill, its reprints and fixes, and in Bill history.
+- **Same branch, later (owner's wishes):** ticket, estimate and Fix bill text boxes type in capitals (`CAPS`); Job mapping is out of the menu (the page stays at `/jobs`); an Oil Change button adds three lines (`OIL_CHANGE` in admin.html holds its prices), the labor charge blank. Live at 19:55 (9cd6f8d), same checks; not pushed yet.
+- **Owner's call:** a yes goes straight to a bill, not to the board, so it counts in the month it is billed.
+- **Not confirmed:** printed on paper or from an iPhone.
+
+## Monthly Tax Gross Income report, customer address — LIVE (2026-12-21)
+- **Design:** `docs/superpowers/specs/2026-12-21-tax-report-address-design.md`. Replaces the unmerged `sales-report` branch.
+- **Report:** `/tax-report` (header button on the desk and the admin app) -> GET `/api/reports/tax?from&to` (`history/taxreport.ts`): one row per bill; the page adds them up (`reports/taxTotals.ts`).
+- **Checked on a copy of the real data:** November 2026 gives InvoMax's Sales Journal figures (125 bills, net 62,013.33, tax 1,836.97, parts 29,251.68, labor 31,128.97, supplies 1,632.68). Taxable is worked back from the tax on the few bills partly untaxed: 8003038 reads 1,066.00, InvoMax 1,065.94.
+- **Printed version (owner's call, 2026-12-21):** totals (and month subtotals) only, black and white, one page; the colours, the shares bar and the list of bills are for the screen.
+- **InvoMax was still used in December:** 12 bills, 11 of them with a number one of our bills has. Three look billed in both (8003200/8003198, 8003211/8003250, 8003219/8003278): flagged on the page, left out only when ticked. The choice lives in the URL, so it is not remembered.
+- **Live:** merged into `main` (3b5f7bd), built, `start-shop.bat` at 18:34; 401 locally and through the tunnel, 1 cloudflared. Not pushed. Not printed on paper, and no signed-in check on the live server. Previous version: 1278955.
+- **Address:** optional `street`, `city`, `state`, `zip` on the desk ticket; `customer.address` lines in the bill snapshot; phones never get it.
+
+## One-page bills, deposits sooner, storage $135 — LIVE (2026-12-21)
+- **Commit** 834edf8. Design and plan: `docs/superpowers/specs/2026-12-21-one-page-deposits-design.md`.
+- **Print:** a sheet stays 8.9in; 15 full-size lines beside the shop's header (was 13), then only the lines shrink, 9pt to 6pt (about 22 lines), before a second sheet. A bill of 2+ sheets waits for "Print anyway". Checked in Chromium with iPhone margins, not on a real iPhone.
+- **Deposits:** on a new ticket and in Fix bill they wait in `S.staged` and go with Save ticket / Save & reprint; a typed, unadded one stops saving a new ticket, sending and billing.
+- **Storage fee:** $135.00 in `billText.ts`; reprints of older bills show it too.
+- **Live:** merged into `main`, built, `start-shop.bat` at 18:01; 401 locally and through the tunnel, 1 cloudflared. Pushed. The owner said it looks good.
+- **Not confirmed:** a real iPhone print. If one spills onto a second page or is cut off, get a photo; the knobs are `PAGE_IN` and `BOTTOM_IN` in `paginate.ts`.
+- **How the fit works:** `layoutOf` (BillPrint.tsx) -> `fitScale` (paginate.ts) sets `--k` on `.lines-box`. All 125 stored bill versions fit one page at full size; 8003250 (13 lines, 15 after its fix) was the one that spilled.
 
 ## Capitals, Add as labor, InvoMax-style ticket fields, Bill history date sort — LIVE (2026-12-01)
 - **Capitals:** `cleanLine` (libs/domain clean.ts) uppercases a line's desc and note; desk (`input.d, input.n`) and phone (`#ldesc`, `#lnote`) uppercase as you type. Old lowercase lines turn to capitals on their next save; printed bills are unchanged.
@@ -29,7 +64,7 @@
 ## UI fixes: entry box, Technician, dark theme, print bottom — LIVE (2026-12-01)
 - **Desk lines:** "Add part"/"Add labor" open one entry box; "Add to bill" or Enter appends the line and closes it (no new empty line). A typed but unadded entry blocks save, send, bill, approve & print, fix-save, mark filled and deposits (`entryInTheWay()` in web/admin.html).
 - **Wording:** "mechanic" is "Technician" everywhere the owner sees.
-- **Names-only technicians:** `technicianNames` in the git-ignored `shop-settings.json` (now Edgar, Abdella), merged after accounts in GET /api/mechanics. Read at startup: restart with `start-shop.bat` after a change.
+- **Names-only technicians:** `technicianNames` in the git-ignored `shop-settings.json` (now Edgar, Abdella, Ahmed), merged after accounts in GET /api/mechanics. Read at startup: restart with `start-shop.bat` after a change.
 - **Dark theme:** admin, tech, sign-in pages and admin-app; the printed bill stays light (`:not(.bill-print *)`).
 - **Print:** approval box heading on one line; the bottom block is pinned to the foot of each 8.9in sheet; 14 lines per sheet.
 - **Live:** main 6ab5e0b + this note, built, `start-shop.bat`; 401 locally and through the tunnel, 1 cloudflared.

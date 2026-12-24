@@ -5,16 +5,20 @@
 // note in own_bill_deletions (insert-only), so its number is never issued again. Each shop numbers from its own
 // own_bill_counter row, locked (FOR UPDATE) while a bill is numbered. Money is integer cents here.
 import {
+  addressLines,
   billAmounts,
   type BillAmounts,
   billRows,
   type Deposit,
   edit,
+  ESTIMATE,
+  estimateNo,
   type LaborRow,
   type Line,
   normalize,
   nowIso,
   type PartRow,
+  phoneDigits,
   Refused,
   squash,
   Stale,
@@ -35,13 +39,28 @@ export type BillSnapshot = {
   date: string;
   /** HH:MM, 24 h, local: when it was first approved. */
   time: string;
-  customer: { first: string; last: string; phone: string };
+  /** `address`: its printed lines; absent when the ticket has none. */
+  customer: { first: string; last: string; phone: string; address?: string[] };
   vehicle: { year: string; make: string; model: string; plate: string; vin: string; odometer: string };
   mechanic: string;
   labor: LaborRow[];
   parts: PartRow[];
   amounts: BillAmounts;
   shop: Config['shopInfo'];
+  /** The estimate it was made from: its number and the day it was made; absent when there was none. */
+  estimate?: { no: string; date: string };
+};
+
+/** An open estimate in the list (cents; null when its lines can't be added up). */
+export type EstimateRow = {
+  id: number;
+  no: string;
+  date: string;
+  name: string;
+  phone: string;
+  vehicle: string;
+  plate: string;
+  total: number | null;
 };
 
 export type BillRevision = { revision: number; at: string; by: string };
@@ -95,19 +114,20 @@ const isCents = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
  * hold lists, every line and deposit must pass the ticket rules again, and every amount must be whole cents, 0 or
  * more. Anything else is BadInput: the desk fixes the ticket first. `d` is the stored data column (jsonb, as
  * read); `sent`: what a fix replaced with a list the ticket rules checked (its raw value no longer counts).
+ * `estimate`: only to be priced, so it may have no technician and no lines yet.
  */
 function billable(
   t: Ticket,
   d: unknown,
-  sent: { lines?: boolean; deposits?: boolean } = {},
+  sent: { lines?: boolean; deposits?: boolean; estimate?: boolean } = {},
 ): { lines: Line[]; deposits: Deposit[]; amounts: BillAmounts } {
   const o = d !== null && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null;
   if (!o) throw new BadInput("the ticket's data is damaged: fix it before billing");
   if (!sent.lines && !Array.isArray(o['lines'])) throw new BadInput("the ticket's lines are damaged: fix them before billing");
   if (!sent.deposits && o['deposits'] !== undefined && !Array.isArray(o['deposits']))
     throw new BadInput("the ticket's deposits are damaged: fix them before billing");
-  if (!squash(t.mechanic)) throw new BadInput('pick the technician before billing');
-  if (!t.lines.length) throw new BadInput('add at least one line before billing');
+  if (!sent.estimate && !squash(t.mechanic)) throw new BadInput('pick the technician before billing');
+  if (!sent.estimate && !t.lines.length) throw new BadInput('add at least one line before billing');
   const { clean, errors } = normalize(
     { lines: t.lines, deposits: t.deposits },
     { kept: new Set(t.deposits.map((x) => x.id)) }, // stored deposits keep their dates
@@ -229,18 +249,20 @@ export class OwnBills {
     amounts: BillAmounts,
   ): BillSnapshot {
     const rows = billRows(lines);
+    const address = addressLines(t);
     return {
       invoice_no: no,
       revision,
       date: when.date,
       time: when.time,
-      customer: { first: t.first, last: t.last, phone: t.phone },
+      customer: { first: t.first, last: t.last, phone: t.phone, ...(address.length ? { address } : {}) },
       vehicle: { year: t.year, make: t.make, model: t.model, plate: t.plate, vin: t.vin, odometer: t.odometer },
       mechanic: t.mechanic,
       labor: rows.labor,
       parts: rows.parts,
       amounts,
       shop: { ...shop, address: [...shop.address] },
+      ...(t.estimated ? { estimate: { no: estimateNo(t.id), date: t.estimated } } : {}),
     };
   }
 
@@ -255,8 +277,8 @@ export class OwnBills {
    * The stored ticket and its data column as stored, the row locked (FOR UPDATE) until the transaction ends: no
    * save gets in between. NotFound if missing.
    */
-  private async ticketRow(q: Q, id: number): Promise<{ t: Ticket; raw: unknown }> {
-    const row = await q.one<{ data: unknown }>('SELECT data FROM tickets WHERE id = $1 FOR UPDATE', [id]);
+  private async ticketRow(q: Q, id: number, lock = true): Promise<{ t: Ticket; raw: unknown }> {
+    const row = await q.one<{ data: unknown }>(`SELECT data FROM tickets WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
     const t = row ? await this.tickets.get(q, id) : null;
     if (!row || !t) throw new NotFound(`no ticket ${id}`);
     return { t, raw: row.data };
@@ -287,6 +309,7 @@ export class OwnBills {
     // 3. the ticket, filled, holding exactly the lines billed
     t.lines = lines;
     t.deposits = deposits;
+    if (t.status === ESTIMATE) t.estimated = t.created.slice(0, 10); // its bills say so from now on
     t.status = 'filled';
     t.back_note = '';
     await this.tickets.save(q, t, version);
@@ -389,6 +412,44 @@ export class OwnBills {
       [no, fin.ticket_id, nowIso(now), by, fin.total, why],
     );
     return saved;
+  }
+
+  /** Every open estimate, newest first. One whose lines are damaged is listed too, without a total. */
+  async estimates(q: Q): Promise<EstimateRow[]> {
+    const tickets = await this.tickets.list(q, [ESTIMATE]);
+    const raws = await q.rows<{ id: number; data: unknown }>('SELECT id, data FROM tickets WHERE status = $1', [ESTIMATE]);
+    const raw = new Map(raws.map((r) => [r.id, r.data]));
+    return tickets.flatMap((t) => {
+      if (!raw.has(t.id)) return []; // gone between the two reads
+      let total: number | null = null;
+      try {
+        total = billable(t, raw.get(t.id), { estimate: true }).amounts.total;
+      } catch {
+        // no total
+      }
+      return {
+        id: t.id,
+        no: estimateNo(t.id),
+        date: t.created.slice(0, 10),
+        name: `${t.first} ${t.last}`.trim(),
+        phone: phoneDigits(t.phone),
+        vehicle: [t.year, t.make, t.model].filter(Boolean).join(' '),
+        plate: t.plate,
+        total,
+      };
+    });
+  }
+
+  /**
+   * An open estimate as it prints: what its bill would say today, numbered E-<ticket id> and dated the day it was
+   * made. NotFound unless the ticket is an open estimate; BadInput when its lines can't be priced.
+   */
+  async estimate(q: Q, id: number): Promise<BillSnapshot> {
+    const { t, raw } = await this.ticketRow(q, id, false);
+    if (t.status !== ESTIMATE) throw new NotFound(`no estimate ${id}`);
+    const { lines, amounts } = billable(t, raw, { estimate: true });
+    const when = { date: t.created.slice(0, 10), time: t.created.slice(11, 16) };
+    return this.snapshot(t, estimateNo(id), 1, when, this.config.shopInfo, lines, amounts);
   }
 
   /** Every deleted bill's note, newest first (cents); notes of one second in the order written, the last first. */

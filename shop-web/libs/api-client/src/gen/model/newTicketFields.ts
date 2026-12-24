@@ -10,6 +10,10 @@ export interface NewTicketFields {
   first: string;
   last: string;
   phone: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
   plate: string;
   year: string;
   make: string;

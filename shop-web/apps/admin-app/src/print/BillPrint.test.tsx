@@ -97,6 +97,18 @@ describe('BillPrint', () => {
     }
   });
 
+  it("prints the customer's address under the name when the bill has one, and no Address row when it has none", async () => {
+    api({ ...SNAPSHOT, customer: { ...SNAPSHOT.customer, address: ['2 TEST AVE', 'TESTVILLE, VA 22000'] } });
+    const { unmount } = show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const label of screen.getAllByText('Address')) expect(label.nextElementSibling?.textContent).toBe('2 TEST AVE\nTESTVILLE, VA 22000');
+    unmount();
+    api(SNAPSHOT);
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    expect(screen.queryByText('Address')).not.toBeInTheDocument();
+  });
+
   it('a short bill prints only its own rows; the lines box is ruled on down by an empty filler (print.css stretches it)', async () => {
     api(SNAPSHOT);
     show();
@@ -271,7 +283,7 @@ describe('BillPrint', () => {
     expect(paragraphs.every((p) => p.length > 0)).toBe(true);
     for (const p of paragraphs) expect(within(copy).getByText(p)).toBeInTheDocument();
     for (const h of text.APPROVAL_COLUMNS) expect(within(copy).getByText(h)).toBeInTheDocument();
-    expect(text.STORAGE_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $65.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
+    expect(text.STORAGE_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
     expect(text.AUTHORIZATION).toContain('labor is warranted for 90 days or 4000 miles');
   });
 
@@ -338,6 +350,32 @@ describe('BillPrint', () => {
       expect(c.getByText('LABOR LINE 40')).toBeInTheDocument();
     }
     expect(screen.getAllByText(`Page 2 of ${pages}`)).toHaveLength(2);
+  });
+
+  it('a bill a little too long for full size stays one page, its lines smaller, and prints by itself', async () => {
+    api({ ...SNAPSHOT, labor: manyLabor(20) });
+    show();
+    await screen.findAllByText('INVOICE : 9000010');
+    for (const copy of copies()) {
+      expect(within(copy).getByText('Page 1 of 1')).toBeInTheDocument();
+      expect(within(copy).getByText('LABOR LINE 20')).toBeInTheDocument();
+      const k = Number((copy.querySelector('.lines-box') as HTMLElement).style.getPropertyValue('--k'));
+      expect(k).toBeGreaterThan(0.66);
+      expect(k).toBeLessThan(1);
+    }
+    expect(screen.queryByRole('button', { name: 'Print anyway' })).not.toBeInTheDocument();
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  });
+
+  it('a bill of 2 or more pages says so and prints only on Print anyway', async () => {
+    api({ ...SNAPSHOT, labor: manyLabor(30) });
+    show();
+    await screen.findByRole('button', { name: 'Print anyway' });
+    expect(screen.getByRole('status')).toHaveTextContent('This bill is too long for one page. Each copy takes 2 pages.');
+    await wait();
+    expect(print).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: 'Print anyway' }).click();
+    expect(print).toHaveBeenCalledTimes(1);
   });
 
   it('long descriptions are never cut: 20 rows of 120 characters take more pages, with every character shown', async () => {

@@ -649,6 +649,7 @@ describe('in Bill history', () => {
         { revision: 1, at: '2026-11-23T14:22:05', by: BY },
         { revision: 2, at: '2026-11-24T09:05:00', by: 'admin#2' },
       ],
+      estimate: null,
     });
   });
 

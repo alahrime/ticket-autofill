@@ -13,7 +13,7 @@ import type { Totals } from './totals.js';
 /**
  * A ticket as the caller's role sees it. Admin: every field, deposits and totals.deposits. Mechanic: no
  * `deposits` and no totals.deposits. `vin_warning` is worked out per reply, not stored. Stored rows keep
- * keys this version doesn't know (written by Python), so a client must allow extra keys.
+ * keys this version doesn't know (written by another version), so a client must allow extra keys.
  */
 export interface Ticket {
   id: number;
@@ -21,6 +21,11 @@ export interface Ticket {
   first: string;
   last: string;
   phone: string;
+  /** Optional, with city, state and zip; admin only. */
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   year: string;
   make: string;
   model: string;

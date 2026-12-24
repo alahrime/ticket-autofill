@@ -2,7 +2,7 @@
 // Every name, phone and plate here is made up.
 import type { Q } from '@shop/pg';
 import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
-import { type Search, splitVehicle } from '../src/history/bills';
+import { type Search, splitAddress, splitVehicle } from '../src/history/bills';
 import { makeServer, type TestServer } from './helpers';
 
 jest.setTimeout(60_000);
@@ -49,6 +49,7 @@ function oldBill(no: string, date: string | null, b: Partial<SeedInvoice> = {}, 
 }
 /** Old bills added to shop-1's while the server runs. */
 const bill = (...list: SeedInvoice[]): Promise<void> => seedLegacy(s.pg, s.shopId, list);
+const NO_ADDRESS = { street: '', city: '', state: '', zip: '' };
 /** A v1 link row of shop-1, straight into the table (no code makes one now). */
 const link = (ticket: number, no: string): Promise<number> =>
   s.inShop((q) =>
@@ -140,20 +141,26 @@ describe('Bill history', () => {
   it('a new ticket for a past customer: from our ticket when there is one, else from InvoMax (vehicle split)', async () => {
     expect(await get('/api/invoices/im9000001/new-ticket')).toEqual([
       200,
-      { first: 'JANE', last: 'TESTCASE', phone: '(555)010-0000', plate: 'TST-0001', year: '2019', make: 'CADILLAC', model: 'XT5' },
+      { first: 'JANE', last: 'TESTCASE', phone: '(555)010-0000', ...NO_ADDRESS, plate: 'TST-0001', year: '2019', make: 'CADILLAC', model: 'XT5' },
     ]);
     expect(await get('/api/invoices/im9000002/new-ticket')).toEqual([
       200,
-      { first: 'JOHN', last: 'ROE', phone: '5550100002', plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
+      { first: 'JOHN', last: 'ROE', phone: '5550100002', ...NO_ADDRESS, plate: 'XKS-4827', year: '2015', make: 'Honda', model: 'Civic LX' },
     ]);
     expect((await get(`/api/invoices/t${t2}/new-ticket`))[1]).toMatchObject({ first: 'ANN', last: 'SAMPLE', plate: 'QQQ-111' });
     await bill(oldBill('9000003', '2026-11-01', { first: '', last: '', name: 'ROE AUTO BODY' }));
     expect((await get('/api/invoices/im9000003/new-ticket'))[1]).toEqual({
-      first: '', last: 'ROE AUTO BODY', phone: '5550100000', plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
+      first: '', last: 'ROE AUTO BODY', phone: '5550100000', ...NO_ADDRESS, plate: 'XKS-4827', year: '', make: '', model: '', // no line: no vehicle
     });
     expect((await get('/api/invoices/im9999999/new-ticket'))[0]).toBe(404);
     expect((await get('/api/invoices/t999/new-ticket'))[0]).toBe(404);
     expect((await get('/api/invoices/zz/new-ticket'))[0]).toBe(404);
+  });
+
+  it("splits InvoMax's address text into our boxes, and leaves junk blank", () => {
+    expect(splitAddress('12 Test  St #4, Test Ville, VA 22000')).toEqual({ street: '12 TEST ST #4', city: 'TEST VILLE', state: 'VA', zip: '22000' });
+    expect(splitAddress('12 N. TEST ST, ,')).toEqual({ ...NO_ADDRESS, street: '12 N. TEST ST' });
+    for (const t of ['', ', ,', 'ARLINGTON VA.22201, ,', '12 TEST ST, VA.22000,']) expect([t, splitAddress(t)]).toEqual([t, NO_ADDRESS]);
   });
 
   it("splits InvoMax's vehicle text into year, make and model", () => {
@@ -317,7 +324,7 @@ describe('who may', () => {
   });
   afterEach(() => s.close());
 
-  const GETS = ['/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000'];
+  const GETS = ['/api/reports/tax?from=2026-11-01&to=2026-11-30', '/api/invoices', '/api/invoices/im9000001', '/api/invoices/im9000001/new-ticket', '/api/customers/5550100000'];
   it('a mechanic gets 403 on every route; no session gets 401', async () => {
     const m = await s.tech('Al Fixit');
     for (const p of GETS) {
@@ -457,6 +464,7 @@ describe('our own bills in Bill history', () => {
       revised_at: null,
       revised_by: null,
       history: [{ revision: 1, at: '2026-11-23T14:22:05', by: BY }],
+      estimate: null,
     });
   });
 
@@ -474,6 +482,7 @@ describe('our own bills in Bill history', () => {
         { revision: 1, at: '2026-11-23T14:22:05', by: BY },
         { revision: 2, at: '2026-11-24T09:05:00', by: 'admin#2' },
       ],
+      estimate: null,
     });
     expect(b.after).toMatchObject({ date: '2026-11-23', labor: 60, source: 'ours' });
     const [, rows] = await get('/api/invoices?name=doe');
@@ -491,7 +500,7 @@ describe('our own bills in Bill history', () => {
     const [code, b] = await get(`/api/invoices/t${id}`);
     expect(code).toBe(200);
     expect(b.after).toMatchObject({ source: 'ours', invoice_no: '9000010', total: 180.65, lines: [] });
-    expect(b.own).toEqual({ invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [] });
+    expect(b.own).toEqual({ invoice_no: '9000010', revisions: 0, revised_at: null, revised_by: null, history: [], estimate: null });
     expect(b.link).toMatchObject({ source: 'ours' });
   });
 

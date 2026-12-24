@@ -102,9 +102,10 @@ main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
 .frow.r2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .frow.r-ymm{grid-template-columns:minmax(90px,.6fr) minmax(0,1fr) minmax(0,1fr)}
 .frow.r-pv{grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr)}
+.frow.r-csz{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}
 .frow.half{grid-template-columns:minmax(0,.5fr)}
 @media (max-width:860px){.sides{grid-template-columns:minmax(0,1fr);gap:14px}}
-@media (max-width:480px){.frow.r2,.frow.r-ymm,.frow.r-pv,.frow.half{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:480px){.frow.r2,.frow.r-ymm,.frow.r-pv,.frow.r-csz,.frow.half{grid-template-columns:minmax(0,1fr)}}
 .ferr{color:var(--danger-text);font-size:14px;margin-top:4px}
 .fwarn{color:var(--warn-text);font-size:14px;margin-top:4px}
 .box{background:linear-gradient(180deg,#1f2832,var(--surface) 64px);border:1px solid var(--border);border-radius:16px;padding:18px;margin:0 0 18px;box-shadow:var(--shadow)}
@@ -195,10 +196,10 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   body{font-size:16px}
   header{padding:8px 12px;gap:6px 10px}
   header h1{font-size:19px}
-  header .tools{flex-basis:100%;flex-wrap:nowrap}
-  header .tools{gap:6px}
+  header .tools{flex-basis:100%;gap:6px}
   header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap;min-width:0;padding:12px 6px;gap:6px}
   header .tools>.menu{flex:none}
+  header .tools>a.btn.estimate,header .tools>a.btn.tax{flex-basis:100%;order:1}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
   .actions>button{flex:1 1 140px}
@@ -232,14 +233,16 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
  <span id="net" role="status" aria-live="polite"></span>
  <div class="tools">
   <button type="button" id="btnNew" class="hero"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New ticket</button>
+  <a href="/admin#new-estimate" id="linkEstimates" class="btn hero2 estimate" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Estimate</a>
   <a href="/bills" id="linkBills" class="btn hero2" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v18l-2.5-2-2.5 2-2.5-2L7 21z"/><path d="M10 8h4M10 12h4"/></svg>Bill history</a>
+  <a href="/tax-report" id="linkTax" class="btn hero2 tax" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Monthly Tax Gross Income</a>
   <div class="menu">
    <button type="button" id="btnMenu" class="light icon" aria-expanded="false" aria-controls="menuPanel" aria-label="Menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
    <div id="menuPanel" class="menu-panel" hidden>
     <p id="me"></p>
+    <a href="/estimates" id="linkSavedEst" class="btn" hidden>Saved estimates</a>
     <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
     <button type="button" id="btnDeleted" class="light">Deleted</button>
-    <a href="/jobs" id="linkJobs" class="btn" hidden>Job mapping</a>
     <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
    </div>
   </div>
@@ -341,12 +344,16 @@ const OFFLINE = "Couldn't reach the shop PC — check the connection and try aga
 const NOT_HERE = "Not available on this server.";  // delete / restore on the old Python server
 const KEPT = ["approved", "filled"];  // deleted, these stay in the records (never purged)
 const BOARD = ["waiting", "working", "review", "approved"];
-const COL_NAMES = {waiting: "Waiting", working: "Working", review: "Review", approved: "Approved"};
+const COL_NAMES = {waiting: "Waiting", working: "Working", review: "Review", approved: "Approved", estimate: "Estimates"};  // estimates: no column, their own page
 const NAMEISH = {autocapitalize: "characters", autocorrect: "off", spellcheck: "false"};
 const FIELDS = [  // [key, label, extra attributes], in the order the desk types an invoice; mechanic is a list, handled apart
   ["first", "First name", NAMEISH],
   ["last", "Last name", NAMEISH],
   ["phone", "Phone", {type: "tel", inputMode: "tel"}],
+  ["street", "Street address (optional)", {...NAMEISH, maxLength: 80}],
+  ["city", "City (optional)", {...NAMEISH, maxLength: 40}],
+  ["state", "State (optional)", {...NAMEISH, maxLength: 20}],
+  ["zip", "ZIP (optional)", {inputMode: "numeric", maxLength: 10}],
   ["plate", "Plate", NAMEISH],
   ["vin", "VIN", NAMEISH],
   ["year", "Year", {inputMode: "numeric", maxLength: 4, list: "year-list"}],
@@ -374,7 +381,9 @@ const S = {
   firstOk: false,   // the first invoice number is confirmed (learned from the server, never assumed)
   bills: new Map(), // ticket id -> our bill's number (made here, or asked of the server)
   billAsked: new Set(), // filled tickets whose bill number was asked (or is being asked) of the server
+  staged: null,     // {add, gone}: deposits added and stored ids removed, not saved yet (a new ticket, or a fix)
   fix: null,        // {no, id}: the bill being fixed and its ticket, open for editing
+  approving: 0,     // the estimate whose customer said yes: its form also takes the technician and deposits, then bills
 };
 
 const $ = id => document.getElementById(id);
@@ -674,14 +683,15 @@ function show(view) {
   $("btnDeleted").hidden = view !== "board";
   $("btnBoard").hidden = view === "board";
   $("linkBills").hidden = view !== "board";
-  $("linkJobs").hidden = view !== "board";
+  $("linkTax").hidden = view !== "board";
+  $("linkEstimates").hidden = $("linkSavedEst").hidden = view !== "board";
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
 
 function leaveTicket() {
   if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
-  S.cur = null; S.dirty = false; S.newer = null; S.fix = null;
+  S.cur = null; S.dirty = false; S.newer = null; S.fix = null; S.approving = 0;
   flash("");
   show("board");
 }
@@ -774,12 +784,13 @@ function newToken() {  // sent with the create: the same ticket again if the rep
   return [...a].map(x => x.toString(16).padStart(2, "0")).join("");
 }
 
-function newTicket() {
+function newEstimate() { newTicket(true); }
+function newTicket(estimate) {
   flash("");
   S.openSeq++;  // a card tapped just before doesn't open over this
-  S.fix = null;
+  S.fix = null; S.staged = null; S.approving = 0;
   show("ticket");
-  const blank = {id: 0, status: "new", version: 0, lines: [], deposits: [], totals: {}, token: newToken()};
+  const blank = {id: 0, status: "new", version: 0, lines: [], deposits: [], totals: {}, token: newToken(), estimate: estimate === true};
   loadTicket(blank);
   $("t-first").focus();
   loadMechanics().then(() => {  // the list may be old, or never came: bring it up to date under what's being typed
@@ -813,7 +824,7 @@ async function openTicket(id) {
     const r = await api("GET", "/api/tickets/" + id);
     await loadMechanics();
     if (n !== S.openSeq) return;  // another card was tapped meanwhile
-    S.dirty = false; S.fix = null;
+    S.dirty = false; S.fix = null; S.staged = null; S.approving = 0;
     show("ticket");
     loadTicket(r.data);
   } catch (e) {
@@ -824,12 +835,16 @@ async function openTicket(id) {
 // the desk owns the invoice until it's in InvoMax, or billed; our bill's ticket opens again only to fix the bill
 function editable(t) { return (t.status !== "filled" && t.status !== "deleted") || fixing(t); }
 function fixing(t) { return !!(S.fix && t && t.id === S.fix.id && t.status === "filled"); }
+// An estimate: not agreed to yet, so it's on no board, in no search and in no report. approving(t): the customer said yes
+function isEstimate(t) { return !!t && (t.status === "estimate" || (!t.id && t.estimate === true)); }
+function approving(t) { return isEstimate(t) && !!t.id && S.approving === t.id; }
+function estimateNo(t) { return "E-" + t.id; }  // the server's number for it
 function billNo(t) { return t && t.status === "filled" ? S.bills.get(t.id) : undefined; }  // our bill, when this page knows it
 
 function markDirty() { S.dirty = true; }
 
 function mechanicField(t) {
-  const label = el("label", {for: "t-mechanic", text: "Technician"});
+  const label = el("label", {for: "t-mechanic", text: isEstimate(t) && !approving(t) ? "Technician (optional)" : "Technician"});
   if (!editable(t)) {
     return el("div", {}, label, el("input", {id: "t-mechanic", value: t.mechanic || "", readOnly: true}));
   }
@@ -843,10 +858,13 @@ function mechanicField(t) {
 }
 
 function loadTicket(t) {
-  const dep = S.cur && S.cur.id === t.id && depTyped() ? depForm() : null;  // a half-typed deposit survives a refresh
+  // a half-typed deposit survives a refresh; one new ticket's never lands on the next
+  const dep = S.cur && (t.id ? S.cur.id === t.id : S.cur === t) && depTyped() ? depForm() : null;
   S.cur = t; S.dirty = false; S.newer = null;
+  if (!staging(t)) S.staged = null;
+  else if (S.staged) S.dirty = true;  // a fix that met a newer copy: its deposits wait for the next Save & reprint
   const v = $("viewTicket");
-  const ed = editable(t);
+  const ed = editable(t), est = isEstimate(t), yes = approving(t);
   const parts = [];
 
   parts.push(el("div", {id: "banner", class: "msg banner", hidden: true}));
@@ -854,12 +872,18 @@ function loadTicket(t) {
   parts.push(el("div", {id: "unsaved", class: "msg note", hidden: true}));
 
   parts.push(el("div", {class: "box"},
-    t.id ? el("h2", {class: "title"}, el("span", {text: (fullName(t) || "Ticket") + " — " + vehicle(t)}),
-      el("span", {class: "status " + t.status, text: t.status})) : el("h2", {class: "title", text: "New ticket"}),
-    el("div", {class: "meta", text: t.id ? "#" + t.id + (t.created ? " · opened " + age(t.created) + " ago" : "")
+    t.id ? el("h2", {class: "title"}, el("span", {text: (fullName(t) || (est ? "Estimate" : "Ticket")) + " — " + vehicle(t)}),
+      el("span", {class: "status " + t.status, text: t.status})) : el("h2", {class: "title", text: est ? "New estimate" : "New ticket"}),
+    el("div", {class: "meta", text: t.id ? (est ? estimateNo(t) : "#" + t.id) + (t.created ? (est ? " · made " : " · opened ") + age(t.created) + " ago" : "")
+      : est ? "Type the customer, the car and every part and labor charge. It is not a bill until the customer agrees."
       : "Type the customer, the car, the technician and every part and labor charge. " +
-        "The bill adds shop supplies and tax."})));
+        "The bill adds shop supplies and tax."}),
+    est && !t.id ? el("p", {}, el("a", {href: "/estimates", text: "Saved estimates", onclick: ev => {  // one made before: find it there
+      if ((S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) ev.preventDefault();
+    }})) : null));
 
+  if (yes) parts.push(el("div", {class: "msg ok", text: "The customer approved. Pick the technician, add anything new, then Approve & print. It stays an estimate until then."}));
+  else if (est && t.id) parts.push(el("div", {class: "msg note", text: "Estimate: not in Bill history or the tax report until the customer agrees and you make it a bill."}));
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
   if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Sent to billing"}));
@@ -888,7 +912,7 @@ function loadTicket(t) {
   const row = (cls, ...cells) => el("div", {class: "frow " + cls}, ...cells);
   const grid = el("div", {class: "sides"},
     el("div", {class: "side", role: "group", "aria-label": "Customer"},
-      row("r2", box.first, box.last), row("r1", box.phone), row("r1", mechanicField(t))),
+      row("r2", box.first, box.last), row("r1", box.phone), row("r1", box.street), row("r-csz", box.city, box.state, box.zip), row("r1", mechanicField(t))),
     el("div", {class: "side", role: "group", "aria-label": "Vehicle"},
       row("r-ymm", box.year, box.make, box.model), row("r-pv", box.plate, box.vin), row("r1 half", box.odometer)));
   parts.push(el("div", {class: "box", id: "tFields"}, grid));
@@ -910,26 +934,36 @@ function loadTicket(t) {
     (t.lines || []).length || ed ? null : el("div", {class: "empty", text: "No lines yet."}),
     el("div", {class: "ferr", "data-for": "lines", role: "status", "aria-live": "polite"}),
     ed ? el("div", {class: "actions", id: "tLineAdd"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
-      el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)}))) : null,  // the kind first
+      el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)})),  // the kind first
+      el("button", {type: "button", class: "light", id: "btnOilChange", text: "Oil Change", onclick: addOilChange})) : null,
     el("div", {class: "totals"},
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
       el("span", {}, "Total (before tax) ", el("b", {id: "tTotal", text: money(tot.total)})),
-      el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(tot.deposits)}))),
-    el("div", {class: "meta", text: "The bill adds shop supplies and tax, and takes off the deposits."})));
+      est && !yes ? null : el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(staging(t) ? depSum(depList(t)) : tot.deposits)}))),
+    el("div", {class: "meta", text: est && !yes ? "The printed estimate adds shop supplies and tax."
+                                                 : "The bill adds shop supplies and tax, and takes off the deposits."})));
 
-  if (t.id && (editable(t) || (t.deposits || []).length)) parts.push(depositsBox(t));  // a deposit needs a saved ticket
+  if ((editable(t) && (!est || yes)) || (t.deposits || []).length) parts.push(depositsBox(t));  // an estimate: once agreed
 
   // actions
   const act = el("div", {class: "actions"});
   if (fix) {  // fixing our bill: only Save & reprint
     act.append(el("button", {type: "button", class: "go", id: "btnFixSave", text: "Save & reprint", onclick: fixSave}),
                el("span", {id: "saved", role: "status", "aria-live": "polite"}));
+  } else if (yes) {  // the customer agreed: bill it, or go back (nothing was saved)
+    act.append(el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint}),
+               el("button", {type: "button", class: "light", text: "Back to estimate", onclick: approvingCancel}),
+               el("span", {id: "saved", role: "status", "aria-live": "polite"}));
   } else {
-    if (ed) act.append(el("button", {type: "button", id: "btnSave", text: t.id ? "Save" : "Save ticket", onclick: () => save()}),
+    if (ed) act.append(el("button", {type: "button", id: "btnSave", text: t.id ? "Save" : est ? "Save estimate" : "Save ticket", onclick: () => save()}),
                        el("span", {id: "saved", role: "status", "aria-live": "polite"}));
     if (!t.id) act.append(el("button", {type: "button", class: "light", text: "Cancel", onclick: leaveTicket}));
-    if (SENDABLE.includes(t.status)) {
+    if (est) {
+      act.append(el("button", {type: "button", class: "light", id: "btnEstPrint", text: "Save & print", onclick: estimatePrint}),
+        el("span", {class: "spacer"}),
+        t.id ? el("button", {type: "button", class: "go", id: "btnAgreed", text: "Customer approved", onclick: customerApproved}) : "");
+    } else if (SENDABLE.includes(t.status)) {
       act.append(el("span", {class: "spacer"}),
         t.status === "review" ? el("button", {type: "button", class: "warn", text: "Send back", onclick: sendBack}) : "",
         el("button", {type: "button", class: "go", id: "btnApprovePrint", text: "Approve & print", onclick: approvePrint}));
@@ -950,7 +984,7 @@ function loadTicket(t) {
   v.replaceChildren(...parts);
   if (dep) setDepForm(dep);
   v.oninput = ed ? (ev => { if (!ev.target.closest("#tDepBox")) markDirty(); }) : null;  // deposits save on their own
-  $("title").textContent = fix ? "Fix bill #" + S.fix.no : t.id ? "Ticket #" + t.id : "New ticket";
+  $("title").textContent = fix ? "Fix bill #" + S.fix.no : est ? (t.id ? "Estimate " + estimateNo(t) : "New estimate") : t.id ? "Ticket #" + t.id : "New ticket";
   if (ed) recalc();
   if (t.status === "filled" && t.id && !own && !S.billAsked.has(t.id)) askBillOf(t);
 }
@@ -1047,6 +1081,22 @@ function wireLine(host, desc, code, upd, ed) {
   return showCode;
 }
 
+// "Oil Change": the three lines nearly every one has, put in the list at once and changed there like any other line.
+// The labor charge varies by car, so it is left blank and gets the cursor; linesCharged() stops a save or a bill without it.
+const OIL_CHANGE = [  // the prices are the owner's (2026-12-21)
+  {kind: "labor", desc: "OIL CHANGE", qty: 1, price: null, labor: null},
+  {kind: "part", desc: "OIL FILTER", qty: 1, price: 19.99, labor: null},
+  {kind: "part", desc: "FULLY SYNTHETIC OIL", qty: 5, price: 12.99, labor: null},
+];
+function addOilChange() {
+  if (S.busy || !S.cur || !editable(S.cur)) return;
+  const rows = OIL_CHANGE.map(({kind, ...ln}) => lineRow({...ln, id: 0, note: "", code: (PARTS.get(ln.desc) || {}).code || ""}, true, kind));
+  $("tLines").append(...rows);
+  markDirty(); recalc();
+  $("viewTicket").querySelector('.ferr[data-for="lines"]').textContent = "";
+  rows[0].querySelector(".l").focus();
+}
+
 /* ---------- the entry box: Add part / Add labor open it; "Add to bill" puts the line in the list and closes it ---------- */
 
 function closeEntry(focus) {
@@ -1084,7 +1134,7 @@ function openEntry(kind) {
     noteDiv,
     err,
     el("div", {class: "actions"},
-      el("button", {type: "button", id: "btnEntryAdd", text: "Add to bill", onclick: addEntry}),
+      el("button", {type: "button", id: "btnEntryAdd", text: isEstimate(S.cur) && !approving(S.cur) ? "Add to estimate" : "Add to bill", onclick: addEntry}),
       el("button", {type: "button", class: "light", text: "Cancel", onclick: () => closeEntry($("btnAdd-" + kind))})));
   showCode();
   $("tLineAdd").before(box);
@@ -1092,10 +1142,12 @@ function openEntry(kind) {
   desc.focus();
 }
 
-// Line descriptions and notes are typed in capitals, as the bill prints them (the server stores them so too)
+// A ticket's, a bill's and an estimate's text boxes are typed in capitals, as the bill prints them (the server
+// stores them so too, all but a deposit's note): customer, address, vehicle, lines and their notes, deposit note
+const CAPS = 'input.d, input.n, #viewTicket input[autocapitalize="characters"], #d-note';
 document.addEventListener("input", ev => {
   const i = ev.target;
-  if (!(i instanceof HTMLInputElement) || !i.matches("input.d, input.n")) return;
+  if (!(i instanceof HTMLInputElement) || !i.matches(CAPS)) return;
   const up = i.value.toUpperCase();
   if (up === i.value) return;
   const a = i.selectionStart, b = i.selectionEnd, same = up.length === i.value.length;
@@ -1187,7 +1239,7 @@ function asideTyped() { return depTyped() || entryTyped(); }
 // isn't on the bill yet, so nothing goes until it's added or cancelled. true (and the box marked) when it's in the way.
 function entryInTheWay() {
   if (!entryTyped()) return false;
-  $("tEntryErr").textContent = "Add this line to the bill, or Cancel it, first.";
+  $("tEntryErr").textContent = "Add this line to the " + (isEstimate(S.cur) && !approving(S.cur) ? "estimate" : "bill") + ", or Cancel it, first.";
   $("tEntry").querySelector(".d").focus();
   return true;
 }
@@ -1291,7 +1343,34 @@ function recalc() {  // live Parts / Labor / Total from the typed lines, each li
   $("tTotal").textContent = centsText(parts + labor);
 }
 
-/* ---------- deposits: the desk only, saved as soon as they're added or removed ---------- */
+/* ---------- deposits: the desk only. On a saved ticket they're saved as soon as they're added or removed; on a new
+   ticket, while fixing a bill and once an estimate is agreed they wait (S.staged) and go with Save ticket,
+   Save & reprint or Approve & print ---------- */
+
+function staging(t) { return !!t && (!t.id || fixing(t) || approving(t)); }
+// The ticket's deposits as they'll be saved: the stored ones not removed here, then the ones added here (no id yet)
+function depList(t) {
+  const st = S.staged;
+  return st ? [...(t.deposits || []).filter(d => !st.gone.includes(d.id)), ...st.add] : t.deposits || [];
+}
+function depSum(deps) { return deps.reduce((n, d) => n + hundredths(d.amount), 0) / 100; }
+function stage(change) {
+  S.staged = S.staged || {add: [], gone: []};
+  change(S.staged);
+  markDirty();
+  $("tDepBox").replaceWith(depositsBox(S.cur));
+  $("tDeps").textContent = money(depSum(depList(S.cur)));
+  $("d-amount").focus();
+}
+
+// An amount or note typed but never added would be lost by a save that redraws or leaves the ticket: true (and said)
+function depositInTheWay() {
+  const d = depForm();
+  if (!d || !(d.amount.trim() || d.note.trim())) return false;
+  tError("Press Add deposit first, or clear the deposit boxes.");
+  $("d-amount").focus();
+  return true;
+}
 
 const METHODS = ["cash", "card", "check", "other"];
 
@@ -1301,7 +1380,7 @@ function today() {
 }
 
 function depositsBox(t) {
-  const open = editable(t) && !fixing(t), deps = t.deposits || [];  // fixing a bill: deposits as billed
+  const open = editable(t), deps = depList(t);
   const rows = deps.map(d => el("tr", {},
     el("td", {text: d.date}), el("td", {text: cap(d.method)}), el("td", {class: "note", text: d.note || ""}),
     el("td", {class: "num", text: money(d.amount)}),
@@ -1311,6 +1390,9 @@ function depositsBox(t) {
     el("h2", {text: "Deposits"}),
     deps.length ? el("table", {class: "deps"}, el("tbody", {}, rows)) : el("div", {class: "meta", text: "No deposits yet."}),
     el("div", {class: "ferr", "data-for": "deposits"}),
+    open && staging(t) ? el("div", {class: "meta", text: fixing(t) ? "Deposit changes go on the bill with Save & reprint."
+                                                                   : approving(t) ? "Deposits are saved with Approve & print."
+                                                                   : "Deposits are saved with the ticket."}) : null,
     open ? el("form", {class: "dep-add", autocomplete: "off", novalidate: true, onsubmit: addDeposit},
       el("div", {}, el("label", {for: "d-amount", text: "Amount"}), el("input", {id: "d-amount", name: "amount", inputMode: "decimal"})),
       el("div", {}, el("label", {for: "d-method", text: "Paid by"}),
@@ -1361,6 +1443,7 @@ async function addDeposit(ev) {
   if (!(c > 0)) { tError("Type the deposit amount, more than $0.00."); f.elements.amount.focus(); return; }
   const dep = {amount: (c / 100).toFixed(2), method: f.elements.method.value, date: f.elements.date.value || today(),
                note: f.elements.note.value.trim()};
+  if (staging(S.cur)) { clearTicketErrors(); stage(st => st.add.push(dep)); return; }
   const r = await saveDeposits(deps => [...deps, dep]);
   if (!r) return;
   setDepForm({amount: "", method: METHODS[0], date: today(), note: "", def: today()});
@@ -1368,6 +1451,10 @@ async function addDeposit(ev) {
 }
 
 async function removeDeposit(d) {
+  if (!S.busy && staging(S.cur)) {  // nothing is saved yet, so nothing to confirm
+    stage(st => { if (st.add.includes(d)) st.add.splice(st.add.indexOf(d), 1); else st.gone.push(d.id); });
+    return;
+  }
   if (S.busy || !confirm("Remove the " + money(d.amount) + " " + d.method + " deposit of " + d.date + "?")) return;
   const r = await saveDeposits(deps => deps.filter(x => x.id !== d.id));
   if (r) flash(r.withEdits ? "Deposit removed (with your other changes)." : "Deposit removed.", "ok");
@@ -1384,6 +1471,7 @@ function readForm() {
     return tr.dataset.kind === "part" ? {...base, qty: g(".q"), price: g(".p"), labor: null}  // a Part: no labor
                                       : {...base, qty: tr.dataset.qty || 1, price: null, labor: g(".l")};  // Labor: no price
   });
+  if (staging(t) && S.staged) body.deposits = depList(t);
   return body;
 }
 
@@ -1432,6 +1520,7 @@ async function reloadOpen() {
   try {
     const r = await api("GET", "/api/tickets/" + S.cur.id);
     await loadMechanics();
+    S.staged = null;
     loadTicket(r.data);
   } catch (e) {
     if (e.status !== 401) tError(e.message || "Couldn't reload");
@@ -1547,10 +1636,12 @@ async function save(quiet) {
   clearTicketErrors();
   if (entryInTheWay()) return null;  // a line still in the entry box isn't on the bill yet: never dropped silently
   if (!linesCharged()) return null;
+  if (!S.cur.id && depositInTheWay()) return null;
   const body = readForm();
-  if (!S.cur.id) { delete body.version; body.token = S.cur.token; }  // new: created as typed, lines and all
+  if (!S.cur.id) { delete body.version; body.token = S.cur.token; if (S.cur.estimate) body.estimate = true; }  // new: created as typed, lines and all
   const t = await post(S.cur.id ? "/api/tickets/" + S.cur.id : "/api/tickets", body);
   if (t) {  // post() returns null once the desk has left this ticket
+    S.staged = null;  // its deposits went with it
     loadTicket(t);  // first, with no await before it: the buttons must never carry the old version
     loadMechanics();  // for next time; not awaited
     if (!quiet && $("saved")) {
@@ -1579,7 +1670,7 @@ async function move(to, note) {
 
 async function sendBack() {
   clearTicketErrors();
-  if (entryInTheWay()) return;
+  if (entryInTheWay() || depositInTheWay()) return;
   const mech = $("t-mechanic");
   if (!(mech ? mech.value : S.cur.mechanic).trim()) {
     tError("Pick the technician first — the ticket goes back to them.");
@@ -1609,7 +1700,7 @@ function readyToBill() {
     v.querySelector('.ferr[data-for="lines"]').textContent = "Add the parts and labor first.";
     return false;
   }
-  return true;
+  return !depositInTheWay();
 }
 
 /* ---------- our own bills: Approve & print, the first number, Reprint, Fix bill ---------- */
@@ -1618,10 +1709,10 @@ function printUrl(no) { return "/bills/" + encodeURIComponent(no) + "/print"; }
 
 // A new tab for the print page, opened in the click itself (a tab opened after an await is a blocked pop-up);
 // its location is set once the bill is made. null when the browser blocked it anyway.
-function blankTab() {
+function blankTab(what = "bill") {
   const w = window.open("", "_blank");
   if (!w) return null;
-  try { w.opener = null; w.document.title = "Bill"; w.document.body.textContent = "Getting the bill ready…"; } catch (e) { /* still usable */ }
+  try { w.opener = null; w.document.title = cap(what); w.document.body.textContent = "Getting the " + what + " ready…"; } catch (e) { /* still usable */ }
   return w;
 }
 function closeTab(w) { try { if (w && !w.closed) w.close(); } catch (e) { /* gone already */ } }
@@ -1897,6 +1988,61 @@ async function approvePrint() {
   }
 }
 
+/* ---------- estimates: printed for a customer who hasn't agreed yet; a yes makes it a bill (approvePrint) ---------- */
+
+// Save & print: the estimate as typed, then its print page in a new tab (opened in the click, as a bill's)
+async function estimatePrint() {
+  if (S.busy || !isEstimate(S.cur)) return;
+  clearTicketErrors();
+  if (entryInTheWay()) return;
+  if (![...$("viewTicket").querySelectorAll("#tLines .d")].some(d => d.value.trim())) {
+    $("viewTicket").querySelector('.ferr[data-for="lines"]').textContent = "Add the parts and labor first.";
+    return;
+  }
+  const tab = blankTab("estimate");
+  let done = false;
+  try {
+    const t = S.dirty || !S.cur.id ? await save(true) : S.cur;
+    if (!t) return;
+    done = true;
+    const url = "/estimates/" + t.id + "/print";
+    let shown = false;
+    try { if (tab && !tab.closed) { tab.location.href = url; shown = true; } } catch (e) { /* linked below */ }
+    flash("Estimate " + estimateNo(t) + " saved." + (shown ? " It's open in a new tab to print." : ""), "ok");
+    if (!shown) $("flash").append(" ", el("a", {href: url, target: "_blank", rel: "noopener", text: "Print estimate " + estimateNo(t)}));
+  } finally {
+    if (!done) closeTab(tab);
+  }
+}
+
+// Customer approved: the same form, now with deposits and the technician needed. Billed only by Approve & print.
+async function customerApproved() {
+  if (S.busy || !isEstimate(S.cur) || !S.cur.id || entryInTheWay()) return;
+  const t = S.dirty ? await save(true) : S.cur;  // what's typed stays on the estimate
+  if (!t || !onTicket(t.id)) return;
+  flash("");
+  S.approving = t.id; S.staged = null;
+  loadTicket(t);
+  window.scrollTo(0, 0);
+  const mech = $("t-mechanic");
+  if (mech) mech.focus();
+}
+
+function approvingCancel() {
+  if ((S.dirty || asideTyped()) && !confirm("Go back to the estimate without what you typed since the customer approved?")) return;
+  S.approving = 0; S.staged = null; S.dirty = false;
+  setDepForm({amount: "", method: METHODS[0], date: today(), note: "", def: today()});
+  loadTicket(S.cur);
+}
+
+function estimateFromHash() {  // /admin#estimate=<ticket id> (the Estimates page): taken once
+  const m = /^#estimate=([0-9]{1,9})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
+  openTicket(Number(m[1]));
+}
+
 // Fix bill: our bill's ticket, open for editing (from the Fix bill button, or /admin#fix=<no> from Bill history)
 async function openFix(no) {
   if (S.busy || !/^[0-9]{1,9}$/.test(no)) return;
@@ -1910,7 +2056,7 @@ async function openFix(no) {
     if (n !== S.openSeq) return;
     if (r.data.status !== "filled") { flash("Bill #" + no + "'s ticket isn't filled, so the bill can't be fixed here."); return; }
     S.bills.set(r.data.id, no);
-    S.fix = {no, id: r.data.id}; S.dirty = false;
+    S.fix = {no, id: r.data.id}; S.dirty = false; S.staged = null; S.approving = 0;
     show("ticket");
     loadTicket(r.data);
   } catch (e) {
@@ -1963,22 +2109,22 @@ async function newFromHash() {
   }
   newTicket();
   const v = $("viewTicket");
-  for (const k of ["first", "last", "phone", "plate", "year", "make", "model"]) {
+  for (const k of ["first", "last", "phone", "street", "city", "state", "zip", "plate", "year", "make", "model"]) {
     const i = v.querySelector("#t-" + k);
     if (i && typeof f[k] === "string") i.value = f[k];
   }
   S.dirty = true;  // typed in for the desk: leaving asks first
   (v.querySelector("#t-odometer") || v.querySelector("#t-first")).focus();
 }
-// /admin#new, #users, #deleted (the admin app's header and menu link here): that screen, taken once
+// /admin#new, #new-estimate, #users, #deleted (the admin app's header and menu link here): that screen, taken once
 function pageFromHash() {
-  const go = {"#new": newTicket, "#users": showUsers, "#deleted": showDeleted}[location.hash];
+  const go = {"#new": newTicket, "#new-estimate": newEstimate, "#users": showUsers, "#deleted": showDeleted}[location.hash];
   if (!go) return;
   history.replaceState(null, "", location.pathname + location.search);
   if (S.view === "ticket" && (S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) return;
   go();
 }
-function fromHash() { fixFromHash(); newFromHash(); pageFromHash(); }
+function fromHash() { fixFromHash(); estimateFromHash(); newFromHash(); pageFromHash(); }
 
 /* ---------- delete, and the Deleted list ---------- */
 
@@ -2002,13 +2148,13 @@ function hasDeleteRoutes() {
 // The confirmation modal for ticket t -> true when the desk pressed Delete. Focus goes back to opener on close.
 function confirmDelete(t, opener) {
   const dlg = $("delDlg"), tot = t.totals || {}, deps = hundredths(Number(tot.deposits || 0).toFixed(2));
-  $("delTitle").textContent = "Delete ticket #" + t.id + " — " +
+  $("delTitle").textContent = "Delete " + (isEstimate(t) ? "estimate " + estimateNo(t) : "ticket #" + t.id) + " — " +
     [fullName(t) || "(no name)", t.plate, money(tot.total)].filter(Boolean).join(", ") + "?";
   $("delDeps").textContent = deps > 0 ? "It has " + centsText(deps) + " in deposits." : "";
   $("delDeps").hidden = !(deps > 0);
   $("delKeep").textContent = KEPT.includes(t.status) ? "This ticket stays in the records."
     : deps > 0 ? "It stays in the Deleted list until you restore it."  // R10: a ticket with a deposit is never purged
-    : "Deleted tickets can be restored for 14 days.";
+    : "Deleted " + (isEstimate(t) ? "estimates" : "tickets") + " can be restored for 14 days.";
   $("delDirty").hidden = !(S.dirty || asideTyped());
   dlg.returnValue = "";
   dlg.showModal();
@@ -2034,7 +2180,7 @@ async function deleteOpen(ev) {
   S.cur = null; S.dirty = false; S.newer = null;
   show("board");
   const kept = KEPT.includes(t.status) || (t.deposits || []).length > 0;  // never purged (R10: a deposit keeps it)
-  flash("Deleted ticket #" + t.id + (kept ? ". It stays in the Deleted list; restore it from there."
+  flash("Deleted " + (isEstimate(t) ? "estimate " + estimateNo(t) : "ticket #" + t.id) + (kept ? ". It stays in the Deleted list; restore it from there."
                                           : ". Restore it from Deleted within 14 days."), "ok");
   poll();
 }
@@ -2342,7 +2488,7 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && !$("menuPanel").hidden) { menu(false); $("btnMenu").focus(); }
 });
 
-$("btnNew").addEventListener("click", newTicket);
+$("btnNew").addEventListener("click", () => newTicket());
 $("btnUsers").addEventListener("click", showUsers);
 $("btnBoard").addEventListener("click", () => S.view === "ticket" ? leaveTicket() : S.view === "users" ? leaveUsers() : show("board"));
 $("a-role").addEventListener("change", addRoleChanged);

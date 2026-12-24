@@ -114,6 +114,26 @@ export function ownBillRoutes(): Router {
     }),
   );
 
+  // open estimates: no bills yet, so in no search and no report
+  r.get(
+    '/api/estimates',
+    admin,
+    shopRoute('admin', async ({ q }, req, res) => {
+      const estimates = (await depsOf(req).ownBills.estimates(q)).map((e) => ({ ...e, total: e.total === null ? null : dollars(e.total) }));
+      res.json({ estimates });
+    }),
+  );
+
+  r.get(
+    '/api/estimates/:id',
+    admin,
+    validId,
+    shopRoute('admin', async ({ q }, req, res) => {
+      const id = Number(req.params['id']);
+      res.json({ bill: inDollars(await depsOf(req).ownBills.estimate(q, id)), ticket_id: id });
+    }),
+  );
+
   // the deleted bills' notes, newest first (before /:no)
   r.get(
     '/api/own-bills/deleted',
