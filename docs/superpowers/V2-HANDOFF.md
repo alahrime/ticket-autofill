@@ -40,7 +40,7 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 - **The 6% tax rate:** the default of `taxableCents` (`libs/domain/src/bill.ts`) and the `0.06::float8` given to our bills and typed finals in `taxreport.ts` (old bills carry their own `tax_rate`). `billAmounts`' rate and supplies rule are phase 3's anyway.
 - **The $135 storage fee:** `STORAGE_NOTICE` in `apps/admin-app/src/print/billText.ts`, printed on every bill.
 - **Oil Change's three lines:** `OIL_CHANGE` in `web/admin.html` (OIL CHANGE with its labor blank, OIL FILTER $19.99, 5 x FULLY SYNTHETIC OIL $12.99), the owner's prices.
-- **Pages and code still naming InvoMax:** kept as `main` has them (the tax report's `*` rows say "Billed in the old system"; `BillDetail`'s `InvoMaxBill`, the `invomax` source value and `im` keys, comments in `admin.html`, `TaxReport.tsx`, `JobMapping.tsx`, `billText.ts`). The wording pass is phase 3's, with the phase 3 wording list below.
+- **What still names InvoMax:** no page text does (e2e `wording.spec` checks it; the tax report's `*` rows say "Billed in the old system"), but code still does: `BillDetail`'s `InvoMaxBill`, the `invomax` source value and `im` keys, and comments in `admin.html`, `TaxReport.tsx`, `JobMapping.tsx` and `billText.ts`. All kept as `main` has them; the wording pass is phase 3's, with the phase 3 wording list below.
 - **The 375px header is now 3 rows** (above). Phase 3's header work should decide whether that stays.
 
 ## The single sign-in shop, until phase 4
