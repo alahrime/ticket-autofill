@@ -15,7 +15,7 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 
 ## Merged forward from v1
 
-`953ab82` is a real merge of `origin/main` (`9c24b0d..0e43b64`, 19 commits) into v2, with v1's new server code ported to Postgres in the same commit; the next commit adds the cross-shop and race tests below. Plan: `plans/2026-12-24-v2-catch-up-v1-december.md`; specs: `specs/2026-12-21-{estimates,one-page-deposits,tax-report-address}-design.md`. No migration was needed: estimates are tickets, and the address and the estimate note live in ticket JSON and bill snapshots.
+`953ab82` is a real merge of `origin/main` (`9c24b0d..0e43b64`, 19 commits) into v2, with v1's new server code ported to Postgres in the same commit; later commits on this branch add the cross-shop and race tests below. Plan: `plans/2026-12-24-v2-catch-up-v1-december.md`; specs: `specs/2026-12-21-{estimates,one-page-deposits,tax-report-address}-design.md`. No migration was needed: estimates are tickets, and the address and the estimate note live in ticket JSON and bill snapshots.
 
 **The 19 commits, by feature:**
 
@@ -32,7 +32,7 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 - e2e `theme.spec` "desk board at 375px": main expected 2 header rows without Estimate. In v2 Estimate always shows, so the phone header is now **3 rows**: `New ticket`, `Estimate`, `Bill history`, `Monthly Tax Gross Income`, `Menu`. This is the one main expected value changed, and only because of the gate.
 - v2's e2e "board shows Bill history and Job mapping links" now checks Estimate, Bill history, the tax button and Saved estimates, and that `#linkJobs` is gone.
 
-**Found by the cross-shop tests:** the report's day check built the date with `new Date(y, m, d)`, which reads years 0-99 as 1900-1999, so `from=0000-01-01` passed and Postgres (no year 0) failed the query with a 500. `day()` in `apps/api/src/routes/bills.ts` now uses `setFullYear` and needs year 1 or later; the Bill history search shares it.
+**Found by the cross-shop tests:** the report's day check built the date with `new Date(y, m, d)`, which reads years 0-99 as 1900-1999, so `from=0000-01-01` passed and Postgres (no year 0) failed the query with a 500. A date input also sends a half-typed year as it is (`0202-10-15`), which asked for every bill since then. `day()` in `apps/api/src/routes/bills.ts` now uses `setFullYear` and needs year 1000 or later; the Bill history search shares it.
 
 **Per-shop values left as v1 has them, for phase 3 to make shop settings:**
 

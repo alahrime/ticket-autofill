@@ -201,6 +201,10 @@ describe('the tax report across shops and dates', () => {
       'from=202-10-15&to=2026-11-15', // half-typed years
       'from=2026-10-15&to=20261-11-15',
       'from=2026-10-15&to=2026',
+      'from=0002-10-15&to=2026-11-15', // a year half typed in a date input
+      'from=0020-10-15&to=2026-11-15',
+      'from=0202-10-15&to=2026-11-15',
+      'from=2026-10-15&to=0202-11-15', // From after To as well
       'from=today&to=2026-11-15', // not dates
       'from=2026-10-15&to=2026-11-31',
       'from=2026-02-29&to=2026-03-01',

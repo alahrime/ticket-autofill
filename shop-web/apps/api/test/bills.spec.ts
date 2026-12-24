@@ -204,7 +204,7 @@ describe('Bill history', () => {
   });
 
   it('refuses bad query values with 400', async () => {
-    for (const q of ['page=0', 'page=x', 'page=-1', 'from=2026-1-1', 'to=yesterday', 'from=2026-02-30', 'phone=abc', 'order=up'])
+    for (const q of ['page=0', 'page=x', 'page=-1', 'from=2026-1-1', 'to=yesterday', 'from=2026-02-30', 'phone=abc', 'order=up', 'from=0202-10-15', 'to=0020-11-15'])
       expect([q, (await get(`/api/invoices?${q}`))[0]]).toEqual([q, 400]);
   });
 
