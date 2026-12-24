@@ -76,6 +76,8 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 - `rls.spec` checks table grants but not schema-level `CREATE` for the app role or PUBLIC. Add that check when hosting is hardened (phase 5).
 - Parallel test runs against one Postgres server drop each other's `myopic_template`; a per-run template name would fix it.
 - The ticket create-token, the job index and sign-in lockouts are per process. Revisit all three before running more than one app instance (phase 5).
+- `OwnBills.estimates()` reads the open estimates twice (`tickets.list`, then raw jsonb). A row billed in between is just skipped; one query could feed both.
+- `day()` refuses years before 1000, while the tax report page allows 1990-2099; the server only blocks absurd years.
 
 ## What phase 1 removed, by commit
 
