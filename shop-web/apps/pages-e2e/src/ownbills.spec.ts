@@ -1,7 +1,7 @@
 // Our own bills on the desk page (web/admin.html), end to end: Approve & print, the first invoice number, the
 // print page in a new tab, Reprint, Fix bill and Save & reprint, and Bill history's "Revised". This runs its own
-// shop (made-up shop details, made-up old InvoMax bills 9000001-9000005) on a spare port and temp root, beside the
-// shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
+// shop (made-up shop details, made-up old InvoMax bills 9000001-9000005 in its legacy_invoices) on a spare port and
+// temp root, beside the shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { Db } from '@shop/pg';
+import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
 import { MAIN, REPO } from './global-setup';
-import { seedLegacy } from './legacy-seed';
-import { ADMIN, PASSWORD, PINS, car, createTicket, moveTicket, signIn } from './shop';
+import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
   name: 'TEST AUTO REPAIR',
@@ -43,6 +44,20 @@ async function sparePort(): Promise<number> {
   return port;
 }
 
+/** Old bills into shop `slug`'s legacy_invoices, in the run's database (DATABASE_URL, as the app role). */
+async function seedShopLegacy(slug: string, invoices: SeedInvoice[]): Promise<void> {
+  const url = process.env['DATABASE_URL'];
+  if (!url) throw new Error('DATABASE_URL is missing (global-setup)');
+  const db = Db.open(url, { max: 1 });
+  try {
+    const shop = await db.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [slug]));
+    if (!shop) throw new Error(`no shop ${slug}`);
+    await seedLegacy(db, shop.id, invoices);
+  } finally {
+    await db.close();
+  }
+}
+
 /** The own-bills shop: its root, the admin, its old bills, and the server answering. */
 async function startOwnShop(): Promise<void> {
   const port = await sparePort();
@@ -54,16 +69,14 @@ async function startOwnShop(): Promise<void> {
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
-  // the old bills, before the server starts (it reads only an invomax.db that is there at its start)
-  seedLegacy(
-    join(root, 'invomax.db'),
-    nos.map((no) => ({
-      no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
-      lines: [{ code: 'LABOR', desc: 'TEST LABOR', kind: 'labor' as const, qty: 1, unit: 1000 }],
-    })),
-  );
+  const old = nos.map((no) => ({
+    no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
+    lines: [{ code: 'LABOR', desc: 'TEST LABOR', kind: 'labor' as const, qty: 1, unit: 1000 }],
+  }));
+  // the old bills, in the shop's legacy_invoices: own bills number above them; Bill history and job mapping read them
+  await seedShopLegacy(SHOPS.ownBills, old);
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port) };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
   if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -370,6 +383,11 @@ test.describe('own billing on', () => {
     const page = await context.newPage();
     await page.goto('/admin');
     const no = await billAtDesk(context, page, t.last);
+    // Bill history lists the bill (so that it is gone from there after the delete below means something)
+    const listed = await context.newPage();
+    await listed.goto(`/bills?name=${t.last}`);
+    await expect(listed.getByRole('button', { name: `Open bill ${no}` })).toBeVisible();
+    await listed.close();
 
     // Delete bill beside Reprint and Fix bill
     const row = page.locator('#viewTicket .actions', { has: page.getByRole('button', { name: 'Reprint' }) });

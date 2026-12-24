@@ -40,7 +40,7 @@ describe('mechanic check-in', () => {
     expect(code).toBe(200);
     expect(t).not.toHaveProperty('deposits'); // the mechanic's view
     expect([t.status, t.mechanic, t.lines, t.notes, t.phone]).toEqual(['waiting', '', [], '', '(555)010-0000']);
-    const stored = s.store.get(t.id);
+    const stored = await s.tickets.get(t.id);
     expect(stored).not.toBeNull();
     expect([stored?.status, stored?.mechanic, stored?.lines, stored?.deposits, stored?.notes]).toEqual([
       'waiting',
@@ -52,7 +52,7 @@ describe('mechanic check-in', () => {
     expect(stored?.first).toBe('JANE');
     expect(t.id).not.toBe(77);
     expect([stored?.id, stored?.odometer, stored?.back_note]).toEqual([t.id, '', '']);
-    expect(s.store.get(77)).toBeNull();
+    expect(await s.tickets.get(77)).toBeNull();
     const [, list] = await call('/api/tickets', undefined, al);
     expect(list.tickets.map((x: J) => x.id)).toEqual([t.id]);
     const [, bo] = await call('/api/tickets', undefined, await s.tech('Bo Wrench'));
@@ -66,7 +66,7 @@ describe('mechanic check-in', () => {
     const [code, r] = await call('/api/tickets', noPhone, al);
     expect(code).toBe(400);
     expect(r.errors.phone).toBe('phone is required');
-    expect(s.store.list()).toEqual([]);
+    expect(await s.tickets.list()).toEqual([]);
     expect((await call('/api/tickets', 'not json', al))[0]).toBe(400);
   });
 
@@ -76,11 +76,11 @@ describe('mechanic check-in', () => {
     const [c2, t2] = await call('/api/tickets', { ...CAR, token: 'tok-00000001' }, al);
     expect([c1, c2]).toEqual([200, 200]);
     expect(t2.id).toBe(t1.id);
-    expect(s.store.list()).toHaveLength(1);
+    expect(await s.tickets.list()).toHaveLength(1);
     // keyed by user: another account's same token is its own ticket
     const [, t3] = await call('/api/tickets', { ...CAR, token: 'tok-00000001' }, await s.tech('Bo Wrench'));
     expect(t3.id).not.toBe(t1.id);
-    expect(s.store.list()).toHaveLength(2);
+    expect(await s.tickets.list()).toHaveLength(2);
   });
 
   it('a replay shows the ticket only while the mechanic still sees it', async () => {
@@ -93,6 +93,6 @@ describe('mechanic check-in', () => {
     const [moved] = await call(`/api/tickets/${t.id}/move`, { version: 1, to: 'working', mechanic: 'Bo Wrench' }, a);
     expect(moved).toBe(200);
     expect(await call('/api/tickets', body, al)).toEqual([404, { error: 'not found' }]); // Bo's job now
-    expect(s.store.list()).toHaveLength(1); // and no second ticket
+    expect(await s.tickets.list()).toHaveLength(1); // and no second ticket
   });
 });

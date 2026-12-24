@@ -1,20 +1,8 @@
 // Job mapping rules: which parts.csv job (or 'ignore') an InvoMax bill line is, by its code and the words of its
-// description. Accepted rules live in tickets.db's job_map (made here, if missing; Python never touches it).
-import type { DatabaseSync } from 'node:sqlite';
+// description. Accepted rules live in the shop's job_map rows (Postgres; every call takes the request's in-shop q).
 import { GENERIC_CODES, nowIso } from '@shop/domain';
 import { BadInput } from '../errors';
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS job_map (
-  id INTEGER PRIMARY KEY,
-  im_code TEXT NOT NULL,
-  words TEXT NOT NULL DEFAULT '',
-  job TEXT NOT NULL,
-  made_by TEXT NOT NULL,
-  made_at TEXT NOT NULL,
-  UNIQUE (im_code, words)
-);
-`;
+import type { Q } from '../pg/db';
 
 export const IGNORE = 'ignore';
 /** Matching costs line pairs x rules, on the event loop: a new rule past either cap is refused. */
@@ -100,63 +88,61 @@ export function matchRule(line: { code: string; words: string[] }, rules: Rule[]
 type Row = Omit<Rule, 'words'> & { words: string };
 const toRule = (r: Row): Rule => ({ ...r, words: r.words ? r.words.split(' ') : [] });
 
-/** job_map in tickets.db. `changes` counts this process's writes (the index's version key uses it). */
+const COLUMNS = 'id, im_code, words, job, made_by, made_at';
+const SHOP = "current_setting('app.shop_id')::int";
+/** The advisory lock class of a shop's rule writes (the second key is the shop id). */
+const RULE_WRITES = 0x6a6d6170; // 'jmap'
+
+/**
+ * A shop's job_map. Writes to one shop's rules take turns (as tickets.db's BEGIN IMMEDIATE made them): the caps hold,
+ * and a new rule's id is the shop's highest plus one, as SQLite numbered them; other shops never wait.
+ */
 export class JobMap {
-  changes = 0;
-
-  constructor(private readonly db: DatabaseSync) {
-    this.db.exec(SCHEMA);
+  async rules(q: Q): Promise<Rule[]> {
+    return (await q.rows<Row>(`SELECT ${COLUMNS} FROM job_map ORDER BY id`)).map(toRule);
   }
 
-  rules(): Rule[] {
-    return (this.db.prepare('SELECT id, im_code, words, job, made_by, made_at FROM job_map ORDER BY id').all() as Row[]).map(toRule);
-  }
-
-  /** Rule count and newest made_at: one cheap query, for the index's version key. */
-  version(): string {
-    const r = this.db.prepare('SELECT COUNT(*) AS n, MAX(made_at) AS at FROM job_map').get() as { n: number; at: string | null };
-    return `${r.n}|${r.at ?? ''}|${this.changes}`;
+  /**
+   * A digest of every rule of the shop as this transaction sees them, for the index's version key: any committed
+   * write (in any server process, in any second) changes it, and an uncommitted one doesn't. At most MAX_RULES rows.
+   */
+  async version(q: Q): Promise<string> {
+    const r = (await q.one<{ v: string }>(
+      `SELECT md5(coalesce(json_agg(json_build_array(id, im_code, words, job, made_by, made_at) ORDER BY id)::text, '')) AS v
+       FROM job_map`,
+    )) as { v: string };
+    return r.v;
   }
 
   /**
    * Adds the rule, or replaces the one with the same code and words (always allowed). A new rule past
    * MAX_RULES, or MAX_RULES_PER_CODE for its code, is BadInput('too many rules').
    */
-  put(r: { im_code: string; words: string[]; job: string }, by: string, now: Date = new Date()): Rule {
+  async put(q: Q, r: { im_code: string; words: string[]; job: string }, by: string, now: Date = new Date()): Promise<Rule> {
     const words = ruleWords(r.words).join(' ');
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const row = this.upsert(r.im_code, words, r.job, by, now);
-      this.db.exec('COMMIT');
-      this.changes++;
-      return toRule(row);
-    } catch (e) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
-      throw e;
+    await q.one(`SELECT pg_advisory_xact_lock(${RULE_WRITES}, ${SHOP})`);
+    const args = [r.im_code, words, r.job, by, nowIso(now)];
+    let row = await q.one<Row>(
+      `UPDATE job_map SET job = $3, made_by = $4, made_at = $5 WHERE im_code = $1 AND words = $2 RETURNING ${COLUMNS}`,
+      args,
+    );
+    if (!row) {
+      const n = (await q.one<{ n: number; code: number }>(
+        'SELECT count(*)::int AS n, count(*) FILTER (WHERE im_code = $1)::int AS code FROM job_map',
+        [r.im_code],
+      )) as { n: number; code: number };
+      if (n.n >= MAX_RULES || n.code >= MAX_RULES_PER_CODE) throw new BadInput('too many rules');
+      row = (await q.one<Row>(
+        `INSERT INTO job_map (shop_id, id, im_code, words, job, made_by, made_at)
+         SELECT ${SHOP}, coalesce(max(id), 0) + 1, $1, $2, $3, $4, $5 FROM job_map RETURNING ${COLUMNS}`,
+        args,
+      )) as Row;
     }
-  }
-
-  private upsert(imCode: string, words: string, job: string, by: string, now: Date): Row {
-    const stored = this.db.prepare('SELECT 1 AS ok FROM job_map WHERE im_code = ? AND words = ?').get(imCode, words);
-    if (!stored) {
-      const n = this.db
-        .prepare('SELECT COUNT(*) AS n, SUM(im_code = ?) AS code FROM job_map')
-        .get(imCode) as { n: number; code: number | null };
-      if (n.n >= MAX_RULES || (n.code ?? 0) >= MAX_RULES_PER_CODE) throw new BadInput('too many rules');
-    }
-    return this.db
-      .prepare(
-        `INSERT INTO job_map (im_code, words, job, made_by, made_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (im_code, words) DO UPDATE SET job = excluded.job, made_by = excluded.made_by, made_at = excluded.made_at
-         RETURNING id, im_code, words, job, made_by, made_at`,
-      )
-      .get(imCode, words, job, by, nowIso(now)) as Row;
+    return toRule(row);
   }
 
   /** Drops the rule with this code and words; false when there was none. */
-  remove(imCode: string, words: string[]): boolean {
-    const n = this.db.prepare('DELETE FROM job_map WHERE im_code = ? AND words = ?').run(imCode, ruleWords(words).join(' ')).changes;
-    this.changes++;
-    return Number(n) > 0;
+  async remove(q: Q, imCode: string, words: string[]): Promise<boolean> {
+    return (await q.run('DELETE FROM job_map WHERE im_code = $1 AND words = $2', [imCode, ruleWords(words).join(' ')])) > 0;
   }
 }

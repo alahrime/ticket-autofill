@@ -48,6 +48,9 @@ autocapitalize="words" autofocus required><br>${secret}<br><button>Sign in</butt
   );
 }
 
+/** The sign-in pages' line while the database has no sign-in shop (MYOPIC_SHOP) yet. */
+export const NOT_SET_UP = "This shop isn't set up yet.";
+
 /** First run: the setup-code form. */
 export function setupPage(msg = '', name = ''): string {
   return page(

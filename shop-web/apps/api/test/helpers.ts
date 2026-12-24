@@ -1,19 +1,20 @@
-// A real server on a free port over a temp SHOP_ROOT, and a client like tests/test_shop.py's call().
+// A real server on a free port over a temp SHOP_ROOT and a fresh Postgres database with the shop-1 shop, and a
+// client like tests/test_shop.py's call().
 import { copyFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { Ticket } from '@shop/domain';
+import { type Db, type Q } from '@shop/pg';
+import { freshDb, type SeedInvoice, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { Accounts } from '../src/accounts';
 import { createApp } from '../src/app';
 import { type Config, loadConfig } from '../src/config';
-import { openDb } from '../src/db';
 import type { History } from '../src/history/bills';
 import type { LinkStore } from '../src/history/links';
 import type { Deps } from '../src/http/deps';
 import { listen, openHistory } from '../src/server';
-import { TicketStore } from '../src/store';
-import { type SeedInvoice, seedLegacy } from './legacy-seed';
+import { type SaveOpts, TicketStore } from '../src/store';
 import { REPO_ROOT, tempDir } from './tmp';
 
 export const ADMIN = 'Owner Test';
@@ -77,12 +78,20 @@ export function sid(r: Reply): string {
 export type TestServer = {
   base: string;
   config: Config;
-  db: DatabaseSync;
+  /** The test's Postgres database (pools as the app role and the owner); dropped on close. */
+  pgDb: TestDb;
+  pg: Db;
+  /** The shop-1 shop every sign-in page serves. */
+  shopId: number;
+  /** fn in one transaction for shop-1. */
+  inShop<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+  /** The routes' ticket store (stateless: every call takes an in-shop q). */
   store: TicketStore;
+  /** shop-1's tickets through `store`, each call in its own transaction. */
+  tickets: ShopTickets;
   accounts: Accounts;
   server: Server;
-  /** invomax.db, read-only (an empty in-memory one when there is none), the links and Bill history. */
-  im: DatabaseSync;
+  /** The links, Bill history (shop-1's old bills are its legacy_* rows) and the rest of the routes' parts. */
   links: LinkStore;
   history: History;
   deps: Deps;
@@ -96,25 +105,67 @@ export type TestServer = {
   close(): Promise<void>;
 };
 
+export type ShopTickets = {
+  create(fields: Record<string, unknown>): Promise<Ticket>;
+  get(id: number): Promise<Ticket | null>;
+  list(statuses?: string[]): Promise<Ticket[]>;
+  save(t: Ticket, version: number, opts?: SaveOpts): Promise<Ticket>;
+  purge(now: Date): Promise<number>;
+  /** A row written straight into tickets with `data` as given (any JSON), numbered from the shop's counter. */
+  raw(status: string, data: unknown): Promise<number>;
+  /** Ticket `id`'s data column as stored (undefined: no such row). */
+  data(id: number): Promise<unknown>;
+};
+
+/** `store` on shop `shopId` of `db`, one transaction per call. */
+export function shopTickets(db: Db, shopId: number, store: TicketStore): ShopTickets {
+  const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => db.withShop(shopId, fn);
+  return {
+    create: (fields) => inShop((q) => store.create(q, fields)),
+    get: (id) => inShop((q) => store.get(q, id)),
+    list: (statuses) => inShop((q) => store.list(q, statuses)),
+    save: (t, version, opts) => inShop((q) => store.save(q, t, version, opts)),
+    purge: (now) => inShop((q) => store.purge(q, now)),
+    raw: (status, data) =>
+      inShop(async (q) => {
+        const shop = "current_setting('app.shop_id')::int";
+        const r = (await q.one<{ id: number }>(
+          `INSERT INTO shop_counters (shop_id, next_ticket) VALUES (${shop}, 2) ` +
+            'ON CONFLICT (shop_id) DO UPDATE SET next_ticket = shop_counters.next_ticket + 1 RETURNING next_ticket - 1 AS id',
+        )) as { id: number };
+        await q.run(`INSERT INTO tickets (shop_id, id, status, data, updated) VALUES (${shop}, $1, $2, $3::jsonb, '')`, [
+          r.id,
+          status,
+          JSON.stringify(data),
+        ]);
+        return r.id;
+      }),
+    data: (id) => inShop(async (q) => (await q.one<{ data: unknown }>('SELECT data FROM tickets WHERE id = $1', [id]))?.data),
+  };
+}
+
 /**
  * Temp SHOP_ROOT holding a copy of web/, parts.csv and vehicles.json, a fresh DB, and the admin and two mechanics.
- * `legacy`: old bills seeded into invomax.db before the server starts (none: the shop has no invomax.db, so bills
- * seeded later are not seen; [] makes an empty one that later seedLegacy calls add to).
+ * `legacy`: old bills seeded into shop-1's legacy_invoices before the server starts (none: the shop has no old bills
+ * until seedLegacy adds some).
  */
 export async function makeServer(opts: { admin?: boolean; stallMs?: number; legacy?: SeedInvoice[] } = {}): Promise<TestServer> {
   const { dir, done } = tempDir();
   cpSync(join(REPO_ROOT, 'web'), join(dir, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO_ROOT, f), join(dir, f));
-  const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
-  if (opts.legacy) seedLegacy(config.invomaxDb, opts.legacy);
-  const db = openDb(config.db);
-  const store = new TicketStore(db);
-  const accounts = new Accounts(db, { iterations: 1000 }); // fast hashes
+  const pgDb = await freshDb();
+  const shopId = await pgDb.shop('shop-1');
+  const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pgDb.db.withShop(shopId, fn);
+  const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: pgDb.url });
+  if (opts.legacy) await seedLegacy(pgDb.db, shopId, opts.legacy);
+  const store = new TicketStore();
+  const accounts = new Accounts(pgDb.db, { iterations: 1000 }); // fast hashes
   const ids: Record<string, number> = {};
-  if (opts.admin !== false) ids[ADMIN] = (await accounts.add(ADMIN, 'admin', PASSWORD)).id;
-  for (const [name, pin] of Object.entries(PINS)) ids[name] = (await accounts.add(name, 'mechanic', pin)).id;
-  const parts = openHistory(config, db);
+  if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
+  for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
+  const parts = openHistory(config, store);
   const deps: Deps = {
+    pg: pgDb.db,
     store,
     accounts,
     config,
@@ -148,11 +199,14 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   return {
     base,
     config,
-    db,
+    pgDb,
+    pg: pgDb.db,
+    shopId,
+    inShop,
     store,
+    tickets: shopTickets(pgDb.db, shopId, store),
     accounts,
     server,
-    im: parts.im,
     links: parts.links,
     history: parts.history,
     deps,
@@ -165,8 +219,7 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      parts.close();
-      db.close();
+      await pgDb.drop();
       done();
     },
   };

@@ -94,9 +94,9 @@ export function createApp(deps: Deps): Express {
   app.use(jobMapRoutes());
   app.use(suggestRoutes());
   app.use(appRoutes());
-  app.use((req, res) => {
+  app.use(async (req, res) => {
     // as shop.py: an /api/ GET or any POST needs a session first; then nothing here is 404
-    if ((req.path.startsWith('/api/') || req.method === 'POST') && !sessionOf(req))
+    if ((req.path.startsWith('/api/') || req.method === 'POST') && !(await sessionOf(req, res)))
       return void res.status(401).json({ error: 'sign in' });
     res.status(404).json({ error: 'not found' });
   });

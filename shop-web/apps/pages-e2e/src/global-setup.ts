@@ -1,16 +1,16 @@
-// Starts the built shop server (apps/api/dist/main.js) on a fresh temp SHOP_ROOT: a copy of web/, parts.csv and
+// Starts the built shop server (apps/api/dist/main.js) on a fresh Postgres database (from TEST_DATABASE_URL, as the api
+// tests do; DATABASE_URL then points every server this run starts at it, each serving its own shop: SHOPS) and a
+// fresh temp SHOP_ROOT: a copy of web/, parts.csv and
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
-// looks), a new tickets.db, the admin made with the server's own `admin <name>` command, two mechanics added
-// through the API, and Bill history's made-up data (two old InvoMax bills seeded into invomax.db before the server
-// starts, and two filled XKS-4827 tickets, one linked).
-// Never the real tickets.db. Returns the teardown.
+// looks), the admin made with the server's own `admin <name>` command, two mechanics added through the API, and Bill
+// history's made-up data (two old InvoMax bills seeded into the main shop's legacy_invoices, and two filled XKS-4827
+// tickets, one linked). Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { seedLegacy } from './legacy-seed';
-import { ADMIN, BASE, PASSWORD, PINS, PORT } from './shop';
+import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
+import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
@@ -24,19 +24,15 @@ function day(days = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** A v1 InvoMax link, as the old linking made it, straight into tickets.db (the server is up, so it waits for locks). */
-function linkOldBill(root: string, ticketId: number, invoiceNo: string): void {
-  const db = new DatabaseSync(join(root, 'tickets.db'));
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare("INSERT INTO invoice_finals (ticket_id, invoice_no, source, linked_at, linked_by) VALUES (?, ?, 'invomax', ?, 'auto')").run(
-      ticketId,
-      invoiceNo,
-      `${day()}T09:00:00`,
-    );
-  } finally {
-    db.close();
-  }
+/** A v1 InvoMax link of shop `shopId`, as the old linking made it, straight into invoice_finals. */
+function linkOldBill(pg: TestDb, shopId: number, ticketId: number, invoiceNo: string): Promise<number> {
+  return pg.db.withShop(shopId, (q) =>
+    q.run(
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by)
+       VALUES ($1, $2, $3, 'invomax', $4, 'auto')`,
+      [shopId, ticketId, invoiceNo, `${day()}T09:00:00`],
+    ),
+  );
 }
 
 /** Where config.app looks for the built admin app under a shop root. */
@@ -92,22 +88,41 @@ async function waitUp(server: ChildProcess, output: () => string): Promise<void>
   throw new Error(`the shop server didn't start on ${BASE}: ${output()}`);
 }
 
+/** A new database copied from a freshly migrated template, with the run's shops in it, and the main shop's id. */
+async function shopsDb(): Promise<{ pg: TestDb; main: number }> {
+  const url = process.env['TEST_DATABASE_URL'];
+  if (!url) throw new Error('Set TEST_DATABASE_URL (see shop-web/tools/pg-local.sh)');
+  await prepareTemplate(url);
+  const pg = await freshDb();
+  try {
+    const ids: Record<string, number> = {};
+    for (const slug of Object.values(SHOPS)) ids[slug] = await pg.shop(slug);
+    return { pg, main: ids[SHOPS.main] as number };
+  } catch (e) {
+    await pg.drop();
+    throw e;
+  }
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
   if (!existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npx nx run api:build`);
+  const { pg, main } = await shopsDb();
+  process.env['DATABASE_URL'] = pg.url; // the workers see it too: every server this run starts uses this database
   const root = mkdtempSync(join(tmpdir(), 'shop-pages-e2e-'));
   try {
     buildAdminApp(root);
   } catch (e) {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
     throw e;
   }
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO, f), join(root, f));
-  // The old InvoMax bills, made up, as v1's import stored them (plate already a key), before the server starts.
+  // The old InvoMax bills, made up, as v1's import stored them (plate already a key), in the main shop's legacy_invoices.
   // Job mapping gets more unmapped groups from the second LABOR lines (generic: one group per description's words).
   const JANE = { name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS4827', vehicle: '' };
-  seedLegacy(join(root, 'invomax.db'), [
+  await seedLegacy(pg.db, main, [
     { no: '9000001', date: '2026-11-20', ...JANE, parts: 12000, labor: 9000, total: 21000, lines: [
       { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
       { code: 'LABOR', desc: 'REPLACE REAR BRAKE PADS', kind: 'labor', qty: 1, unit: 8000 },
@@ -120,7 +135,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   ]);
   // Two names-only technicians: one new, one an account already has (listed once).
   writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ technicianNames: ['TEST TECH ONE', ' al fixit '] }));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT) };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), MYOPIC_SHOP: SHOPS.main };
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
     env,
@@ -161,15 +176,16 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
       return r.json();
     };
-    // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight in: nothing makes
-    // one now), one with no bill
+    // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight into Postgres: nothing
+    // makes one now), one with no bill
     const linked = await filledTicket(api, 'brakes squeak (linked)');
-    linkOldBill(root, linked, '9000001');
+    await linkOldBill(pg, main, linked, '9000001');
     await filledTicket(api, 'brakes squeak (no bill)');
   } catch (e) {
     server.kill();
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
     throw e;
   }
 
@@ -177,5 +193,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     server.kill();
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await pg.drop();
   };
 }

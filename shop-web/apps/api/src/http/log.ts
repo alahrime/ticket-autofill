@@ -2,7 +2,7 @@
 // status (or "dropped" / "error <Class>"), who asked (role#user id), seconds.
 import { appendFileSync } from 'node:fs';
 import type { Request, RequestHandler, Response } from 'express';
-import type { Session } from '../accounts';
+import type { User } from '../accounts';
 import { beforeHeaders } from './hooks';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -33,6 +33,18 @@ export function processGuard(path: string): (e: unknown) => void {
 }
 
 /**
+ * For Db.open's onError: an idle database connection dropped. Logs `error database connection <Class> <code>`; the
+ * message is left out (it can quote data). Never throws.
+ */
+export function poolGuard(path: string): (e: Error) => void {
+  return (e) => {
+    const raw = (e as { code?: unknown }).code;
+    const code = typeof raw === 'string' ? raw.replace(/[^\w]/g, '').slice(0, 40) : '';
+    logLine(path, `error database connection ${className(e)}${code ? ` ${code}` : ''}`);
+  };
+}
+
+/**
  * For process.on('uncaughtException') while serving (ruling R13): logs `error <Class>` (synchronously), then
  * exits 1, so run-shop.cmd starts a clean copy instead of serving on with state half-updated.
  */
@@ -44,8 +56,8 @@ export function crashExit(path: string, exit: (code: number) => void = (code) =>
 }
 
 /** Records the signed-in caller for this request's log line. */
-export function noteActor(res: Response, s: Session | null): void {
-  if (s) res.locals['actor'] = `${s.role}#${s.user_id}`;
+export function noteActor(res: Response, u: User | null): void {
+  if (u) res.locals['actor'] = `${u.role}#${u.id}`;
 }
 
 /**

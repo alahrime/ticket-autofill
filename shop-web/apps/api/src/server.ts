@@ -1,20 +1,18 @@
 // The listening server (shop.py serve() + pinweb.OnlyServer): one copy per port, stalled clients cut off.
-import { existsSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { Socket } from 'node:net';
-import type { DatabaseSync } from 'node:sqlite';
-import { Accounts } from './accounts';
+import { Accounts, shopIdBySlug } from './accounts';
 import { OwnBills } from './billing/ownbills';
 import { createApp } from './app';
-import { className, logLine } from './http/log';
-import type { Config } from './config';
-import { openDb } from './db';
+import { className, logLine, poolGuard } from './http/log';
+import { type Config, NO_DATABASE } from './config';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
 import type { Deps } from './http/deps';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
-import { emptyImDb, openImDb } from './legacy/imdb';
+import { Db } from './pg/db';
+import { pending } from './pg/migrate';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -55,81 +53,73 @@ export function listen(app: RequestListener, where: { host: string; port: number
 }
 
 /**
- * invomax.db's old bills (read-only; none when the file is missing, and it is never made), the links between
- * tickets and bills, our own bills, Bill history's read-only connection and the job index.
+ * The links between tickets and bills, our own bills, Bill history (with the shop's old bills) and the job index:
+ * all on Postgres, each call in the request's shop transaction.
  */
-export type HistoryParts = { im: DatabaseSync; links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex; close(): void };
+export type HistoryParts = { links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex };
 
-/** Opens what Bill history needs next to tickets.db (`db`); close() closes what it opened, never `db`. */
-export function openHistory(config: Config, db: DatabaseSync): HistoryParts {
-  const im = existsSync(config.invomaxDb) ? openImDb(config.invomaxDb) : emptyImDb();
-  try {
-    const links = new LinkStore(db); // makes invoice_finals before the read-only connection looks for it
-    const ownBills = new OwnBills(db, im, config); // makes own_bill_revisions and own_bill_counter
-    const jobs = new JobIndex(new JobMap(db), im, config.catalog); // makes job_map; built on first use
-    const history = new History(config.db, config.invomaxDb, ownBills);
-    return {
-      im,
-      links,
-      ownBills,
-      history,
-      jobs,
-      close: () => {
-        history.close();
-        im.close();
-      },
-    };
-  } catch (e) {
-    im.close();
-    throw e;
-  }
+/** Makes the parts Bill history and the job index need (nothing to open: the job index is built per shop on first use). */
+export function openHistory(config: Config, store: TicketStore): HistoryParts {
+  const links = new LinkStore();
+  const ownBills = new OwnBills(store, config);
+  return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), config.catalog) };
 }
 
+/** Why the server won't start on a database that lacks migrations, and what to run. */
+const notMigrated = (missing: string[]): string =>
+  `The database is missing migrations: ${missing.join(', ')}. Run: node shop-web/apps/api/dist/main.js migrate ` +
+  '(with DATABASE_OWNER_URL set to the database as its owner), then start the server again.';
+
 /**
- * Opens tickets.db and serves; the kiosk's old sessions go and, with no admin yet, a setup code is made. Deleted
- * tickets due for the purge go at start and every hour (opts.clock / opts.schedule: tests' own).
+ * Opens Postgres (config.databaseUrl), refuses to start unless every migration is applied, and serves; for the
+ * sign-in shop (config.shopSlug, when the database has it) the kiosk's old sessions go and, with no admin yet, a
+ * setup code is made. Every active shop's deleted tickets due for the purge go at start (before this resolves) and
+ * every hour (opts.clock / opts.schedule: tests' own).
  */
 export async function startServer(
   config: Config,
   opts: ListenOpts & PurgeOpts = {},
 ): Promise<{ port: number; close(): Promise<void> }> {
   const { clock, schedule, ...listenOpts } = opts;
-  const db = openDb(config.db);
+  if (!config.databaseUrl) throw new Error(NO_DATABASE);
+  const pg = Db.open(config.databaseUrl, { onError: poolGuard(config.log) });
   let server: Server;
-  let purge: { stop(): void };
-  let parts: HistoryParts | undefined;
+  let purge: ReturnType<typeof startPurge>;
   try {
-    const store = new TicketStore(db);
-    const accounts = new Accounts(db);
-    parts = openHistory(config, db);
-    const { links, ownBills, history, jobs } = parts;
-    const deps: Deps = { store, accounts, config, links, history, jobs, ownBills };
+    const missing = await pending(pg);
+    if (missing.length) throw new Error(notMigrated(missing));
+    const store = new TicketStore();
+    const accounts = new Accounts(pg);
+    const { links, ownBills, history, jobs } = openHistory(config, store);
+    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });
-    // straight after listening, before any request is read: a second copy that failed above changed nothing
+    // straight after listening: a second copy that failed above changed nothing
     try {
-      accounts.deleteKioskSessions();
-      makeSetupCode(accounts, config.setup);
-      purge = startPurge(store, config.log, { clock, schedule });
+      const shop = await shopIdBySlug(pg, config.shopSlug);
+      if (shop !== null)
+        await pg.withShop(shop, async (q) => {
+          await accounts.deleteKioskSessions(q);
+          await makeSetupCode(q, accounts, config.setup);
+        });
+      purge = startPurge(pg, store, config.log, { clock, schedule });
+      await purge.started;
     } catch (e) {
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
       throw e;
     }
   } catch (e) {
-    parts?.close();
-    db.close();
+    await pg.close();
     throw e;
   }
   const address = server.address();
-  const opened = parts;
   return {
     port: typeof address === 'object' && address ? address.port : config.port,
     close: async () => {
-      purge.stop();
+      await purge.stop();
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
-      opened.close();
-      db.close();
+      await pg.close();
     },
   };
 }

@@ -2,7 +2,9 @@
 // list's ETag, owners matched exactly, and the JSON bad-request / stalled-body cases on the real
 // POST /api/tickets. The kiosk parts are left out (the check-in iPad is retired): its tickets are made at
 // the desk here.
+import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
+import { join } from 'node:path';
 import { move } from '@shop/domain';
 import {
   ADMIN,
@@ -247,7 +249,7 @@ describe('tickets', () => {
       expect([code, Object.keys(r.errors ?? {})]).toEqual([400, ['mechanic']]);
     }
     await call(u3, { version: t.version, mechanic: 'al fixit' }, a);
-    s.accounts.setActive(s.ids['Al Fixit'] as number, false); // /api/users comes in a later task
+    await s.inShop((q) => s.accounts.setActive(q, s.ids['Al Fixit'] as number, false)); // /api/users comes in a later task
     [code, t] = await call(
       u3,
       { version: t.version + 1, mechanic: 'AL FIXIT', notes: 'kept' },
@@ -521,7 +523,7 @@ describe('tickets', () => {
     }
     expect(await count()).toBe(n + 6);
     // the token is the admin's own: another admin sending the same one makes their own ticket
-    const other = (await s.accounts.add('Second Desk', 'admin', PASSWORD)).id;
+    const other = (await s.inShop((q) => s.accounts.add(q, 'Second Desk', 'admin', PASSWORD))).id;
     const a2 = await s.signIn('admin', 'Second Desk', PASSWORD);
     const theirs = (
       await call(
@@ -532,6 +534,47 @@ describe('tickets', () => {
     )[1];
     expect(theirs.id).not.toBe(first.id);
     expect(other).toBeGreaterThan(0);
+  });
+
+  it('a create whose transaction rolls back after the handler remembers nothing: the retry makes a new ticket', async () => {
+    const a = await s.admin();
+    // the clock stands still: the rolled-back ticket and the next one have the same id and the same created
+    jest.useFakeTimers({
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval',
+        'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const realWithShop = s.pg.withShop.bind(s.pg);
+    const realCreate = s.store.create.bind(s.store);
+    let armed = true;
+    let created = false;
+    const spies = [
+      jest.spyOn(s.store, 'create').mockImplementation((q, d) => {
+        created = armed;
+        return realCreate(q, d);
+      }),
+      jest.spyOn(s.pg, 'withShop').mockImplementation((shopId, fn) =>
+        realWithShop(shopId, async (q) => {
+          const out = await fn(q);
+          if (created) {
+            created = armed = false;
+            throw new Error('COMMIT failed'); // after the handler: the whole request rolls back
+          }
+          return out;
+        }),
+      ),
+    ];
+    try {
+      const token = 'tok-' + 'r'.repeat(20);
+      expect((await call('/api/tickets', { ...CAR, first: 'Rolled', token }, a))[0]).toBe(500);
+      const between = (await call('/api/tickets', { ...CAR, first: 'Between' }, a))[1]; // takes the rolled-back id
+      const retry = (await call('/api/tickets', { ...CAR, first: 'Retried', token }, a))[1];
+      expect(retry.id).not.toBe(between.id);
+      expect(retry.first).not.toBe(between.first);
+      expect((await call(`/api/tickets/${retry.id}`, undefined, a))[1].first).toBe(retry.first);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it('remembers the last 500 create tokens', async () => {
@@ -802,9 +845,9 @@ describe('tickets', () => {
 
   it('owners match exactly; names fold only when picking', async () => {
     const a = await s.admin();
-    const st = s.store.create(CAR); // a ticket naming Al in other letters: not Al's
+    const st = await s.tickets.create(CAR); // a ticket naming Al in other letters: not Al's
     move(st, 'working', 'AL FIXIT');
-    s.store.save(st, 1);
+    await s.tickets.save(st, 1);
     const al = await s.tech('Al Fixit');
     expect((await call(`/api/tickets/${st.id}`, undefined, al))[0]).toBe(404);
     expect(
@@ -864,11 +907,12 @@ describe('tickets', () => {
     );
     expect([code, w.mechanic]).toEqual([200, 'Al Fixit']);
     // unknown stored keys stay in the database but are not shown
-    s.db
-      .prepare(
-        "UPDATE tickets SET data = json_set(data, '$.secret_extra', 'x') WHERE id = ?",
-      )
-      .run(t.id);
+    await s.inShop((q) =>
+      q.run(
+        "UPDATE tickets SET data = jsonb_set(data, '{secret_extra}', '\"x\"') WHERE id = $1",
+        [t.id],
+      ),
+    );
     const shown = (await call(url, undefined, a))[1];
     expect(shown).not.toHaveProperty('secret_extra');
     expect(Object.keys(shown)).toEqual([
@@ -899,6 +943,82 @@ describe('tickets', () => {
       'totals',
       'vin_warning',
     ]);
+  });
+});
+
+describe('field order (jsonb keeps no key order)', () => {
+  // key-order.stored.json: a stored ticket with odd key order and unknown keys (top level, in a line, in a
+  // deposit). key-order.reply.json: the bytes GET /api/tickets/7 replied for it on the SQLite server, before
+  // tickets moved to Postgres.
+  const fixture = (name: string): string => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
+
+  it("a stored ticket with an unknown key and odd key order replies in today's field order with the unknown key kept", async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    await s.inShop((q) =>
+      q.run(
+        "INSERT INTO tickets (shop_id, id, status, data, updated) VALUES (current_setting('app.shop_id')::int, 7, 'review', $1::jsonb, '')",
+        [fixture('key-order.stored.json')],
+      ),
+    );
+    const got = await s.call('/api/tickets/7', undefined, a);
+    expect([got.status, got.text]).toEqual([200, fixture('key-order.reply.json')]);
+    // a save writes the unknown keys back, wherever they were
+    const [code] = await call('/api/tickets/7', { version: 3, notes: 'saved' }, a);
+    expect(code).toBe(200);
+    const data = (await s.tickets.data(7)) as J;
+    expect([data.zz_future, data.lines[0].zz_line, data.deposits[0].zz_dep]).toEqual(['kept as is', true, 1]);
+  });
+});
+
+describe('NUL in ticket text (Postgres text and jsonb cannot hold U+0000)', () => {
+  const REFUSED = [400, { error: "text can't hold a NUL character" }];
+
+  it('a create carrying NUL anywhere is 400 and stores nothing', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    for (const body of [
+      { ...CAR, notes: 'a\u0000b' },
+      { ...CAR, lines: [{ desc: 'pads', qty: 1, price: 1, labor: 1, note: 'x\u0000' }] },
+    ])
+      expect(await call('/api/tickets', body, a)).toEqual(REFUSED);
+    expect(await call('/api/tickets', { ...CAR, first: 'jo\u0000' }, await s.tech('Al Fixit'))).toEqual(REFUSED);
+    expect(await s.tickets.list()).toEqual([]);
+    expect((await call('/api/tickets', CAR, a))[1].id).toBe(1); // no number was used up
+  });
+
+  it('a save carrying NUL is 400 and leaves the ticket as it was', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    const t = (await call('/api/tickets', CAR, a))[1];
+    const before = await s.tickets.data(t.id);
+    expect(await call(`/api/tickets/${t.id}`, { version: 1, notes: 'a\u0000b' }, a)).toEqual(REFUSED);
+    expect(await call(`/api/tickets/${t.id}`, { version: 1, lines: [{ desc: 'd\u0000', labor: 10 }] }, a)).toEqual(REFUSED);
+    expect(await s.tickets.data(t.id)).toEqual(before);
+    expect((await s.tickets.get(t.id))?.version).toBe(1);
+    // a send-back note is stored too (back_note)
+    const r = await s.tickets.raw('review', { ...CAR, mechanic: 'Al Fixit', lines: [{ desc: 'DIAG', labor: 60, id: 1 }] });
+    const stored = await s.tickets.data(r);
+    expect(await call(`/api/tickets/${r}/move`, { version: 1, to: 'working', note: 'redo\u0000' }, a)).toEqual(REFUSED);
+    expect(await s.tickets.data(r)).toEqual(stored);
+  });
+});
+
+describe('unpaired surrogates in ticket text (jsonb cannot hold one)', () => {
+  const REFUSED = [400, { error: "text can't hold an unpaired surrogate" }];
+
+  it('a create or a save carrying a lone surrogate is 400 and stores nothing', async () => {
+    s = await makeServer();
+    const a = await s.admin();
+    // raw JSON escapes: JSON.parse turns them into lone UTF-16 surrogates
+    expect(await call('/api/tickets', JSON.stringify({ ...CAR }).replace('}', ',"notes":"a\\ud800"}'), a)).toEqual(REFUSED);
+    expect(await call('/api/tickets', JSON.stringify({ ...CAR }).replace('}', ',"lines":[{"desc":"x\\udc00","labor":1}]}'), a)).toEqual(REFUSED);
+    expect(await s.tickets.list()).toEqual([]);
+    const t = (await call('/api/tickets', { ...CAR, notes: 'pair \u{1F697} ok' }, a))[1]; // a well-formed pair is fine
+    expect([t.id, t.notes]).toEqual([1, 'pair \u{1F697} ok']);
+    const before = await s.tickets.data(1);
+    expect(await call('/api/tickets/1', '{"version": 1, "notes": "b\\udfff"}', a)).toEqual(REFUSED);
+    expect(await s.tickets.data(1)).toEqual(before);
   });
 });
 
@@ -973,6 +1093,6 @@ describe('JSON bodies on POST /api/tickets', () => {
     expect(Date.now() - start).toBeLessThan(5000);
     expect((await s.call('/api/me', undefined, c)).status).toBe(200);
     expect(s.log()).toContain('POST /api/tickets dropped');
-    expect(s.store.list()).toEqual([]);
+    expect(await s.tickets.list()).toEqual([]);
   });
 });

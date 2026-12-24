@@ -4,6 +4,7 @@ import { type RequestHandler, Router } from 'express';
 import { BadInput, NotFound } from '../errors';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
+import { shopRoute } from '../http/shop-route';
 import { queryValues, signedIn } from '../view';
 
 /** After Express decodes it: im<an InvoMax bill number as stored, odd ones too (1-40 characters)> or t<1-9 digits>. */
@@ -29,7 +30,7 @@ export function billRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
   const admin = signedIn('admin');
 
-  r.get('/api/invoices', admin, validRequest, (req, res) => {
+  r.get('/api/invoices', admin, validRequest, shopRoute('admin', async ({ q }, req, res) => {
     const url = req.originalUrl;
     const page = first(url, 'page');
     if (page !== undefined && !/^[1-9]\d{0,5}$/.test(page)) throw new BadInput('page must be 1 or more');
@@ -38,7 +39,7 @@ export function billRoutes(): Router {
     const order = first(url, 'order');
     if (order !== undefined && order !== 'newest' && order !== 'oldest') throw new BadInput('order must be newest or oldest');
     res.json(
-      depsOf(req).history.search({
+      await depsOf(req).history.search(q, {
         invoice: first(url, 'invoice'),
         name: first(url, 'name'),
         phone: first(url, 'phone'),
@@ -50,25 +51,25 @@ export function billRoutes(): Router {
         order: first(url, 'order') === 'oldest' ? 'oldest' : 'newest',
       }),
     );
-  });
+  }));
 
-  r.get('/api/invoices/:key', admin, validKey, (req, res) => {
-    const b = depsOf(req).history.bill(String(req.params['key']));
+  r.get('/api/invoices/:key', admin, validKey, shopRoute('admin', async ({ q }, req, res) => {
+    const b = await depsOf(req).history.bill(q, String(req.params['key']));
     if (!b) throw new NotFound('no such bill');
     res.json(b);
-  });
+  }));
 
-  r.get('/api/invoices/:key/new-ticket', admin, validKey, (req, res) => {
-    const f = depsOf(req).history.newTicket(String(req.params['key']));
+  r.get('/api/invoices/:key/new-ticket', admin, validKey, shopRoute('admin', async ({ q }, req, res) => {
+    const f = await depsOf(req).history.newTicket(q, String(req.params['key']));
     if (!f) throw new NotFound('no such bill');
     res.json(f);
-  });
+  }));
 
-  r.get('/api/customers/:phone', admin, (req, res) => {
+  r.get('/api/customers/:phone', admin, shopRoute('admin', async ({ q }, req, res) => {
     const phone = String(req.params['phone']);
-    const c = /^\d{3,15}$/.test(phone) ? depsOf(req).history.customer(phone) : null;
+    const c = /^\d{3,15}$/.test(phone) ? await depsOf(req).history.customer(q, phone) : null;
     if (!c) throw new NotFound('no such customer');
     res.json(c);
-  });
+  }));
   return r;
 }

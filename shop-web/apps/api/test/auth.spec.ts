@@ -13,6 +13,8 @@ let s: TestServer;
 afterEach(() => s.close());
 
 const readCode = (): string => readFileSync(s.config.setup, 'utf8').trim();
+/** What the server does at start: a setup code while there is no admin. */
+const setupCode = (): Promise<void> => s.inShop((q) => makeSetupCode(q, s.accounts, s.config.setup));
 
 describe('pages and sign-in', () => {
   beforeEach(async () => {
@@ -77,7 +79,12 @@ describe('pages and sign-in', () => {
     expect((await s.call('/')).text).not.toContain('/checkin');
     // a kiosk session Python made is no session here
     const token = 'k'.repeat(43);
-    s.db.prepare("INSERT INTO sessions VALUES (?, NULL, 'kiosk', ?, 0)").run(tokenHash(token), 4e9);
+    await s.inShop((q) =>
+      q.run(
+        "INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 0, 'kiosk', 4e9, 0)",
+        [tokenHash(token), s.shopId],
+      ),
+    );
     expect((await s.call('/api/me', undefined, `sid=${token}`)).status).toBe(401);
   });
 
@@ -92,6 +99,8 @@ describe('pages and sign-in', () => {
     const unknown = errLine(await s.call('/login/tech', { name: 'Nobody Here', secret: '123456' }));
     expect(unknown).toEqual(errLine(await s.call('/login/tech', { name: 'Al Fixit', secret: '123456' })));
     expect(unknown).toEqual([401, 'Wrong name or PIN.']);
+    // a name Postgres text can't hold (NUL) is just an unknown name
+    expect(errLine(await s.call('/login/tech', { name: 'Al\0Fixit', secret: PINS['Al Fixit'] as string }))).toEqual(unknown);
     r = await s.call('/login/tech', { name: '<b>x</b>', secret: '1' });
     expect(r.text).not.toContain('<b>');
     expect(r.text).toContain('value="&lt;b&gt;x&lt;/b&gt;"'); // escaped
@@ -135,7 +144,7 @@ describe('pages and sign-in', () => {
   });
 
   it('sign-in messages', async () => {
-    s.accounts.setActive(s.ids['Bo Wrench'] as number, false);
+    await s.inShop((q) => s.accounts.setActive(q, s.ids['Bo Wrench'] as number, false));
     const off = errLine(await s.call('/login/tech', { name: 'Bo Wrench', secret: PINS['Bo Wrench'] }));
     expect(off).toEqual(errLine(await s.call('/login/tech', { name: 'Nobody Here', secret: '123456' })));
     expect(off).toEqual([401, 'Wrong name or PIN.']);
@@ -189,10 +198,10 @@ describe('first-run setup', () => {
 
   it('first run setup', async () => {
     expect(existsSync(s.config.setup)).toBe(false);
-    makeSetupCode(s.accounts, s.config.setup);
+    await setupCode();
     const code = readCode();
     expect(code).toMatch(/^[\w-]{12}$/);
-    makeSetupCode(s.accounts, s.config.setup); // a restart keeps a live code
+    await setupCode(); // a restart keeps a live code
     expect(readCode()).toBe(code);
     expect((await s.call('/setup')).text).toContain('action="/setup"');
     const form = { code, name: 'First Boss', password: 'made-up-pass-5', again: 'made-up-pass-5' };
@@ -218,34 +227,34 @@ describe('first-run setup', () => {
     expect(existsSync(s.config.setup)).toBe(false);
     expect(await s.call('/setup')).toMatchObject({ status: 404, body: { error: 'not found' } });
     expect((await s.call('/setup', form, undefined, { 'CF-Connecting-IP': '203.0.113.8' })).status).toBe(404); // once only
-    makeSetupCode(s.accounts, s.config.setup); // with an admin: no code made
+    await setupCode(); // with an admin: no code made
     expect(existsSync(s.config.setup)).toBe(false);
     writeFileSync(s.config.setup, 'stale\n');
-    makeSetupCode(s.accounts, s.config.setup); // ... and an old one is removed
+    await setupCode(); // ... and an old one is removed
     expect(existsSync(s.config.setup)).toBe(false);
     const log = s.log();
     for (const secret of ['made-up-pass-5', code, 'First Boss']) expect(log).not.toContain(secret);
   });
 
   it('two setups at once make one admin', async () => {
-    makeSetupCode(s.accounts, s.config.setup);
+    await setupCode();
     const form = { code: readCode(), password: 'made-up-pass-5', again: 'made-up-pass-5' };
     const [one, two] = await Promise.all([
       s.call('/setup', { ...form, name: 'First Boss' }),
       s.call('/setup', { ...form, name: 'Second Boss' }),
     ]);
     expect([one.status, two.status].sort()).toEqual([303, 404]);
-    expect(s.accounts.list('admin').length).toBe(1);
+    expect((await s.inShop((q) => s.accounts.list(q, 'admin'))).length).toBe(1);
   });
 
   it('setup code expires', async () => {
-    makeSetupCode(s.accounts, s.config.setup);
+    await setupCode();
     const old = readCode();
     const t = Date.now() / 1000 - 86401;
     utimesSync(s.config.setup, t, t);
     const form = { code: old, name: 'First Boss', password: 'made-up-pass-5', again: 'made-up-pass-5' };
     expect((await s.call('/setup', form)).status).toBe(401); // over 24 hours old
-    makeSetupCode(s.accounts, s.config.setup); // the next start makes a new one
+    await setupCode(); // the next start makes a new one
     expect(readCode()).not.toBe(old);
   });
 });

@@ -6,6 +6,11 @@ export const BASE = `http://127.0.0.1:${PORT}`;
 export const ADMIN = 'Owner Test';
 export const PASSWORD = 'made-up-pass-1';
 export const PINS: Record<string, string> = { 'Al Fixit': '246810', 'Bo Wrench': '135790' };
+/**
+ * The shops in the run's Postgres database (global-setup makes them): the main server's, the own-billing spec's
+ * second server's, and the bundle walk-up check's. Each server serves one (MYOPIC_SHOP), so their accounts stay apart.
+ */
+export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', walkUp: 'walk-up' } as const;
 
 export type Ticket = {
   id: number;

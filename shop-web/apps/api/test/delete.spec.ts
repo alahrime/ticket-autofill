@@ -1,7 +1,9 @@
 // Delete, restore and the 14-day purge: who may do which, what the lists and the one-ticket GET show after.
 import { markDeleted, nowIso, type Ticket } from '@shop/domain';
+import { Client } from 'pg';
+import { startPurge } from '../src/purge';
 import { startServer } from '../src/server';
-import { CAR, makeServer, send, type TestServer } from './helpers';
+import { CAR, makeServer, send, shopTickets, type TestServer } from './helpers';
 
 jest.setTimeout(60_000);
 
@@ -123,7 +125,7 @@ describe('delete and restore', () => {
     const w = await made(a);
     const theirs = await made(a, {}, 'working', 'Bo Wrench');
     expect(await call(`/api/tickets/${theirs.id}/delete`, { version: theirs.version }, al)).toEqual([404, { error: 'no such ticket' }]);
-    expect(s.store.get(theirs.id)?.status).toBe('working');
+    expect((await s.tickets.get(theirs.id))?.status).toBe('working');
     expect((await call(`/api/tickets/${w.id}/delete`, { version: 1 }, bo))[0]).toBe(200);
     expect(await call(`/api/tickets/${w.id}`, undefined, al)).toEqual([410, { error: 'removed by the desk' }]); // unassigned: anyone's
     expect((await call('/api/tickets/999/delete', { version: 1 }, al))[0]).toBe(404);
@@ -169,7 +171,7 @@ describe('delete and restore', () => {
       const [code, r] = await call(path, body, a);
       expect([code, r.error, r.ticket?.version]).toEqual([409, "can't change a deleted ticket", 2]);
     }
-    expect(s.store.get(t.id)).toMatchObject({ status: 'deleted', version: 2, notes: '' });
+    expect(await s.tickets.get(t.id)).toMatchObject({ status: 'deleted', version: 2, notes: '' });
   });
 
   it('a move never reaches deleted, and an unknown status is echoed at most 20 characters', async () => {
@@ -179,7 +181,7 @@ describe('delete and restore', () => {
     const long = `<b>${'x'.repeat(200)}`;
     const [code, r] = await call(`/api/tickets/${t.id}/move`, { version: 1, to: long }, a);
     expect([code, r.error]).toEqual([409, `can't go from waiting to ${long.slice(0, 20)}`]);
-    expect(s.store.get(t.id)?.status).toBe('waiting');
+    expect((await s.tickets.get(t.id))?.status).toBe('waiting');
   });
 });
 
@@ -200,29 +202,30 @@ describe('create tokens and deleted tickets (R9)', () => {
     const given = (await call(`/api/tickets/${b.id}/move`, { version: 1, to: 'working', mechanic: 'Al Fixit' }, a))[1];
     await call(`/api/tickets/${b.id}/delete`, { version: given.version }, a);
     expect(await call('/api/tickets', { ...CAR, token: 'tok-mech-0002' }, bo)).toEqual([404, { error: 'not found' }]);
-    expect(s.store.list(['waiting', 'working', 'deleted']).map((x) => x.id)).toEqual([b.id, c.id, t.id]);
+    expect((await s.tickets.list(['waiting', 'working', 'deleted'])).map((x) => x.id)).toEqual([b.id, c.id, t.id]);
   });
 
   it('after a purge, or with the id taken again, the old token makes a new ticket', async () => {
     const a = await s.admin();
     const t = (await call('/api/tickets', { ...CAR, token: 'tok-desk-0002' }, a))[1];
-    const newer = await made(a); // so t isn't the newest row, which the purge keeps
+    const newer = await made(a);
     await call(`/api/tickets/${t.id}/delete`, { version: 1 }, a);
     const later = new Date();
     later.setDate(later.getDate() + 15);
-    expect(s.store.purge(later)).toBe(1);
-    expect(s.store.get(t.id)).toBeNull();
-    // missing: a miss, so a new ticket, under a new id (the newest row stayed, so SQLite gives max + 1)
+    expect(await s.tickets.purge(later)).toBe(1);
+    expect(await s.tickets.get(t.id)).toBeNull();
+    // missing: a miss, so a new ticket, under the shop's next number
     const [code, n] = await call('/api/tickets', { ...CAR, first: 'jo', token: 'tok-desk-0002' }, a);
     expect([code, n.first, n.status]).toEqual([200, 'JO', 'waiting']);
     expect(n.id).toBe(newer.id + 1);
     // the same id under another created time (written by hand, or by another program): also a miss
-    s.db.prepare('DELETE FROM tickets WHERE id = ?').run(n.id);
-    s.db.prepare('INSERT INTO tickets (id, status, data) VALUES (?, ?, ?)').run(n.id, 'waiting', JSON.stringify({ ...CAR, created: '2001-01-01T00:00:00' }));
+    await s.inShop((q) =>
+      q.run("UPDATE tickets SET data = $2::jsonb WHERE id = $1", [n.id, JSON.stringify({ ...CAR, created: '2001-01-01T00:00:00' })]),
+    );
     const [c2, m] = await call('/api/tickets', { ...CAR, first: 'mo', token: 'tok-desk-0002' }, a);
     expect([c2, m.first]).toEqual([200, 'MO']);
     expect(m.id).not.toBe(n.id);
-    expect(s.store.get(n.id)?.created).toBe('2001-01-01T00:00:00'); // the stranger is untouched
+    expect((await s.tickets.get(n.id))?.created).toBe('2001-01-01T00:00:00'); // the stranger is untouched
     // and the new one is what the token names now
     expect((await call('/api/tickets', { ...CAR, token: 'tok-desk-0002' }, a))[1].id).toBe(m.id);
   });
@@ -233,15 +236,10 @@ describe('a stored deposits value TS cannot read (R12)', () => {
   const LINE = { desc: 'diag', qty: 1, price: null, labor: 60, code: '', id: 1 };
 
   /** A live row written straight into the DB, `deposits` as given. */
-  const row = (deposits: unknown, status = 'waiting', extra: object = {}): number =>
-    Number(
-      s.db
-        .prepare('INSERT INTO tickets (status, data) VALUES (?, ?)')
-        .run(status, JSON.stringify({ ...CAR, deposits, ...extra })).lastInsertRowid,
-    );
+  const row = (deposits: unknown, status = 'waiting', extra: object = {}): Promise<number> =>
+    s.tickets.raw(status, { ...CAR, deposits, ...extra });
   /** The deposits value as stored now. */
-  const stored = (id: number): unknown =>
-    (JSON.parse((s.db.prepare('SELECT data FROM tickets WHERE id = ?').get(id) as { data: string }).data) as J).deposits;
+  const stored = async (id: number): Promise<unknown> => ((await s.tickets.data(id)) as J).deposits;
   const later = (): Date => {
     const d = new Date();
     d.setDate(d.getDate() + 15);
@@ -250,61 +248,61 @@ describe('a stored deposits value TS cannot read (R12)', () => {
 
   it.each(DAMAGED)('a delete keeps %j: never purged, purge_on null', async (value) => {
     const a = await s.admin();
-    const id = row(value);
-    s.store.create(CAR); // the newest row
+    const id = await row(value);
+    await s.tickets.create(CAR);
     expect((await call(`/api/tickets/${id}/delete`, { version: 1 }, a))[0]).toBe(200);
-    expect(stored(id)).toEqual(value);
+    expect(await stored(id)).toEqual(value);
     const list = (await call('/api/tickets?status=deleted', undefined, a))[1];
     expect(list.tickets.map((x: J) => [x.id, x.purge_on, x.deposits])).toEqual([[id, null, []]]); // shown as none
-    expect(s.store.purge(later())).toBe(0);
-    expect(stored(id)).toEqual(value);
+    expect(await s.tickets.purge(later())).toBe(0);
+    expect(await stored(id)).toEqual(value);
   });
 
   it.each(DAMAGED)('delete, restore and delete again keep %j', async (value) => {
     const a = await s.admin();
-    const id = row(value);
-    s.store.create(CAR);
+    const id = await row(value);
+    await s.tickets.create(CAR);
     expect((await call(`/api/tickets/${id}/delete`, { version: 1 }, a))[0]).toBe(200);
     expect((await call(`/api/tickets/${id}/restore`, { version: 2 }, a))[1]).toMatchObject({ status: 'waiting' });
-    expect(stored(id)).toEqual(value);
+    expect(await stored(id)).toEqual(value);
     expect((await call(`/api/tickets/${id}/delete`, { version: 3 }, a))[0]).toBe(200);
-    expect(s.store.purge(later())).toBe(0);
-    expect(stored(id)).toEqual(value);
+    expect(await s.tickets.purge(later())).toBe(0);
+    expect(await stored(id)).toEqual(value);
   });
 
   it.each(DAMAGED)("a mechanic's edit and move keep %j", async (value) => {
     const al = await s.tech('Al Fixit');
-    const id = row(value, 'working', { mechanic: 'Al Fixit', lines: [LINE] });
+    const id = await row(value, 'working', { mechanic: 'Al Fixit', lines: [LINE] });
     expect((await call(`/api/tickets/${id}`, { version: 1, notes: 'checked' }, al))[0]).toBe(200);
-    expect(stored(id)).toEqual(value);
+    expect(await stored(id)).toEqual(value);
     expect((await call(`/api/tickets/${id}/move`, { version: 2, to: 'review' }, al))[1]).toMatchObject({ status: 'review' });
-    expect(stored(id)).toEqual(value);
+    expect(await stored(id)).toEqual(value);
   });
 
   it.each(DAMAGED)('the desk keeps %j unless it sends deposits, which replace it', async (value) => {
     const a = await s.admin();
-    const id = row(value);
+    const id = await row(value);
     expect((await call(`/api/tickets/${id}`, { version: 1, notes: 'x' }, a))[0]).toBe(200);
-    expect(stored(id)).toEqual(value); // no deposits sent: kept
+    expect(await stored(id)).toEqual(value); // no deposits sent: kept
     const [code, t] = await call(`/api/tickets/${id}`, { version: 2, deposits: [{ amount: 50 }] }, a);
     expect([code, t.deposits.map((x: J) => x.amount)]).toEqual([200, [50]]);
-    expect((stored(id) as J[]).map((x) => x.amount)).toEqual([50]); // deliberately replaced by a valid list
+    expect(((await stored(id)) as J[]).map((x) => x.amount)).toEqual([50]); // deliberately replaced by a valid list
     expect((await call(`/api/tickets/${id}`, { version: 3, deposits: [] }, a))[0]).toBe(200);
-    expect(stored(id)).toEqual([]); // and the desk may clear it, as any list
+    expect(await stored(id)).toEqual([]); // and the desk may clear it, as any list
   });
 
-  it('a ticket read nowhere counts as holding a deposit (fails closed); a new one does not', () => {
-    const copy = { ...(s.store.create(CAR) as Ticket) }; // a copy the store never read
+  it('a ticket read nowhere counts as holding a deposit (fails closed); a new one does not', async () => {
+    const copy = { ...(await s.tickets.create(CAR)) }; // a copy the store never read
     expect(s.store.purgeOn(markDeleted(copy, 'admin#1', nowIso()))).toBeNull();
-    const fresh = s.store.create(CAR);
+    const fresh = await s.tickets.create(CAR);
     expect(s.store.purgeOn(markDeleted(fresh, 'admin#1', nowIso()))).toMatch(/^\d{4}-\d\d-\d\d$/);
   });
 });
 
 describe('purge', () => {
   /** A ticket of `status` deleted `days` ago, straight into the store. */
-  function deleted(status: string, days: number, deposit = 0): Ticket {
-    const t = s.store.create(deposit ? { ...CAR, deposits: [{ amount: deposit }] } : CAR);
+  async function deleted(status: string, days: number, deposit = 0): Promise<Ticket> {
+    const t = await s.tickets.create(deposit ? { ...CAR, deposits: [{ amount: deposit }] } : CAR);
     t.status = status;
     if (status === 'approved' || status === 'filled') {
       t.mechanic = 'Al Fixit';
@@ -312,38 +310,38 @@ describe('purge', () => {
     }
     const when = new Date();
     when.setDate(when.getDate() - days);
-    s.store.save(markDeleted(t, 'admin#1', nowIso(when)), 1);
+    await s.tickets.save(markDeleted(t, 'admin#1', nowIso(when)), 1);
     return t;
   }
 
-  it('removes unfinished tickets deleted 15 days ago, keeps the rest', () => {
-    const old = deleted('working', 15);
-    const oldWait = deleted('waiting', 15);
-    const sent = deleted('approved', 15);
-    const filled = deleted('filled', 15);
-    const recent = deleted('review', 13);
-    const live = s.store.create(CAR);
-    expect(s.store.purge(new Date())).toBe(2);
-    expect(s.store.get(old.id)).toBeNull();
-    expect(s.store.get(oldWait.id)).toBeNull();
-    for (const x of [sent, filled, recent, live]) expect(s.store.get(x.id)).not.toBeNull();
-    expect(s.store.purge(new Date())).toBe(0);
+  it('removes unfinished tickets deleted 15 days ago, keeps the rest', async () => {
+    const old = await deleted('working', 15);
+    const oldWait = await deleted('waiting', 15);
+    const sent = await deleted('approved', 15);
+    const filled = await deleted('filled', 15);
+    const recent = await deleted('review', 13);
+    const live = await s.tickets.create(CAR);
+    expect(await s.tickets.purge(new Date())).toBe(2);
+    expect(await s.tickets.get(old.id)).toBeNull();
+    expect(await s.tickets.get(oldWait.id)).toBeNull();
+    for (const x of [sent, filled, recent, live]) expect(await s.tickets.get(x.id)).not.toBeNull();
+    expect(await s.tickets.purge(new Date())).toBe(0);
     const in2days = new Date();
     in2days.setDate(in2days.getDate() + 2);
-    expect(s.store.purge(in2days)).toBe(1); // the review one, now 15 days old
-    expect(s.store.get(recent.id)).toBeNull();
+    expect(await s.tickets.purge(in2days)).toBe(1); // the review one, now 15 days old
+    expect(await s.tickets.get(recent.id)).toBeNull();
   });
 
   it('never removes a ticket with a deposit (R10): purge_on is null', async () => {
-    const paid = deleted('working', 15, 100);
-    const unpaid = deleted('working', 15);
-    s.store.create(CAR); // the newest row
-    expect(s.store.purge(new Date())).toBe(1);
-    expect(s.store.get(unpaid.id)).toBeNull(); // no deposit: still purged
-    expect(s.store.get(paid.id)?.deposits).toHaveLength(1);
+    const paid = await deleted('working', 15, 100);
+    const unpaid = await deleted('working', 15);
+    await s.tickets.create(CAR);
+    expect(await s.tickets.purge(new Date())).toBe(1);
+    expect(await s.tickets.get(unpaid.id)).toBeNull(); // no deposit: still purged
+    expect((await s.tickets.get(paid.id))?.deposits).toHaveLength(1);
     const far = new Date();
     far.setDate(far.getDate() + 400);
-    expect(s.store.purge(far)).toBe(0);
+    expect(await s.tickets.purge(far)).toBe(0);
     const list = (await call('/api/tickets?status=deleted', undefined, await s.admin()))[1];
     expect(list.tickets.map((x: J) => [x.id, x.deleted_from, x.purge_on])).toEqual([[paid.id, 'working', null]]);
   });
@@ -352,58 +350,56 @@ describe('purge', () => {
     const when = new Date();
     when.setDate(when.getDate() - 15);
     /** A deleted waiting row 15 days old written straight into the DB, `deposits` as given (absent: no key). */
-    const raw = (...deposits: unknown[]): number => {
+    const raw = (...deposits: unknown[]): Promise<number> => {
       const data: Record<string, unknown> = { ...CAR, deleted_at: nowIso(when), deleted_by: 'admin#1', deleted_from: 'waiting' };
       if (deposits.length) data['deposits'] = deposits[0];
-      return Number(s.db.prepare("INSERT INTO tickets (status, data) VALUES ('deleted', ?)").run(JSON.stringify(data)).lastInsertRowid);
+      return s.tickets.raw('deleted', data);
     };
-    const one = raw({ amount: 100 }); // a single object, not a list
-    const nul = raw(null);
-    const str = raw('100');
-    const none = raw(); // no key: an old row, deposit-free
-    const empty = raw([]);
-    s.store.create(CAR); // the newest row
+    const one = await raw({ amount: 100 }); // a single object, not a list
+    const nul = await raw(null);
+    const str = await raw('100');
+    const none = await raw(); // no key: an old row, deposit-free
+    const empty = await raw([]);
+    await s.tickets.create(CAR);
     const list = (await call('/api/tickets?status=deleted', undefined, await s.admin()))[1];
     const on = Object.fromEntries(list.tickets.map((x: J) => [x.id, x.purge_on]));
     expect([on[one], on[nul], on[str]]).toEqual([null, null, null]);
     expect(typeof on[none]).toBe('string');
     expect(typeof on[empty]).toBe('string');
-    expect(s.store.purge(new Date())).toBe(2);
-    expect([one, nul, str, none, empty].map((id) => s.store.get(id) !== null)).toEqual([true, true, true, false, false]);
+    expect(await s.tickets.purge(new Date())).toBe(2);
+    const left = await Promise.all([one, nul, str, none, empty].map((id) => s.tickets.get(id)));
+    expect(left.map((t) => t !== null)).toEqual([true, true, true, false, false]);
     const far = new Date();
     far.setDate(far.getDate() + 400);
-    expect(s.store.purge(far)).toBe(0); // never, however long
+    expect(await s.tickets.purge(far)).toBe(0); // never, however long
   });
 
-  it('never removes the newest row, so no id is handed out twice', () => {
-    const old = deleted('waiting', 15); // the newest row
-    expect(s.store.purge(new Date())).toBe(0);
-    expect(s.store.get(old.id)).not.toBeNull();
-    const next = s.store.create(CAR);
-    expect(next.id).toBe(old.id + 1);
-    expect(s.store.purge(new Date())).toBe(1); // a newer ticket exists now: a later run takes it
-    expect(s.store.get(old.id)).toBeNull();
-    expect(s.store.create(CAR).id).toBe(next.id + 1); // still never old.id again
+  it('removes the newest ticket too: a purged number is never handed out again', async () => {
+    const old = await deleted('waiting', 15); // the newest row
+    expect(await s.tickets.purge(new Date())).toBe(1);
+    expect(await s.tickets.get(old.id)).toBeNull();
+    expect((await s.tickets.create(CAR)).id).toBe(old.id + 1); // the shop's counter, not MAX(id) + 1
   });
 
-  it('never removes a row that is not deleted, whatever its JSON says', () => {
-    const t = s.store.create({ ...CAR });
-    s.db.prepare('UPDATE tickets SET data = ? WHERE id = ?').run(
-      JSON.stringify({ ...CAR, deleted_from: 'waiting', deleted_at: '2001-01-01T00:00:00' }),
-      t.id,
+  it('never removes a row that is not deleted, whatever its data says', async () => {
+    const t = await s.tickets.create({ ...CAR });
+    await s.inShop((q) =>
+      q.run('UPDATE tickets SET data = $2::jsonb WHERE id = $1', [
+        t.id,
+        JSON.stringify({ ...CAR, deleted_from: 'waiting', deleted_at: '2001-01-01T00:00:00' }),
+      ]),
     );
-    s.db.prepare("INSERT INTO tickets (status, data) VALUES ('deleted', 'not json')").run();
-    expect(s.store.purge(new Date())).toBe(0);
-    expect(s.db.prepare('SELECT COUNT(*) AS n FROM tickets').get()).toEqual({ n: 2 });
+    await s.tickets.raw('deleted', 'not an object'); // a deleted row whose data is no ticket: not ours to judge
+    expect(await s.tickets.purge(new Date())).toBe(0);
+    expect(await s.inShop((q) => q.rows('SELECT count(*)::int AS n FROM tickets'))).toEqual([{ n: 2 }]);
   });
 
   it('runs at start and every hour, logs only the count, survives a failure', async () => {
-    const t = deleted('working', 20);
-    const keep = deleted('working', 1);
-    s.store.create(CAR); // the newest row: never purged
+    const t = await deleted('working', 20);
+    const keep = await deleted('working', 1);
     let now = new Date();
     let broken = false;
-    const ticks: Array<() => void> = [];
+    const ticks: Array<() => Promise<void>> = [];
     const server = await startServer(
       { ...s.config, port: 0 },
       {
@@ -411,26 +407,26 @@ describe('purge', () => {
           if (broken) throw new RangeError('clock gone wrong');
           return now;
         },
-        schedule: (f: () => void) => {
+        schedule: (f: () => Promise<void>) => {
           ticks.push(f);
           return { stop: () => ticks.splice(0) };
         },
       },
     );
     try {
-      expect(s.store.get(t.id)).toBeNull(); // at start
+      expect(await s.tickets.get(t.id)).toBeNull(); // at start
       expect(s.log()).toMatch(/ purged 1\n$/);
       expect(ticks).toHaveLength(1);
-      (ticks[0] as () => void)(); // nothing to purge yet
-      expect(s.store.get(keep.id)).not.toBeNull();
+      await (ticks[0] as () => Promise<void>)(); // nothing to purge yet
+      expect(await s.tickets.get(keep.id)).not.toBeNull();
       now = new Date(now.getTime() + 14 * 86_400_000);
-      (ticks[0] as () => void)();
-      expect(s.store.get(keep.id)).toBeNull(); // an hour's tick
+      await (ticks[0] as () => Promise<void>)();
+      expect(await s.tickets.get(keep.id)).toBeNull(); // an hour's tick
       const purged = s.log().trim().split('\n').map((l) => l.slice(20)).filter((l) => l.startsWith('purge'));
       expect(purged).toEqual(['purged 1', 'purged 1']); // none for 0
       expect(s.log()).not.toMatch(/JANE|TESTCASE|555/);
       broken = true; // the purge fails: logged by class, and the server goes on
-      expect(() => (ticks[0] as () => void)()).not.toThrow();
+      await expect((ticks[0] as () => Promise<void>)()).resolves.toBeUndefined();
       expect(s.log()).toMatch(/ purge error RangeError\n$/);
       expect(s.log()).not.toMatch(/clock gone wrong/);
       expect((await send(`http://127.0.0.1:${server.port}`, 'GET', '/api/me')).status).toBe(401);
@@ -438,5 +434,32 @@ describe('purge', () => {
       await server.close();
     }
     expect(ticks).toHaveLength(0); // the hourly timer stopped on close
+  });
+
+  it('purges every active shop in its own transaction, and no other', async () => {
+    const shopB = await s.pgDb.shop('shop-b');
+    const shopC = await s.pgDb.shop('shop-c');
+    const old = new Date();
+    old.setDate(old.getDate() - 20);
+    const gone = { ...CAR, deleted_at: nowIso(old), deleted_by: 'admin#1', deleted_from: 'waiting' };
+    const a = await s.tickets.raw('deleted', gone);
+    const b = await shopTickets(s.pg, shopB, s.store).raw('deleted', gone);
+    const c = await shopTickets(s.pg, shopC, s.store).raw('deleted', gone);
+    const owner = new Client({ connectionString: s.pgDb.ownerUrl });
+    await owner.connect();
+    await owner.query("UPDATE shops SET status = 'suspended' WHERE id = $1", [shopC]).finally(() => owner.end());
+    const ticks: Array<() => Promise<void>> = [];
+    const purge = startPurge(s.pg, s.store, s.config.log, {
+      schedule: (f) => {
+        ticks.push(f);
+        return { stop: () => undefined };
+      },
+    });
+    await purge.started;
+    await purge.stop();
+    expect(s.log()).toMatch(/ purged 2\n$/);
+    expect(await s.tickets.get(a)).toBeNull();
+    expect(await shopTickets(s.pg, shopB, s.store).get(b)).toBeNull();
+    expect(await shopTickets(s.pg, shopC, s.store).get(c)).not.toBeNull(); // not active: left alone
   });
 });

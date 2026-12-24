@@ -2,11 +2,12 @@
 // no SHOP_ROOT, its root by walking up to web/admin.html (loadConfig). The walk-up runs on a copy of the bundle in a
 // throwaway tree outside the repo (an empty web/admin.html at its top), never near the real tickets.db.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { MAIN, REPO } from './global-setup';
+import { SHOPS } from './shop';
 
 /** child is parent or below it. */
 const inside = (child: string, parent: string): boolean => {
@@ -31,6 +32,7 @@ test('the bundle walks up to the nearest web/admin.html', () => {
     const modules = [join(REPO, 'shop-web', 'apps', 'api', 'node_modules'), join(REPO, 'shop-web', 'node_modules')];
     const env: NodeJS.ProcessEnv = { ...process.env, NODE_PATH: modules.join(delimiter) };
     delete env['SHOP_ROOT'];
+    env['MYOPIC_SHOP'] = SHOPS.walkUp; // its own shop in the run's database: the main shop's accounts stay as they are
     const pass = 'made-up-pass-9';
     const r = spawnSync(process.execPath, [join(dist, 'main.js'), 'admin', 'Walk Test'], {
       cwd: dist,
@@ -39,8 +41,7 @@ test('the bundle walks up to the nearest web/admin.html', () => {
       encoding: 'utf8',
     });
     expect(r.stderr).not.toMatch(/web\/admin\.html not found|Cannot find module/);
-    expect([r.status, r.stdout]).toEqual([0, expect.stringContaining('Admin Walk Test is ready')]);
-    expect(existsSync(join(root, 'tickets.db'))).toBe(true); // that root, the throwaway one
+    expect([r.status, r.stdout]).toEqual([0, expect.stringContaining('Admin Walk Test is ready')]); // found a root
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
