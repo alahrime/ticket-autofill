@@ -274,8 +274,8 @@ export class OwnBills {
   }
 
   /**
-   * The stored ticket and its data column as stored, the row locked (FOR UPDATE) until the transaction ends: no
-   * save gets in between. NotFound if missing.
+   * The stored ticket and its data column as stored. `lock` (the default): the row is locked (FOR UPDATE) until the
+   * transaction ends, so no save gets in between; false: a plain read, for a read-only GET. NotFound if missing.
    */
   private async ticketRow(q: Q, id: number, lock = true): Promise<{ t: Ticket; raw: unknown }> {
     const row = await q.one<{ data: unknown }>(`SELECT data FROM tickets WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);

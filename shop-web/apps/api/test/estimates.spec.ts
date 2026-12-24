@@ -1,6 +1,8 @@
 // Estimates: a ticket with status 'estimate' that prints but counts for nothing (no board, search, tax report or
 // technician) until Approve & print makes it one of our bills, noted as previously an estimate. Made-up data only.
 import { purgeable } from '@shop/domain';
+import type { Q } from '@shop/pg';
+import { AlreadyBilled } from '../src/errors';
 import { CAR, makeServer, type TestServer } from './helpers';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,6 +25,12 @@ const confirmed = (next = 9000010): Promise<number> =>
   );
 /** Ticket `id`'s stored version. */
 const version = async (id: number): Promise<number | undefined> => (await s.tickets.get(id))?.version;
+/** The shop's next own number (undefined before the confirm). */
+const nextNo = async (): Promise<number | undefined> =>
+  (await s.inShop((q) => q.one<{ next_no: number }>('SELECT next_no FROM own_bill_counter')))?.next_no;
+/** The shop's finals (our bills and typed ones). */
+const finals = (): Promise<{ ticket_id: number; invoice_no: string }[]> =>
+  s.inShop((q) => q.rows('SELECT ticket_id, invoice_no FROM invoice_finals ORDER BY invoice_no'));
 const today = (): string => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -176,5 +184,96 @@ describe('the customer said yes', () => {
     const b = (await post(`/api/tickets/${t.id}/bill`, { version: t.version })).body;
     expect(b).not.toHaveProperty('estimate');
     expect((await get(`/api/invoices/t${t.id}`)).body.own.estimate).toBeNull();
+  });
+});
+
+describe('under races and failures', () => {
+  /** An estimate ready to bill (a technician named): its ticket. */
+  async function ready(): Promise<J> {
+    await confirmed();
+    return estimate({ mechanic: 'Al Fixit' });
+  }
+  /** OwnBills.approve in its own shop transaction, as a request runs it, on `wrap(q)`. */
+  const approve = (id: number, v: number, wrap: (q: Q) => Q = (q) => q) =>
+    s.pg.withShop(s.shopId, (q) => s.deps.ownBills.approve(wrap(q), id, v, 'admin#1', new Date()));
+
+  it('approving one estimate twice at once makes one bill and one invoice number', async () => {
+    const t = await ready();
+    const got = await Promise.allSettled([approve(t.id, t.version), approve(t.id, t.version)]);
+    expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const e = (got.find((g) => g.status === 'rejected') as PromiseRejectedResult).reason as AlreadyBilled;
+    expect([e.constructor, e.invoice_no]).toEqual([AlreadyBilled, '9000010']);
+    const bill = (got.find((g) => g.status === 'fulfilled') as PromiseFulfilledResult<J>).value;
+    expect(bill).toMatchObject({ invoice_no: '9000010', estimate: { no: `E-${t.id}`, date: today() } });
+    expect(await finals()).toEqual([{ ticket_id: t.id, invoice_no: '9000010' }]);
+    expect(await s.inShop((q) => q.rows('SELECT invoice_no, revision FROM own_bill_revisions'))).toEqual([{ invoice_no: '9000010', revision: 1 }]);
+    expect(await nextNo()).toBe(9000011); // moved by one
+    expect((await s.tickets.get(t.id))?.status).toBe('filled');
+    expect((await get('/api/estimates')).body.estimates).toEqual([]);
+  });
+
+  it('approving one estimate twice at once over HTTP: one 201, one 409 with the number', async () => {
+    const t = await ready();
+    const rs = await Promise.all([post(`/api/tickets/${t.id}/bill`, { version: t.version }), post(`/api/tickets/${t.id}/bill`, { version: t.version })]);
+    expect(rs.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(rs.find((r) => r.status === 409)?.body.invoice_no).toBe('9000010');
+    expect(await finals()).toHaveLength(1);
+    expect(await nextNo()).toBe(9000011);
+  });
+
+  it('an estimate approve that fails leaves it an estimate and uses no number', async () => {
+    const t = await ready();
+    // fails after the bill's invoice_finals row is in, as a dropped connection or a full disk would
+    const failing = (q: Q): Q => ({
+      ...q,
+      run: async (sql, params) => {
+        if (sql.includes('INSERT INTO own_bill_revisions')) {
+          const mid = await q.rows("SELECT invoice_no FROM invoice_finals WHERE source = 'ours'");
+          expect(mid).toEqual([{ invoice_no: '9000010' }]); // the bill was inserted before the failure
+          throw new Error('revision insert failed');
+        }
+        return q.run(sql, params);
+      },
+    });
+    await expect(approve(t.id, t.version, failing)).rejects.toThrow('revision insert failed');
+    const after = await s.tickets.get(t.id);
+    expect([after?.status, after?.version, after?.estimated]).toEqual(['estimate', t.version, undefined]);
+    expect(await finals()).toEqual([]);
+    expect(await s.inShop((q) => q.rows('SELECT 1 FROM own_bill_revisions'))).toEqual([]);
+    expect(await nextNo()).toBe(9000010); // unchanged
+    expect((await get('/api/estimates')).body.estimates.map((x: J) => x.id)).toEqual([t.id]);
+    // pressed again, it takes the number the failure didn't use
+    expect((await post(`/api/tickets/${t.id}/bill`, { version: t.version })).body).toMatchObject({ invoice_no: '9000010', estimate: { no: `E-${t.id}` } });
+  });
+});
+
+describe('who can see an estimate', () => {
+  it('a technician and another shop never see an estimate', async () => {
+    const t = await estimate({ mechanic: 'Al Fixit', lines: [{ desc: 'FRONT PADS', code: 'FBP', qty: 1, price: 777.77 }] });
+    const live = (await post('/api/tickets', { ...CAR, first: 'John' })).body;
+    // A's technician, named on it: not in a list, not on the board, not by id
+    const al = await s.tech('Al Fixit');
+    expect((await get('/api/tickets', al)).body.tickets.map((x: J) => x.id)).toEqual([live.id]);
+    for (const q of ['estimate', 'waiting,working,review,approved,filled,estimate', 'deleted'])
+      expect((await get(`/api/tickets?status=${q}`, al)).body.tickets.map((x: J) => x.id)).not.toContain(t.id);
+    expect((await get(`/api/tickets/${t.id}`, al)).status).toBe(404);
+    expect((await get(`/api/estimates/${t.id}`, al)).status).toBe(403);
+    // shop B's admin, with A's estimate id
+    const shopB = await s.pgDb.shop('shop-b');
+    await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Quillon Bexley', 'admin', 'made-up-pass-b'));
+    const b = `sid=${await s.accounts.login(shopB, 'Quillon Bexley', 'made-up-pass-b', 'admin', '127.0.0.1')}`;
+    expect((await get(`/api/estimates/${t.id}`, b)).status).toBe(404);
+    expect((await get('/api/estimates', b)).body.estimates).toEqual([]);
+    expect((await get(`/api/tickets/${t.id}`, b)).status).toBe(404);
+    expect((await get('/api/tickets?status=estimate', b)).body.tickets).toEqual([]);
+    // A's admin does see it: the 404s above are the wall, not a missing estimate
+    expect((await get(`/api/estimates/${t.id}`)).status).toBe(200);
+    // not in price suggestions while it is an estimate; billed, its price counts
+    const sug = '/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1';
+    expect(JSON.stringify((await get(sug)).body)).not.toContain('777.77');
+    await confirmed();
+    expect((await post(`/api/tickets/${t.id}/bill`, { version: t.version })).status).toBe(201);
+    expect(JSON.stringify((await get(sug)).body)).toContain('777.77');
+    expect(JSON.stringify((await get(sug, b)).body)).not.toContain('777.77');
   });
 });

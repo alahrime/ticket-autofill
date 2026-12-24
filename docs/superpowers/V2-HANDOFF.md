@@ -1,6 +1,6 @@
 # Myopic v2: handoff after phase 2 (Postgres with shops and row-level security)
 
-Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plans: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md` and `plans/2026-12-10-v2-phase2-postgres-shops-rls.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 3 (per-shop settings, catalog, and tax and supplies rules).
+Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forward (below). Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plans: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md` and `plans/2026-12-10-v2-phase2-postgres-shops-rls.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 3 (per-shop settings, catalog, and tax and supplies rules).
 
 ## What phase 2 changed, by commit
 
@@ -12,6 +12,36 @@ Branch `claude/friendly-johnson-lfr2ev`. Spec: `specs/2026-12-09-hosted-multi-sh
 6. **80957ce, Postgres only, isolation suite, docs.** `src/db.ts`, `test/sqlite.spec.ts` and `config.db` / `config.invomaxDb` are gone; no SQLite code is left. Migration 003 lets the app role read `schema_migrations`, and the server refuses to start while a migration is missing, naming them and saying to run `node shop-web/apps/api/dist/main.js migrate` (which reads `DATABASE_OWNER_URL`). With no row for `MYOPIC_SHOP` the server starts, and the sign-in pages say "This shop isn't set up yet." `apps/api/test/isolation.spec.ts` reads every operation from `openapi.yaml`, calls each as shop A's admin and technician with shop B's ids, numbers, phone, plate and keys, and checks that no reply shows B's made-up marker values and that B's rows (a `withShop(B)` snapshot of every shop table, plus B's sessions) don't change.
 
 7. **The final-review fixes.** Migration 004 walls `sessions` (above); the expired-session prune runs in its own no-shop transaction on each login, not in the login's shop transaction. The job index keys its rules on an `md5` of the shop's `job_map` rows read in the request's transaction (no per-process counter), so every process sees a same-second replace and an uncommitted write is never cached as committed. `ShopCtx.onCommit(fn)` runs `fn` after `COMMIT`, before the reply; the create-token memo uses it. `migrate` runs before the config is read (it needs only `DATABASE_OWNER_URL`). A dropped idle database connection is logged as `error database connection <Class> <code>`. `rls.spec` also pins the app role's exact grants and checks that `public` has no owner-run views and no SECURITY DEFINER functions; the isolation suite also searches B's amounts (dollars and cents) and next invoice number, and fails if either of A's identities was signed out or never answered.
+
+## Merged forward from v1
+
+`953ab82` is a real merge of `origin/main` (`9c24b0d..0e43b64`, 19 commits) into v2, with v1's new server code ported to Postgres in the same commit; the next commit adds the cross-shop and race tests below. Plan: `plans/2026-12-24-v2-catch-up-v1-december.md`; specs: `specs/2026-12-21-{estimates,one-page-deposits,tax-report-address}-design.md`. No migration was needed: estimates are tickets, and the address and the estimate note live in ticket JSON and bill snapshots.
+
+**The 19 commits, by feature:**
+
+- **One-page bills, deposits on new tickets and bill fixes, the $135 storage fee:** `834edf8`, `8e3ba62` (handoff).
+- **Monthly Tax Gross Income report and the customer's address:** `6ec2292` (spec), `4f7718c`, `3b5f7bd` (e2e), `194eb03` (handoff), `197a84a` (prints the totals only). v2: `apps/api/src/history/taxreport.ts`, `GET /api/reports/tax` in `shopRoute('admin')`, reading `legacy_invoices` (not `im_invoices`), `invoice_finals` and the filled tickets, all scoped by RLS.
+- **Estimates:** `6db5a0e`, `cfe7fa6` (spec), `d045111` (plan), `e74ce9b` (API, printout, page, the note on bills), `e655054` (+ Estimate on the desk; Customer approved bills one), `cd560aa` (handoff), `0ed3e08` (the form opens at once; Saved estimates), `a69959f` (handoff). v2: a ticket with status `estimate`, numbered `E-<id>`; Approve & print is the same `OwnBills.approve` (the shop's `own_bill_counter` row locked first, then `FOR UPDATE` on the ticket), so two presses at once make one bill and the other gets 409 with its number; a failure rolls the whole shop transaction back and leaves it an estimate. A deleted estimate is purged after 14 days like an unfinished ticket (`PURGED_FROM`); a live one never is.
+- **The desk:** `9cd6f8d` (Oil Change adds its three lines; ticket text boxes type in capitals; Job mapping out of the menu, `/jobs` still served), `0e43b64` (handoff).
+- **v1 handoff notes only:** `ffc3858`, `1278955`.
+
+**v1 checks retired because own billing is always on in v2** (the `ownBilling` gate was removed in phase 1):
+
+- `estimates.spec` "own billing off: no estimates at all" was deleted, and its `/api/needs-bill` line dropped (that route was removed in phase 1).
+- `contract.spec` lost main's `ownBilling` and `importWait` lines; "Own billing (404 while off)." left the two estimate descriptions in `openapi.yaml`.
+- e2e `theme.spec` "desk board at 375px": main expected 2 header rows without Estimate. In v2 Estimate always shows, so the phone header is now **3 rows**: `New ticket`, `Estimate`, `Bill history`, `Monthly Tax Gross Income`, `Menu`. This is the one main expected value changed, and only because of the gate.
+- v2's e2e "board shows Bill history and Job mapping links" now checks Estimate, Bill history, the tax button and Saved estimates, and that `#linkJobs` is gone.
+
+**Found by the cross-shop tests:** the report's day check built the date with `new Date(y, m, d)`, which reads years 0-99 as 1900-1999, so `from=0000-01-01` passed and Postgres (no year 0) failed the query with a 500. `day()` in `apps/api/src/routes/bills.ts` now uses `setFullYear` and needs year 1 or later; the Bill history search shares it.
+
+**Per-shop values left as v1 has them, for phase 3 to make shop settings:**
+
+- **The shop name on the tax report:** `GET /api/reports/tax` returns `config.shopInfo.name`, one per server process.
+- **The 6% tax rate:** the default of `taxableCents` (`libs/domain/src/bill.ts`) and the `0.06::float8` given to our bills and typed finals in `taxreport.ts` (old bills carry their own `tax_rate`). `billAmounts`' rate and supplies rule are phase 3's anyway.
+- **The $135 storage fee:** `STORAGE_NOTICE` in `apps/admin-app/src/print/billText.ts`, printed on every bill.
+- **Oil Change's three lines:** `OIL_CHANGE` in `web/admin.html` (OIL CHANGE with its labor blank, OIL FILTER $19.99, 5 x FULLY SYNTHETIC OIL $12.99), the owner's prices.
+- **Pages and code still naming InvoMax:** kept as `main` has them (the tax report's `*` rows say "Billed in the old system"; `BillDetail`'s `InvoMaxBill`, the `invomax` source value and `im` keys, comments in `admin.html`, `TaxReport.tsx`, `JobMapping.tsx`, `billText.ts`). The wording pass is phase 3's, with the phase 3 wording list below.
+- **The 375px header is now 3 rows** (above). Phase 3's header work should decide whether that stays.
 
 ## The single sign-in shop, until phase 4
 

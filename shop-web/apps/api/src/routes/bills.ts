@@ -16,11 +16,16 @@ const validKey: RequestHandler = (req, _res, next) => {
   next(typeof key === 'string' && BILL_KEY.test(key) ? undefined : 'route');
 };
 
-/** YYYY-MM-DD that is a real day. */
+/**
+ * YYYY-MM-DD that is a real day. The year is set with setFullYear (new Date(y, ...) reads 0-99 as 1900-1999) and
+ * must be 1 or later: Postgres has no year 0, so 0000-01-01 would fail in the query (a 500) instead of here.
+ */
 function day(v: string, name: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
-  if (!m || !d || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) throw new BadInput(`${name} must be a date (YYYY-MM-DD)`);
+  const d = new Date(2000, 0, 1);
+  if (m) d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!m || Number(m[1]) < 1 || d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3]))
+    throw new BadInput(`${name} must be a date (YYYY-MM-DD)`);
   return v;
 }
 
