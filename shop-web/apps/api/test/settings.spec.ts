@@ -1,7 +1,7 @@
 // Shop settings in Postgres (settings/store.ts, settings/check.ts): the defaults of a shop with no row, bills that
 // freeze the rule and notice they were made with, the first number, names-only technicians, /shop-logo, and the
 // owner's `shop-setup` command that loads v1's files. Made-up shops, names and addresses only.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { billAmounts, SHOP1_RULE, type TaxRule, taxedCents } from '@shop/domain';
 import { runShopSetupCommand } from '../src/cli';
@@ -17,6 +17,7 @@ jest.setTimeout(60_000);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
 
+const rmFile = (f: string): void => rmSync(f);
 const AT = '2026-12-24T10:00:00';
 const LINES = [{ desc: 'BRAKE PADS', qty: 1, price: 100, labor: 50 }];
 const R1: TaxRule = { ...SHOP1_RULE, taxRateBp: 700 };
@@ -267,13 +268,15 @@ describe('checkEdit', () => {
 describe('shop-setup', () => {
   let folder: ReturnType<typeof tempDir>;
   let out: string[];
+  let err: string[];
   beforeEach(() => {
     folder = tempDir();
     out = [];
+    err = [];
   });
   afterEach(() => folder.done());
 
-  const io = { out: (x: string) => void out.push(x), prompt: () => Promise.reject(new Error('no prompts')) };
+  const io = { out: (x: string) => void out.push(x), err: (x: string) => void err.push(x), prompt: () => Promise.reject(new Error('no prompts')) };
   const file = (v: unknown): void =>
     writeFileSync(join(folder.dir, 'shop-settings.json'), typeof v === 'string' ? v : JSON.stringify(v));
   const run = (args: string[] = ['--shop', 'shop-1', folder.dir]): Promise<number> =>
@@ -394,6 +397,73 @@ describe('shop-setup', () => {
     expect(await run()).toBe(1);
     expect(out.join('\n')).toContain('logo');
     expect(await now()).toEqual(DEFAULT_SETTINGS);
+  });
+
+  const PARTS_HEADER = 'code,description,aliases,sided,part_price,labor_price\n';
+  const catalog = (): Promise<J> => inShop((q) => s.deps.catalog.all(q));
+
+  it('shop-setup loads parts.csv in place of the catalog, in the same run as the settings', async () => {
+    file({ shop: HEADER });
+    writeFileSync(join(folder.dir, 'parts.csv'), `\ufeff${PARTS_HEADER}ZQ1,MADE-UP WIDGET,widget|gizmo,yes,12.5,30\r\nZQ2,MADE-UP GASKET,,no,1,0\r\n`);
+    expect(await run()).toBe(0);
+    expect(await catalog()).toEqual([
+      { code: 'ZQ1', description: 'MADE-UP WIDGET', aliases: ['widget', 'gizmo'], sided: true, part_price: 12.5, labor_price: 30 },
+      { code: 'ZQ2', description: 'MADE-UP GASKET', aliases: [''], sided: false, part_price: 1, labor_price: 0 },
+    ]);
+    expect(await now()).toMatchObject(HEADER);
+    expect(out.join('\n')).toContain('parts: 2 parts');
+    out = [];
+    expect(await run()).toBe(0); // the same file again: nothing to change
+    expect(out.join('\n')).toMatch(/nothing changed/i);
+    // parts.csv alone is a setup folder too
+    rmFile(join(folder.dir, 'shop-settings.json'));
+    writeFileSync(join(folder.dir, 'parts.csv'), `${PARTS_HEADER}ZQ3,MADE-UP CLIP,,no,2,2\n`);
+    expect(await run()).toBe(0);
+    expect((await catalog()).map((p: J) => p.code)).toEqual(['ZQ3']);
+  });
+
+  it('a bad parts.csv fails the run, naming the file and row, and writes nothing', async () => {
+    const before = await catalog();
+    expect(before.length).toBeGreaterThan(40); // the repo's parts.csv, as makeServer loads it
+    file({ shop: HEADER, technicianNames: ['TEST TECH NINE'] });
+    writeFileSync(join(folder.dir, 'logo.png'), PNG);
+    writeFileSync(join(folder.dir, 'parts.csv'), `${PARTS_HEADER}ZQ1,MADE-UP WIDGET,,no,1,1\nZQ2,MADE-UP GASKET,,no,abc,1\n`);
+    expect(await run()).toBe(1);
+    expect(out.join('\n')).toContain('parts.csv: row 3: part_price');
+    expect(out.join('\n')).toMatch(/nothing changed/i);
+    expect(await now()).toEqual(DEFAULT_SETTINGS);
+    expect(await inShop((q) => settings.logo(q))).toBeNull();
+    expect(await catalog()).toEqual(before);
+    // one over 1 MiB, refused before it is read
+    writeFileSync(join(folder.dir, 'parts.csv'), PARTS_HEADER);
+    truncateSync(join(folder.dir, 'parts.csv'), 1024 * 1024 + 1);
+    out = [];
+    expect(await run()).toBe(1);
+    expect(out.join('\n')).toContain('parts.csv: the file must be at most 1 MiB');
+    expect(await catalog()).toEqual(before);
+  });
+
+  it('a logo over 256 KiB is refused from its size, without reading it', async () => {
+    file({ shop: HEADER });
+    writeFileSync(join(folder.dir, 'logo.png'), '');
+    truncateSync(join(folder.dir, 'logo.png'), 3 * 1024 ** 3); // 3 GiB, sparse: reading it would throw
+    expect(await run()).toBe(1);
+    expect(out.join('\n')).toContain('logo.png: the logo must be at most 256 KiB');
+    expect(await now()).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('warns on stderr about top-level keys it does not know, and goes on; v1 keys stay silent', async () => {
+    file({ shop: HEADER, invomaxDir: 'C:/x', backupTargets: [], ownBilling: true, shopp: {}, taxrule: 1 });
+    expect(await run()).toBe(0);
+    expect(err).toEqual([
+      'Warning: shop-settings.json has an unknown key shopp (ignored).',
+      'Warning: shop-settings.json has an unknown key taxrule (ignored).',
+    ]);
+    expect(await now()).toMatchObject(HEADER);
+    err = [];
+    file({ shop: HEADER, invomaxDir: null, backupTargets: ['E:'], ownBilling: false });
+    expect(await run()).toBe(0);
+    expect(err).toEqual([]);
   });
 
   it("writes only the --shop shop's settings", async () => {

@@ -5,7 +5,7 @@ import { Invalid, Refused, Stale } from '@shop/domain';
 import { Locked, LoginFailed } from './accounts';
 import type { Config } from './config';
 import { contract } from './http/contract';
-import { AlreadyBilled, BadInput, Conflict, Gone, NotConfirmed, NotFound } from './errors';
+import { AlreadyBilled, BadInput, Conflict, Gone, NotConfirmed, NotFound, TooBig } from './errors';
 import type { Deps } from './http/deps';
 import { className, requestLog, writeLog } from './http/log';
 import { refuseCrossSite, refuseHugeBody, securityHeaders, sessionOf } from './http/security';
@@ -28,6 +28,7 @@ function mapError(e: unknown): Mapped | null {
   if (e instanceof Gone) return 'drop';
   if (e instanceof Invalid) return { status: 400, body: { error: e.message, errors: e.errors } };
   if (e instanceof BadInput) return { status: 400, body: { error: e.message } };
+  if (e instanceof TooBig) return { status: 413, body: { error: e.message } };
   if (e instanceof LoginFailed) return { status: 401, body: { error: e.message } };
   if (e instanceof Locked)
     return { status: 429, body: { error: e.message }, headers: { 'Retry-After': String(e.retryAfter) } };

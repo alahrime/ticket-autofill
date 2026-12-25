@@ -386,7 +386,6 @@ describe('config', () => {
       host: '127.0.0.1',
       port: 9090,
       root: R,
-      catalog: join(R, 'parts.csv'),
       vehicles: join(R, 'vehicles.json'),
       web: join(R, 'web'),
       setup: join(R, 'setup_code.txt'),

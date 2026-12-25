@@ -108,6 +108,7 @@ export * from './taxReport.js';
 export * from './ticket.js';
 export * from './ticketOwnBill.js';
 export * from './totals.js';
+export * from './uploadCatalog200.js';
 export * from './user.js';
 export * from './userChange.js';
 export * from './vehicles.js';

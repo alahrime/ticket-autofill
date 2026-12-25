@@ -16,7 +16,7 @@ export interface Line {
   price: number | null;
   /** @nullable */
   labor: number | null;
-  /** The parts.csv code when matched. */
+  /** The catalog code when matched. */
   code: string;
   id: number;
   /**

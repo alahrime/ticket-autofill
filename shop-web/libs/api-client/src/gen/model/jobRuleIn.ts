@@ -11,6 +11,6 @@ import type { JobWords } from './jobWords.js';
 export interface JobRuleIn {
   im_code: ImCode;
   words: JobWords;
-  /** A parts.csv code, or ignore. */
+  /** A catalog code, or ignore. */
   job: string;
 }

@@ -1,6 +1,6 @@
 export * from './ticket.js';
 export { squash, pyStrip, nowIso, text, money, normalize, type NormalizeOpts } from './clean.js';
-export { edit, move, totals, type EditOpts } from './rules.js';
+export { dec, edit, move, totals, type EditOpts } from './rules.js';
 export {
   addressLines,
   billAmounts,

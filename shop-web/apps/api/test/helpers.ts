@@ -8,6 +8,7 @@ import type { Ticket } from '@shop/domain';
 import { type Db, type Q } from '@shop/pg';
 import { freshDb, type SeedInvoice, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { Accounts } from '../src/accounts';
+import { parseParts } from '../src/catalog/csv';
 import { createApp } from '../src/app';
 import { type Config, loadConfig } from '../src/config';
 import type { History } from '../src/history/bills';
@@ -145,14 +146,15 @@ export function shopTickets(db: Db, shopId: number, store: TicketStore): ShopTic
 }
 
 /**
- * Temp SHOP_ROOT holding a copy of web/, parts.csv and vehicles.json, a fresh DB, and the admin and two mechanics.
+ * Temp SHOP_ROOT holding a copy of web/ and vehicles.json, a fresh DB with the repo's parts.csv as shop-1's catalog,
+ * and the admin and two mechanics.
  * `legacy`: old bills seeded into shop-1's legacy_invoices before the server starts (none: the shop has no old bills
  * until seedLegacy adds some).
  */
 export async function makeServer(opts: { admin?: boolean; stallMs?: number; legacy?: SeedInvoice[] } = {}): Promise<TestServer> {
   const { dir, done } = tempDir();
   cpSync(join(REPO_ROOT, 'web'), join(dir, 'web'), { recursive: true });
-  for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO_ROOT, f), join(dir, f));
+  copyFileSync(join(REPO_ROOT, 'vehicles.json'), join(dir, 'vehicles.json'));
   const pgDb = await freshDb();
   const shopId = await pgDb.shop('shop-1');
   const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pgDb.db.withShop(shopId, fn);
@@ -163,7 +165,8 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
   const ids: Record<string, number> = {};
   if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
   for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
-  const parts = openHistory(config, store);
+  const parts = openHistory(store);
+  await inShop((q) => parts.catalog.replace(q, parseParts(readFileSync(join(REPO_ROOT, 'parts.csv'), 'utf8'))));
   const deps: Deps = {
     pg: pgDb.db,
     store,
@@ -174,6 +177,7 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     jobs: parts.jobs,
     ownBills: parts.ownBills,
     settings: parts.settings,
+    catalog: parts.catalog,
   };
   const server = await listen(createApp(deps), config, { stallMs: opts.stallMs });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

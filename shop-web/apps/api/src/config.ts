@@ -1,5 +1,5 @@
 // Where the server's files are and where it listens (shop.py's constants). A shop's own settings (the bill header,
-// technicians, rule, logo) are in Postgres (settings/store.ts), set with the `shop-setup` command.
+// technicians, rule, logo, parts catalog) are in Postgres (settings/, catalog/), set with the `shop-setup` command.
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -7,7 +7,6 @@ export type Config = {
   host: string;
   port: number;
   root: string;
-  catalog: string;
   vehicles: string;
   web: string;
   setup: string;
@@ -42,7 +41,7 @@ function port(text: string | undefined): number {
   return n;
 }
 
-/** The files in the repo root (parts.csv, vehicles.json, web/, setup_code.txt, shop.log) and the database's env. */
+/** The files in the repo root (vehicles.json, web/, setup_code.txt, shop.log) and the database's env. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string = __dirname): Config {
   const root = shopRoot(env, start);
   const at = (name: string): string => join(root, name);
@@ -50,7 +49,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string =
     host: HOST,
     port: port(env['SHOP_PORT']),
     root,
-    catalog: at('parts.csv'),
     vehicles: at('vehicles.json'),
     web: at('web'),
     setup: at('setup_code.txt'),

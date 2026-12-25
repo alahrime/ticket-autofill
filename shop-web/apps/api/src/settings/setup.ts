@@ -1,10 +1,13 @@
 // What the owner's `shop-setup` command reads from a folder in v1's formats: shop-settings.json (v1's `shop` and
-// `technicianNames`, plus `billNotice`, `oilChange`, `firstInvoiceNo` and `taxRule`) and the first of logo.png,
-// logo.jpg, logo.jpeg and logo.svg. A key that is missing leaves its setting as it is; one bad key refuses the whole
-// folder, naming it. Other keys (v1's `invomaxDir`, `backupTargets`, `ownBilling`) are ignored.
+// `technicianNames`, plus `billNotice`, `oilChange`, `firstInvoiceNo` and `taxRule`), the first of logo.png,
+// logo.jpg, logo.jpeg and logo.svg, and parts.csv (the whole catalog). A key or file that is missing leaves its
+// setting as it is; one bad key or a bad file refuses the whole folder, naming it. v1's `invomaxDir`, `backupTargets`
+// and `ownBilling` are ignored; any other key is ignored with a warning.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkRule, type TaxRule } from '@shop/domain';
+import { type Part, parseParts } from '../catalog/csv';
+import { BadInput } from '../errors';
 import { type Checked, checkHeader, checkNames, checkNotice, checkOil } from './check';
 import type { OwnerFields, ShopLogo } from './store';
 
@@ -16,17 +19,26 @@ export const LOGOS: ReadonlyArray<[string, string]> = [
   ['logo.svg', 'image/svg+xml'],
 ];
 export const LOGO_MAX = 256 * 1024;
+/** parts.csv's limit, as an upload's. */
+export const PARTS_MAX = 1024 * 1024;
 
 /** The keys `shop-setup` reports on, in the order it reports them. */
-export type SetupKey = 'shop' | 'technicianNames' | 'billNotice' | 'oilChange' | 'firstInvoiceNo' | 'taxRule' | 'logo';
+export type SetupKey = 'shop' | 'technicianNames' | 'billNotice' | 'oilChange' | 'firstInvoiceNo' | 'taxRule' | 'logo' | 'parts';
+/** shop-settings.json's keys that are read; v1's that are ignored without a word. */
+const FILE_KEYS = ['shop', 'technicianNames', 'billNotice', 'oilChange', 'firstInvoiceNo', 'taxRule'];
+const V1_IGNORED = ['invomaxDir', 'backupTargets', 'ownBilling'];
 
 export type SetupFolder = {
   /** The settings the file gives (only the keys it has). */
   fields: OwnerFields;
-  /** The keys given, file keys first, then `logo`. */
+  /** The keys given, file keys first, then `logo`, then `parts`. */
   given: SetupKey[];
   /** The logo found, or undefined when there is none (the stored one stays). */
   logo?: ShopLogo;
+  /** parts.csv's parts, or undefined when there is no parts.csv (the stored catalog stays). */
+  parts?: Part[];
+  /** What the owner should know but doesn't stop the run (keys the file has that nothing reads). */
+  warnings: string[];
 };
 
 const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -70,10 +82,11 @@ export function taxRuleOf(x: unknown): Checked<TaxRule> {
 /** `folder`'s settings and logo, checked; or what is wrong (naming the file and key). Reads only. */
 export function readSetupFolder(folder: string): SetupFolder | { bad: string } {
   if (!existsSync(folder) || !statSync(folder).isDirectory()) return { bad: `${folder} is not a folder` };
-  const out: SetupFolder = { fields: {}, given: [] };
+  const out: SetupFolder = { fields: {}, given: [], warnings: [] };
   const file = join(folder, 'shop-settings.json');
   const found = LOGOS.find(([name]) => existsSync(join(folder, name)));
-  if (!existsSync(file) && !found) return { bad: `${folder} has no shop-settings.json and no logo` };
+  const partsFile = join(folder, 'parts.csv');
+  if (!existsSync(file) && !found && !existsSync(partsFile)) return { bad: `${folder} has no shop-settings.json, logo or parts.csv` };
   if (existsSync(file)) {
     let o: unknown;
     try {
@@ -82,6 +95,8 @@ export function readSetupFolder(folder: string): SetupFolder | { bad: string } {
       return { bad: 'shop-settings.json is not valid JSON' };
     }
     if (!isObject(o)) return { bad: 'shop-settings.json must hold an object' };
+    for (const k of Object.keys(o))
+      if (!FILE_KEYS.includes(k) && !V1_IGNORED.includes(k)) out.warnings.push(`shop-settings.json has an unknown key ${k} (ignored).`);
     const take = <T>(key: SetupKey, c: Checked<T>, set: (v: T) => void): string | null => {
       if ('bad' in c) return `shop-settings.json: ${key} ${c.bad}`;
       set(c.ok);
@@ -112,10 +127,28 @@ export function readSetupFolder(folder: string): SetupFolder | { bad: string } {
   }
   if (found) {
     const [name, type] = found;
+    // from its size first: a huge file is never read
+    if (statSync(join(folder, name)).size > LOGO_MAX) return { bad: `${name}: the logo must be at most 256 KiB` };
     const bytes = readFileSync(join(folder, name));
     if (bytes.length > LOGO_MAX) return { bad: `${name}: the logo must be at most 256 KiB` };
     out.logo = { type, bytes };
     out.given.push('logo');
+  }
+  if (existsSync(partsFile)) {
+    if (statSync(partsFile).size > PARTS_MAX) return { bad: 'parts.csv: the file must be at most 1 MiB' };
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(partsFile));
+    } catch {
+      return { bad: 'parts.csv: the file must be UTF-8 text' };
+    }
+    try {
+      out.parts = parseParts(text);
+    } catch (e) {
+      if (e instanceof BadInput) return { bad: `parts.csv: ${e.message}` };
+      throw e;
+    }
+    out.given.push('parts');
   }
   return out;
 }

@@ -138,17 +138,18 @@ describe('the OpenAPI contract', () => {
       const query = params.filter((x) => x.in === 'query' && x.example !== undefined);
       if (query.length) url += `?${new URLSearchParams(query.map((x): [string, string] => [x.name, String(x.example)])).toString()}`;
       let body: unknown;
-      if (method !== 'get') {
+      const csv: string | undefined = op.requestBody?.content?.['text/csv']?.example;
+      if (method !== 'get' && csv === undefined) {
         body = op.requestBody?.content?.['application/json']?.example;
         if (body === undefined) throw new Error(`${method} ${path}: no request example`);
       }
-      const raw = Buffer.from(JSON.stringify(body ?? null));
+      const raw = csv !== undefined ? Buffer.from(csv) : Buffer.from(JSON.stringify(body ?? null));
       const r =
-        method === 'get' || method === 'post'
+        csv === undefined && (method === 'get' || method === 'post')
           ? await s.call(url, body, a)
           : await send(s.base, method.toUpperCase(), url, raw, {
               Cookie: a,
-              'Content-Type': 'application/json',
+              'Content-Type': csv !== undefined ? 'text/csv' : 'application/json',
               'Content-Length': String(raw.length), // Node's client sends a DELETE body only with it
             });
       const where = `${method.toUpperCase()} ${url} -> ${r.status}`;

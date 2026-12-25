@@ -1,6 +1,5 @@
 // Price suggestions: the pick over samples (levels, recency, median, percentiles), the shop's own samples, and
 // the route. Made-up values only.
-import { readFileSync, writeFileSync } from 'node:fs';
 import { MAX_QTY } from '@shop/domain';
 import { seedLegacy } from '@shop/pg-testing';
 import { ourSamples, suggest } from '../src/jobs/suggest';
@@ -145,7 +144,7 @@ describe('ourSamples and the route', () => {
 
   it('API: labor x qty, part per unit, catalog fallback, unknown code null', async () => {
     const a = await srv.admin();
-    // no history: parts.csv FBP is 100 part, 100 labor
+    // no history: the catalog's FBP (the repo's parts.csv) is 100 part, 100 labor
     let r = await srv.call('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=2', undefined, a);
     expect([r.status, r.body]).toEqual([
       200,
@@ -174,7 +173,7 @@ describe('ourSamples and the route', () => {
     const a = await srv.admin();
     const r = await srv.call('/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=0.5', undefined, a);
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ part: { price: 100 }, labor: { price: 100 } }); // parts.csv: 100 part, 100 labor
+    expect(r.body).toMatchObject({ part: { price: 100 }, labor: { price: 100 } }); // the catalog: 100 part, 100 labor
   });
 
   const Q = '/api/price-suggestions?code=FBP&year=2019&make=Cadillac&model=XT5&qty=1';
@@ -203,15 +202,17 @@ describe('ourSamples and the route', () => {
     list.mockRestore();
   });
 
-  it('reads parts.csv again when the file changes', async () => {
+  it("follows a change to the shop's catalog on the next request", async () => {
     const a = await srv.admin();
     expect(((await srv.call(Q, undefined, a)).body as { part: { price: number } }).part.price).toBe(100);
-    const file = srv.config.catalog;
-    writeFileSync(file, readFileSync(file, 'utf8').replace(/^FBP,(.*),no,100,100/m, 'FBP,$1,no,123,100'));
+    await srv.inShop(async (q) => {
+      const parts = await srv.deps.catalog.all(q);
+      await srv.deps.catalog.replace(q, parts.map((p) => (p.code === 'FBP' ? { ...p, part_price: 123 } : p)));
+    });
     expect(((await srv.call(Q, undefined, a)).body as { part: { price: number } }).part.price).toBe(123);
   });
 
-  it('a code that is not in parts.csv is answered at once, with no scan of the index or the tickets', async () => {
+  it('a code that is not in the catalog is answered at once, with no scan of the index or the tickets', async () => {
     const a = await srv.admin();
     await fillNew(40);
     const list = jest.spyOn(srv.store, 'list');

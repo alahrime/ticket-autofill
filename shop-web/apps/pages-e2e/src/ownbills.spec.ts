@@ -68,7 +68,7 @@ async function startOwnShop(): Promise<void> {
   if (!app || !existsSync(join(app, 'index.html'))) throw new Error('the built admin app is missing (global-setup)');
   cpSync(app, join(root, 'shop-web', 'apps', 'admin-app', 'dist'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
-  for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
+  cpSync(join(REPO, 'vehicles.json'), join(root, 'vehicles.json'));
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
   const old = nos.map((no) => ({
     no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,

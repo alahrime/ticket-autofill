@@ -1,4 +1,4 @@
-// Errors of the api layer, mapped to replies in app.ts: NotFound -> 404, BadInput -> 400, Gone -> no reply.
+// Errors of the api layer, mapped to replies in app.ts: NotFound -> 404, BadInput -> 400, TooBig -> 413, Gone -> no reply.
 
 /** No such record (Python's KeyError for an unknown ticket id). */
 export class NotFound extends Error {
@@ -13,6 +13,14 @@ export class BadInput extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'BadInput';
+  }
+}
+
+/** An upload over its limit (a route that takes a file): 413. Other bodies over the limit are BadInput, as in v1. */
+export class TooBig extends Error {
+  constructor(message = 'Request too big.') {
+    super(message);
+    this.name = 'TooBig';
   }
 }
 

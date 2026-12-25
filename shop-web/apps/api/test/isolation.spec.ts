@@ -8,6 +8,7 @@ import { SHOP_TABLES } from '@shop/pg';
 import { freshDb, seedLegacy } from '@shop/pg-testing';
 import pg from 'pg';
 import { parse } from 'yaml';
+import { parseParts } from '../src/catalog/csv';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { CAR, makeServer, PINS, send, type Reply, type TestServer } from './helpers';
@@ -112,6 +113,8 @@ const B_MARKERS = [
   '7300102', '91.37', 'quokkavale', 'zarnwick', ...B_AMOUNTS,
   // its shop settings: name, notice, a names-only technician, an Oil Change line, and its logo's bytes
   'grizzlethorp', 'vorpalnotice', 'ottoline', 'mumblefroth', 'snorkelwig',
+  // its parts catalog: a code and a description of its own
+  'qxvorn', 'flibberwock',
 ];
 
 /** B's shop settings (made up), set as the owner would before B's bills are made. */
@@ -122,6 +125,11 @@ const B_SETTINGS = {
   technicianNames: ['Ottoline Snarf'],
   oilChange: [{ kind: 'part' as const, desc: 'MUMBLEFROTH OIL', qty: 1, price: 9.99, labor: null }],
 };
+/** B's parts catalog (made up): FBP, which B's job-map rule and price suggestion name, and a part of its own. */
+const B_CATALOG =
+  'code,description,aliases,sided,part_price,labor_price\n' +
+  'FBP,FRONT BRAKE PADS,front pads,no,100,100\n' +
+  'QXVORN,FLIBBERWOCK GASKET,flibberwock|gasket,yes,3.21,6.54\n';
 const B_LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!-- snorkelwig --></svg>');
 
 let s: TestServer;
@@ -241,6 +249,7 @@ describe('one shop never sees or changes another', () => {
       await s.accounts.add(q, B.tech, 'mechanic', B.techPin);
       await s.deps.settings.setOwnerFields(q, B_SETTINGS, '2026-12-24T09:00:00');
       await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
+      await s.deps.catalog.replace(q, parseParts(B_CATALOG));
     });
     aAdmin = await cookieFor(s.shopId, A.admin, 'made-up-pass-1', 'admin');
     aTech = await cookieFor(s.shopId, A.tech, A.techPin, 'mechanic');
@@ -278,6 +287,8 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/mechanics', 'ottoline');
     await seen(`/api/own-bills/${b.ownBills[0]}`, 'grizzlethorp', 'vorpalnotice');
     await seen('/shop-logo', 'snorkelwig');
+    await seen('/api/catalog/csv', 'qxvorn', 'flibberwock');
+    await seen('/api/catalog?q=gasket', 'qxvorn', 'flibberwock');
   });
 
   it("A's /shop-logo and A's pages never give B's settings or logo", async () => {
@@ -305,6 +316,7 @@ describe('one shop never sees or changes another', () => {
     // B's values for query parameters that name something; each is tried on its own
     const QUERY: Record<string, string> = {
       name: 'xylophone', phone: '5550137777', invoice: B.oldBill, tag: 'ZQX9071', vin: B.car['vin'] as string,
+      q: 'qxvorn', // B's part code: a leaked hint would show its description
     };
     const bTickets = new Map<number, J>((await ok(bAdmin, 'get', '/api/tickets')).tickets.map((t: J) => [t.id, t]));
     for (const id of b.tickets) if (!bTickets.has(id)) bTickets.set(id, await ok(bAdmin, 'get', `/api/tickets/${id}`)); // deleted
@@ -352,14 +364,18 @@ describe('one shop never sees or changes another', () => {
       const examples = query.filter((p) => p.example !== undefined).map((p): [string, string] => [p.name, String(p.example)]);
       queries.push(examples.length ? `?${new URLSearchParams(examples).toString()}` : '');
       for (const p of query) if (QUERY[p.name] !== undefined) queries.push(`?${new URLSearchParams({ [p.name]: QUERY[p.name] as string }).toString()}`);
+      const csv: string | undefined = op.requestBody?.content?.['text/csv']?.example;
       const example = op.requestBody?.content?.['application/json']?.example;
-      if (op.requestBody && example === undefined) throw new Error(`${method} ${path}: no request example`);
+      if (op.requestBody && example === undefined && csv === undefined) throw new Error(`${method} ${path}: no request example`);
 
       for (const [who, cookie] of [['A admin', aAdmin], ['A technician', aTech]] as const) {
         for (const { url, ticketId } of urls) {
           for (const q of queries) {
-            const body = op.requestBody ? bodyFor(example, ticketId) : undefined;
-            const r = await call(cookie, method, url + q, body);
+            const body = op.requestBody && csv === undefined ? bodyFor(example, ticketId) : undefined;
+            const r =
+              csv !== undefined
+                ? await send(s.base, method.toUpperCase(), url + q, Buffer.from(csv), { Cookie: cookie, 'Content-Type': 'text/csv' })
+                : await call(cookie, method, url + q, body);
             exercised.add(`${method.toUpperCase()} ${path}`);
             const where = `${who}: ${method.toUpperCase()} ${url}${q} -> ${r.status}`;
             if (r.status >= 500) problems.push(`${where}: server error`);
@@ -369,7 +385,7 @@ describe('one shop never sees or changes another', () => {
             }
             if (r.status === 401) byWho[who].signIn++;
             // a value sent in the request may come back in the reply (an echo); every other B value must not
-            const sent = `${url}${q} ${JSON.stringify(body ?? '')}`.toLowerCase();
+            const sent = `${url}${q} ${JSON.stringify(body ?? csv ?? '')}`.toLowerCase();
             const text = r.text.toLowerCase();
             const leaked = B_MARKERS.filter((m) => !sent.includes(m) && text.includes(m));
             if (leaked.length) problems.push(`${where}: shows B's ${leaked.join(', ')}`);

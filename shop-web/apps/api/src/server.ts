@@ -8,6 +8,7 @@ import { className, logLine, poolGuard } from './http/log';
 import { type Config, NO_DATABASE } from './config';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
+import { CatalogStore } from './catalog/store';
 import type { Deps } from './http/deps';
 import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
@@ -57,14 +58,25 @@ export function listen(app: RequestListener, where: { host: string; port: number
  * The links between tickets and bills, our own bills, Bill history (with the shop's old bills) and the job index:
  * all on Postgres, each call in the request's shop transaction.
  */
-export type HistoryParts = { links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex; settings: SettingsStore };
+export type HistoryParts = {
+  links: LinkStore;
+  ownBills: OwnBills;
+  history: History;
+  jobs: JobIndex;
+  settings: SettingsStore;
+  catalog: CatalogStore;
+};
 
-/** Makes the parts Bill history, our bills (with the shop settings) and the job index need (nothing to open: the job index is built per shop on first use). */
-export function openHistory(config: Config, store: TicketStore): HistoryParts {
+/**
+ * Makes the parts Bill history, our bills (with the shop settings) and the job index (with the shop's catalog) need
+ * (nothing to open: the job index is built per shop on first use).
+ */
+export function openHistory(store: TicketStore): HistoryParts {
   const links = new LinkStore();
   const settings = new SettingsStore();
+  const catalog = new CatalogStore();
   const ownBills = new OwnBills(store, settings);
-  return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), config.catalog), settings };
+  return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), catalog), settings, catalog };
 }
 
 /** Why the server won't start on a database that lacks migrations, and what to run. */
@@ -92,8 +104,8 @@ export async function startServer(
     if (missing.length) throw new Error(notMigrated(missing));
     const store = new TicketStore();
     const accounts = new Accounts(pg);
-    const { links, ownBills, history, jobs, settings } = openHistory(config, store);
-    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills, settings };
+    const { links, ownBills, history, jobs, settings, catalog } = openHistory(store);
+    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills, settings, catalog };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });
     // straight after listening: a second copy that failed above changed nothing
     try {

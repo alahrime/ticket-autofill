@@ -76,6 +76,7 @@ import type {
   TaxReport,
   Ticket,
   TicketOwnBill,
+  UploadCatalog200,
   User,
   UserChange,
   Vehicles,
@@ -1335,7 +1336,7 @@ export const getGetCatalogUrl = (params?: GetCatalogParams,) => {
 }
 
 /**
- * @summary Part hints from parts.csv
+ * @summary Part hints from the shop's parts catalog
  */
 export const getCatalog = async (params?: GetCatalogParams, options?: Parameters<typeof shopFetch>[1]): Promise<getCatalogResponse> => {
 
@@ -1406,7 +1407,7 @@ export function useGetCatalog<TData = Awaited<ReturnType<typeof getCatalog>>, TE
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Part hints from parts.csv
+ * @summary Part hints from the shop's parts catalog
  */
 
 export function useGetCatalog<TData = Awaited<ReturnType<typeof getCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
@@ -1426,6 +1427,261 @@ export function useGetCatalog<TData = Awaited<ReturnType<typeof getCatalog>>, TE
 
 
 
+
+export type downloadCatalogResponse200 = {
+  data: string
+  status: 200
+}
+
+export type downloadCatalogResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type downloadCatalogResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type downloadCatalogResponseSuccess = (downloadCatalogResponse200) & {
+  headers: Headers;
+};
+export type downloadCatalogResponseError = (downloadCatalogResponse401 | downloadCatalogResponse403) & {
+  headers: Headers;
+};
+
+export type downloadCatalogResponse = (downloadCatalogResponseSuccess | downloadCatalogResponseError)
+
+export const getDownloadCatalogUrl = () => {
+
+
+
+
+  return `/api/catalog/csv`
+}
+
+/**
+ * v1's parts.csv format: a header `code,description,aliases,sided,part_price,labor_price`, one row per part in
+ * code order, aliases joined with `|`, sided `yes` or `no`, prices in dollars with 2 decimals, CRLF line ends.
+ * Uploading it back changes nothing.
+ * @summary The shop's parts catalog as a CSV file (admin)
+ */
+export const downloadCatalog = async ( options?: Parameters<typeof shopFetch>[1]): Promise<downloadCatalogResponse> => {
+
+  return shopFetch<downloadCatalogResponse>(getDownloadCatalogUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadCatalogQueryKey = () => {
+    return [
+    `/api/catalog/csv`
+    ] as const;
+    }
+
+
+export const getDownloadCatalogQueryOptions = <TData = Awaited<ReturnType<typeof downloadCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadCatalogQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadCatalog>>> = ({ signal }) => downloadCatalog({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadCatalogQueryResult = NonNullable<Awaited<ReturnType<typeof downloadCatalog>>>
+export type DownloadCatalogQueryError = ErrorType<SignInResponse | NotAllowedResponse>
+
+
+export function useDownloadCatalog<TData = Awaited<ReturnType<typeof downloadCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof downloadCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadCatalog<TData = Awaited<ReturnType<typeof downloadCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof downloadCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadCatalog<TData = Awaited<ReturnType<typeof downloadCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The shop's parts catalog as a CSV file (admin)
+ */
+
+export function useDownloadCatalog<TData = Awaited<ReturnType<typeof downloadCatalog>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadCatalog>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadCatalogQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type uploadCatalogResponse200 = {
+  data: UploadCatalog200
+  status: 200
+}
+
+export type uploadCatalogResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type uploadCatalogResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type uploadCatalogResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type uploadCatalogResponse413 = {
+  data: Error
+  status: 413
+}
+
+export type uploadCatalogResponseSuccess = (uploadCatalogResponse200) & {
+  headers: Headers;
+};
+export type uploadCatalogResponseError = (uploadCatalogResponse400 | uploadCatalogResponse401 | uploadCatalogResponse403 | uploadCatalogResponse413) & {
+  headers: Headers;
+};
+
+export type uploadCatalogResponse = (uploadCatalogResponseSuccess | uploadCatalogResponseError)
+
+export const getUploadCatalogUrl = () => {
+
+
+
+
+  return `/api/catalog/csv`
+}
+
+/**
+ * The whole catalog becomes the file's parts, or nothing changes. The file is v1's parts.csv: the six columns
+ * (any order; other columns are ignored), a BOM and CRLF / LF / CR line ends accepted, a later row with the same
+ * code replacing the earlier one. At most 5000 rows and 1 MiB; codes 1 to 20 characters; `sided` yes or no;
+ * prices from 0 to 99999.99 with at most 2 decimals. A bad file is a 400 naming the missing column or the
+ * first bad row (the header is row 1).
+ * @summary Replace the shop's parts catalog with a CSV file (admin)
+ */
+export const uploadCatalog = async (uploadCatalogBody: string, options?: Parameters<typeof shopFetch>[1]): Promise<uploadCatalogResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return shopFetch<uploadCatalogResponse>(getUploadCatalogUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'text/csv', ...getHeaders(options?.headers) },
+    body: JSON.stringify(uploadCatalogBody)
+  }
+);}
+
+
+
+
+
+export const getUploadCatalogMutationKey = () => ['uploadCatalog'] as const;
+
+export const getUploadCatalogMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext> => {
+
+const mutationKey = getUploadCatalogMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadCatalog>>, UploadCatalogMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  uploadCatalog(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadCatalogMutationResult = NonNullable<Awaited<ReturnType<typeof uploadCatalog>>>
+    export type UploadCatalogMutationBody = BodyType<string>
+    export type UploadCatalogMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>
+    export type UploadCatalogMutationVariables = {data: BodyType<string>}
+
+    /**
+ * @summary Replace the shop's parts catalog with a CSV file (admin)
+ */
+export const useUploadCatalog = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadCatalog>>,
+        TError,
+        UploadCatalogMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadCatalogMutationOptions(options), queryClient);
+    }
 
 export type listMechanicsResponse200 = {
   data: ListMechanics200
@@ -2640,7 +2896,7 @@ export const getListJobMapUrl = (params?: ListJobMapParams,) => {
 /**
  * Part and labor lines on bills InvoMax still has, grouped: one group per code, but one per description
  * words for a generic code (LABOR, INSTALL-). Biggest first (most lines), 100 a page. `proposed` is worked
- * out on each request from parts.csv (whole words only); only accepted rules are stored.
+ * out on each request from the shop's catalog (whole words only); only accepted rules are stored.
  * @summary InvoMax line groups, their proposed and accepted jobs, and the coverage (admin)
  */
 export const listJobMap = async (params?: ListJobMapParams, options?: Parameters<typeof shopFetch>[1]): Promise<listJobMapResponse> => {
@@ -2773,7 +3029,7 @@ export const getPutJobRuleUrl = () => {
 /**
  * Lines with this code whose description has every one of `words` (empty: every line with the code) are
  * `job`. The rule with the most words wins, a tie the newer. Adds the rule or replaces the one with the same
- * code and words (as a set). `job` must be a parts.csv code or `ignore`, else 400. A new rule past 2000 in
+ * code and words (as a set). `job` must be a code in the shop's catalog or `ignore`, else 400. A new rule past 2000 in
  * all, or 300 for its code, is 400 `too many rules`; changing a stored one is always allowed.
  * @summary Accept a job mapping rule (admin)
  */
@@ -3145,7 +3401,7 @@ export const getSuggestPricesUrl = (params: SuggestPricesParams,) => {
  * From the shop's own history: InvoMax lines mapped to the job plus our filled tickets (those tied to an
  * InvoMax bill count once). The closest group of 3 or more, over the last 24 months and then all time:
  * same model within 2 years, same model, same make, any car. With fewer than 3 samples anywhere, all of
- * them answer. No history: the parts.csv price (`count` 0, basis `catalog`), or null. Dollars; `part` is
+ * them answer. No history: the shop's catalog price (`count` 0, basis `catalog`), or null. Dollars; `part` is
  * per unit, `labor` is multiplied by `qty` (a qty below 1 counts as 1). The price can always be changed.
  * @summary Suggested part and labor prices for a job code and car (admin)
  */

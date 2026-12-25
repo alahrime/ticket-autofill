@@ -1,13 +1,12 @@
 // Starts the built shop server (apps/api/dist/main.js) on a fresh Postgres database (from TEST_DATABASE_URL, as the api
 // tests do; DATABASE_URL then points every server this run starts at it, each serving its own shop: SHOPS) and a
-// fresh temp SHOP_ROOT: a copy of web/, parts.csv and
-// vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
-// looks), the admin made with the server's own `admin <name>` command, two mechanics added through the API, and Bill
-// history's made-up data (two old InvoMax bills seeded into the main shop's legacy_invoices, and two filled XKS-4827
-// tickets, one linked), and the main shop's settings loaded with the server's `shop-setup` command. Returns the
-// teardown.
+// fresh temp SHOP_ROOT: a copy of web/ and vehicles.json, the admin app built into the temp root
+// (shop-web/apps/admin-app/dist there, where config.app looks), the admin made with the server's own `admin <name>`
+// command, two mechanics added through the API, and Bill history's made-up data (two old InvoMax bills seeded into the
+// main shop's legacy_invoices, and two filled XKS-4827 tickets, one linked), and the main shop's settings and parts
+// catalog (the repo's parts.csv) loaded with the server's `shop-setup` command. Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { V1_NOTICE } from '@shop/domain';
@@ -46,12 +45,19 @@ export const SHOP1_OIL_CHANGE = [
 
 /**
  * Sets shop `slug`'s settings with the server's own `shop-setup` command, from a shop-settings.json in v1's format
- * written to a temp folder (removed after), on the run's database (env's DATABASE_URL).
+ * (and `partsCsv` as its parts.csv, when given) written to a temp folder (removed after), on the run's database
+ * (env's DATABASE_URL).
  */
-export function setupShop(slug: string, settings: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): void {
+export function setupShop(
+  slug: string,
+  settings: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+  partsCsv?: string,
+): void {
   const folder = mkdtempSync(join(tmpdir(), 'shop-setup-e2e-'));
   try {
     writeFileSync(join(folder, 'shop-settings.json'), JSON.stringify(settings));
+    if (partsCsv !== undefined) writeFileSync(join(folder, 'parts.csv'), partsCsv);
     const r = spawnSync(process.execPath, [MAIN, 'shop-setup', '--shop', slug, folder], { env, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`shop-setup failed: ${r.stdout} ${r.stderr}`);
   } finally {
@@ -142,7 +148,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   }
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
-  for (const f of ['parts.csv', 'vehicles.json']) copyFileSync(join(REPO, f), join(root, f));
+  copyFileSync(join(REPO, 'vehicles.json'), join(root, 'vehicles.json'));
   // The old InvoMax bills, made up, as v1's import stored them (plate already a key), in the main shop's legacy_invoices.
   // Job mapping gets more unmapped groups from the second LABOR lines (generic: one group per description's words).
   const JANE = { name: 'JANE DOE', phone: '(555)010-0000', plate: 'XKS4827', vehicle: '' };
@@ -159,13 +165,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   ]);
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), MYOPIC_SHOP: SHOPS.main };
   // The main shop's settings, as its owner loads them: a made-up header, two names-only technicians (one new, one an
-  // account already has: listed once), v1's notice and shop 1's Oil Change lines.
+  // account already has: listed once), v1's notice and shop 1's Oil Change lines; and the repo's parts.csv as its
+  // catalog (the hints and the suggestions' catalog prices).
   setupShop(SHOPS.main, {
     shop: { name: 'TEST AUTO REPAIR', address: ['100 MAIN ST', 'ANYTOWN, ST 00000'], phone: '(555)010-0000', hours: 'MON-FRI 8-5' },
     technicianNames: ['TEST TECH ONE', ' al fixit '],
     billNotice: V1_NOTICE,
     oilChange: SHOP1_OIL_CHANGE,
-  }, env);
+  }, env, readFileSync(join(REPO, 'parts.csv'), 'utf8'));
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
     env,

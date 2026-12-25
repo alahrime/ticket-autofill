@@ -2,6 +2,7 @@
 // request's in-shop q.
 import type { Request } from 'express';
 import type { Accounts } from '../accounts';
+import type { CatalogStore } from '../catalog/store';
 import type { OwnBills } from '../billing/ownbills';
 import type { Config } from '../config';
 import type { History } from '../history/bills';
@@ -23,6 +24,8 @@ export type Deps = {
   ownBills: OwnBills;
   /** Each shop's settings and logo. */
   settings: SettingsStore;
+  /** Each shop's parts catalog. */
+  catalog: CatalogStore;
 };
 
 export const depsOf = (req: Request): Deps => req.app.locals['deps'] as Deps;
