@@ -17,6 +17,9 @@ export const COLUMNS = ['code', 'description', 'aliases', 'sided', 'part_price',
 export const MAX_PARTS = 5000;
 /** A job code's length, as price suggestions take it (MAX_JOB_CODE). */
 export const MAX_CODE = 20;
+/** A description's and the whole aliases field's lengths (the hints and the download carry them). */
+export const MAX_DESCRIPTION = 200;
+export const MAX_ALIASES = 500;
 const PRICE = /^(\d{1,5}(\.\d{0,2})?|\.\d{1,2})$/; // 0 to 99999.99, at most 2 decimals
 const BAD_PRICE = 'must be a number from 0 to 99999.99';
 
@@ -85,6 +88,8 @@ export function parseParts(text: string): Part[] {
     const get = (name: (typeof COLUMNS)[number]): string => r[at[name]] as string;
     const code = get('code');
     if (code.length < 1 || code.length > MAX_CODE) bad(`code must be 1 to ${MAX_CODE} characters`);
+    if (get('description').length > MAX_DESCRIPTION) bad('description too long');
+    if (get('aliases').length > MAX_ALIASES) bad('aliases too long');
     const sided = pyStrip(get('sided')).toLowerCase();
     if (sided !== 'yes' && sided !== 'no') bad('sided must be yes or no');
     const price = (name: 'part_price' | 'labor_price'): number => {

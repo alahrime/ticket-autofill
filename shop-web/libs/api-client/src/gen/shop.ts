@@ -2197,8 +2197,9 @@ export const getGetOilChangeUrl = () => {
 }
 
 /**
- * The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button.
- * @summary What the desk's Oil Change button adds (admin)
+ * The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button. The shop's tax and
+ * supplies rule, so the desk can say what a bill adds (shop supplies, tax, both or neither).
+ * @summary What the desk's Oil Change button adds, and the shop's rule (admin)
  */
 export const getOilChange = async ( options?: Parameters<typeof shopFetch>[1]): Promise<getOilChangeResponse> => {
 
@@ -2269,7 +2270,7 @@ export function useGetOilChange<TData = Awaited<ReturnType<typeof getOilChange>>
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary What the desk's Oil Change button adds (admin)
+ * @summary What the desk's Oil Change button adds, and the shop's rule (admin)
  */
 
 export function useGetOilChange<TData = Awaited<ReturnType<typeof getOilChange>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(

@@ -6,7 +6,9 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { OilLine } from './oilLine.js';
+import type { TaxRule } from './taxRule.js';
 
 export type GetOilChange200 = {
   lines: OilLine[];
+  rule: TaxRule;
 };

@@ -464,6 +464,25 @@ describe('shop-setup', () => {
     expect(await catalog()).toEqual(before);
   });
 
+  it("a logo whose bytes aren't the image its name says is refused, naming the file, and nothing is written", async () => {
+    for (const [name, bytes] of [
+      ['logo.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+      ['logo.jpg', PNG],
+      ['logo.svg', PNG],
+    ] as const) {
+      folder.done();
+      folder = tempDir();
+      file({ shop: HEADER });
+      writeFileSync(join(folder.dir, name), bytes);
+      out = [];
+      expect(await run()).toBe(1);
+      expect(out.join('\n')).toContain(`${name}: the file is not the image its name says`);
+      expect(out.join('\n')).toMatch(/nothing changed/i);
+      expect(await now()).toEqual(DEFAULT_SETTINGS);
+      expect(await inShop((q) => settings.logo(q))).toBeNull();
+    }
+  });
+
   it('a logo over 256 KiB is refused from its size, without reading it', async () => {
     file({ shop: HEADER });
     writeFileSync(join(folder.dir, 'logo.png'), '');
@@ -519,7 +538,7 @@ describe('the settings routes', () => {
     const saved = await put(a, { ...EDIT, version: 0 });
     expect([saved.status, saved.body]).toEqual([200, { ...EDIT, firstInvoiceNo: 1000000, rule: SHOP1_RULE, version: 1, hasLogo: false }]);
     expect((await req(a, 'GET', '/api/settings')).body).toEqual(saved.body);
-    expect((await req(a, 'GET', '/api/oil-change')).body).toEqual({ lines: EDIT.oilChange });
+    expect((await req(a, 'GET', '/api/oil-change')).body).toEqual({ lines: EDIT.oilChange, rule: SHOP1_RULE }); // the rule: the desk's wording
     const bad = await put(a, { ...EDIT, billNotice: 'A\nB', version: 1 });
     expect([bad.status, (bad.body as J).error]).toEqual([400, expect.stringContaining('billNotice')]);
   });

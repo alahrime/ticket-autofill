@@ -36,8 +36,9 @@ const and = (xs: string[]): string => (xs.length < 2 ? (xs[0] ?? '') : `${xs.sli
 
 /** The rule in words: "Tax 6% on parts and supplies; labor not taxed. Supplies 5% of parts and labor, at most $20.00." */
 export function ruleText(r: TaxRule): string {
-  const taxed = ['parts', ...(r.taxLabor ? ['labor'] : []), ...(r.taxSupplies ? ['supplies'] : [])];
-  const untaxed = [...(r.taxLabor ? [] : ['labor']), ...(r.taxSupplies ? [] : ['supplies'])];
+  const supplied = r.suppliesBp > 0; // no supplies: they are neither taxed nor untaxed
+  const taxed = ['parts', ...(r.taxLabor ? ['labor'] : []), ...(supplied && r.taxSupplies ? ['supplies'] : [])];
+  const untaxed = [...(r.taxLabor ? [] : ['labor']), ...(supplied && !r.taxSupplies ? ['supplies'] : [])];
   const tax = r.taxRateBp === 0 ? 'No sales tax.' : `Tax ${pct(r.taxRateBp)} on ${and(taxed)}${untaxed.length ? `; ${and(untaxed)} not taxed` : ''}.`;
   const cap = r.suppliesCapCents === null ? '' : `, at most ${money(r.suppliesCapCents / 100)}`;
   const supplies = r.suppliesBp === 0 ? 'No shop supplies.' : `Supplies ${pct(r.suppliesBp)} of parts and labor${cap}.`;

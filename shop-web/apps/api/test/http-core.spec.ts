@@ -1,6 +1,6 @@
 // Ports the HTTP-core cases of tests/test_shop.py: one server per port, bad requests, a stalled body,
 // security headers, 500s that say nothing, cross-site posts, the client address and the request log.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import express from 'express';
@@ -55,6 +55,32 @@ describe('one server per port', () => {
         await first.close();
       }
     } finally {
+      await t.drop();
+      done();
+    }
+  });
+
+  it("warns once at start about v1's settings files in SHOP_ROOT, which are no longer read, and still serves", async () => {
+    const { dir, done } = tempDir();
+    const t = await freshDb();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: t.url });
+      let server = await startServer(config);
+      await server.close();
+      expect(warn).not.toHaveBeenCalled(); // none there: no word
+      for (const f of ['shop-settings.json', 'parts.csv', 'logo.svg']) writeFileSync(join(dir, f), 'made-up');
+      server = await startServer(config);
+      try {
+        expect(warn.mock.calls).toEqual([
+          ['shop-settings.json, parts.csv, logo.svg are no longer read; load them into the shop with shop-setup.'],
+        ]);
+        expect((await send(`http://127.0.0.1:${server.port}`, 'GET', '/')).status).toBe(200);
+      } finally {
+        await server.close();
+      }
+    } finally {
+      warn.mockRestore();
       await t.drop();
       done();
     }

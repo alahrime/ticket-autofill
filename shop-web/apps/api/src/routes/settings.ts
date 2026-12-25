@@ -1,6 +1,7 @@
 // The Shop settings page's API (admin only): the shop's settings and whether it has a logo, the admin's save (409
 // with what is stored now when someone else saved first), the logo's upload and removal, and Oil Change's lines for
-// the desk. The rule and the first invoice number are the owner's: shown here, never changed here.
+// the desk (with the rule, for its wording). The rule and the first invoice number are the owner's: shown here,
+// never changed here.
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
 import { nowIso } from '@shop/domain';
@@ -11,18 +12,12 @@ import { jsonBody, readBody } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import type { Q } from '../pg/db';
 import { checkEdit } from '../settings/check';
+import { LOGO_TYPES } from '../settings/logo';
 import type { ShopSettings, SettingsStore } from '../settings/store';
 import { signedIn } from '../view';
 
 /** The largest logo an upload may send (as shop_logos allows). */
 export const MAX_LOGO = 256 * 1024;
-
-/** The types a logo may be, and how each file starts (so a file is what it says it is). */
-const LOGO_TYPES: Record<string, (b: Buffer) => boolean> = {
-  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  'image/jpeg': (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
-  'image/svg+xml': (b) => /<svg[\s>/]/i.test(b.toString('utf8')),
-};
 
 /** The settings as the page reads them: with whether the shop has a logo. */
 async function withLogo(store: SettingsStore, q: Q, s: ShopSettings): Promise<ShopSettings & { hasLogo: boolean }> {
@@ -67,7 +62,8 @@ export function settingsRoutes(): Router {
     res.status(204).end();
   }));
   r.get('/api/oil-change', signedIn('admin'), shopRoute('admin', async ({ q }, req, res) => {
-    res.json({ lines: (await depsOf(req).settings.get(q)).oilChange });
+    const { oilChange, rule } = await depsOf(req).settings.get(q);
+    res.json({ lines: oilChange, rule }); // the rule: the desk words what a bill adds from it
   }));
   return r;
 }

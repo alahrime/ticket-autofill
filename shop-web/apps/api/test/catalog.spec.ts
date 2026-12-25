@@ -1,11 +1,12 @@
 // Each shop's parts catalog (parts_catalog): hints, the CSV download and upload with its limits, each shop's own
 // catalog feeding hints, price suggestions, job-map codes and proposals, and the vehicles lists. Made-up parts only.
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseParts, toCsv } from '../src/catalog/csv';
 import { BadInput } from '../src/errors';
 import { hints } from '../src/routes/catalog';
 import { makeServer, send, type Reply, type TestServer } from './helpers';
+import { REPO_ROOT } from './tmp';
 
 jest.setTimeout(60_000);
 
@@ -141,9 +142,18 @@ describe('parseParts', () => {
     expect(bad(`${HEADER}X1,PADS,pads,maybe,1,1\n`)).toBe('row 2: sided must be yes or no');
     expect(bad(`${HEADER},PADS,pads,no,1,1\n`)).toBe('row 2: code must be 1 to 20 characters');
     expect(bad(`${HEADER}${'X'.repeat(21)},PADS,pads,no,1,1\n`)).toBe('row 2: code must be 1 to 20 characters');
+    expect(parseParts(`${HEADER}X1,${'D'.repeat(200)},${'a'.repeat(500)},no,1,1\n`)).toHaveLength(1); // at the limits
+    expect(bad(`${HEADER}X1,PADS,pads,no,1,1\nX2,${'D'.repeat(201)},pads,no,1,1\n`)).toBe('row 3: description too long');
+    expect(bad(`${HEADER}X1,PADS,${'a|'.repeat(250)}b,no,1,1\n`)).toBe('row 2: aliases too long'); // 501, the whole field
     const many = (n: number): string => HEADER + Array.from({ length: n }, (_, i) => `P${i},PART ${i},,no,1,1\n`).join('');
     expect(parseParts(many(5000))).toHaveLength(5000);
     expect(bad(many(5001))).toBe('row 5002: more than 5000 parts');
+  });
+
+  it("reads the repo's own parts.csv", () => {
+    const parts = parseParts(readFileSync(join(REPO_ROOT, 'parts.csv'), 'utf8'));
+    expect(parts.length).toBeGreaterThan(40);
+    expect(parts.every((p) => p.description.length <= 200)).toBe(true);
   });
 
   it('toCsv: the same header, 2-decimal prices, CRLF, quotes only where needed; parseParts reads it back', () => {

@@ -63,7 +63,13 @@ describe('ruleText', () => {
       'Tax 5.3% on parts, labor and supplies. Supplies 2.5% of parts and labor.',
     );
     expect(ruleText({ taxRateBp: 725, taxLabor: false, taxSupplies: false, suppliesBp: 0, suppliesCapCents: 2000 })).toBe(
-      'Tax 7.25% on parts; labor and supplies not taxed. No shop supplies.',
+      'Tax 7.25% on parts; labor not taxed. No shop supplies.',
+    ); // no supplies: they are in neither list
+    expect(ruleText({ taxRateBp: 600, taxLabor: false, taxSupplies: true, suppliesBp: 0, suppliesCapCents: 2000 })).toBe(
+      'Tax 6% on parts; labor not taxed. No shop supplies.',
+    );
+    expect(ruleText({ taxRateBp: 600, taxLabor: true, taxSupplies: true, suppliesBp: 0, suppliesCapCents: null })).toBe(
+      'Tax 6% on parts and labor. No shop supplies.',
     );
     expect(ruleText({ taxRateBp: 0, taxLabor: true, taxSupplies: false, suppliesBp: 500, suppliesCapCents: 150050 })).toBe(
       'No sales tax. Supplies 5% of parts and labor, at most $1,500.50.',

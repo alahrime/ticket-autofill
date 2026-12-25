@@ -5,7 +5,7 @@ import { Accounts, shopIdBySlug } from './accounts';
 import { OwnBills } from './billing/ownbills';
 import { createApp } from './app';
 import { className, logLine, poolGuard } from './http/log';
-import { type Config, NO_DATABASE } from './config';
+import { type Config, NO_DATABASE, retiredFilesWarning } from './config';
 import { History } from './history/bills';
 import { LinkStore } from './history/links';
 import { CatalogStore } from './catalog/store';
@@ -126,6 +126,8 @@ export async function startServer(
     await pg.close();
     throw e;
   }
+  const retired = retiredFilesWarning(config.root); // a v1 folder: say its settings files are ignored now
+  if (retired) console.warn(retired);
   const address = server.address();
   return {
     port: typeof address === 'object' && address ? address.port : config.port,

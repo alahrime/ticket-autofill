@@ -192,6 +192,48 @@ test.describe('Shop settings', () => {
     await context.close();
   });
 
+  test("the desk says what a bill adds from the shop's rule: supplies and tax, tax, supplies, or neither", async ({ browser }) => {
+    const context = await adminContext(browser);
+    const t = await createTicket(context.request, { ...car(), mechanic: 'Al Fixit' });
+    const page = await context.newPage();
+    page.on('dialog', (d) => void d.accept()); // leaving a half-typed screen
+    const RULE = { taxRatePercent: 6, taxLabor: false, taxSupplies: true, suppliesPercent: 5, suppliesCapDollars: 20 };
+    const cases: Array<[Record<string, number>, string]> = [
+      [{}, 'shop supplies and tax'],
+      [{ suppliesPercent: 0 }, 'tax'],
+      [{ taxRatePercent: 0 }, 'shop supplies'],
+      [{ suppliesPercent: 0, taxRatePercent: 0 }, ''],
+    ];
+    try {
+      for (const [over, adds] of cases) {
+        setupShop(SHOPS.settings, { taxRule: { ...RULE, ...over } });
+        const loaded = async (hash: string): Promise<void> => {
+          await page.goto('about:blank'); // a load each time, not a hash change
+          const rule = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/oil-change');
+          await page.goto(`${base}/admin${hash}`);
+          await rule;
+        };
+        await loaded('#new');
+        const meta = page.locator('#viewTicket .box .meta').first();
+        await expect(meta).toHaveText(
+          'Type the customer, the car, the technician and every part and labor charge.' + (adds ? ` The bill adds ${adds}.` : ''),
+        );
+        await loaded('');
+        await page.locator('#board .card', { hasText: t.last }).click();
+        await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+        await expect(page.locator('#viewTicket .totals + .meta')).toHaveText(
+          adds ? `The bill adds ${adds}, and takes off the deposits.` : 'The bill takes off the deposits.',
+        );
+        await loaded('#new-estimate');
+        await expect(page.locator('#title')).toHaveText('New estimate');
+        await expect(page.locator('#viewTicket .totals + .meta')).toHaveText(adds ? `The printed estimate adds ${adds}.` : '');
+      }
+    } finally {
+      setupShop(SHOPS.settings, { taxRule: RULE });
+      await context.close();
+    }
+  });
+
   test("a failed Oil Change load is tried again by the desk's poll: the button comes back", async ({ browser }) => {
     const context = await adminContext(browser);
     const t = await createTicket(context.request, { ...car(), mechanic: 'Al Fixit' });

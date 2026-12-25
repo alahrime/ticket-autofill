@@ -466,18 +466,21 @@ paths:
     get:
       operationId: getOilChange
       tags: [settings]
-      summary: What the desk's Oil Change button adds (admin)
-      description: The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button.
+      summary: What the desk's Oil Change button adds, and the shop's rule (admin)
+      description: |
+        The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button. The shop's tax and
+        supplies rule, so the desk can say what a bill adds (shop supplies, tax, both or neither).
       responses:
         '200':
-          description: The lines.
+          description: The lines and the rule.
           content:
             application/json:
               schema:
                 type: object
-                required: [lines]
+                required: [lines, rule]
                 properties:
                   lines: { type: array, items: { $ref: '#/components/schemas/OilLine' } }
+                  rule: { $ref: '#/components/schemas/TaxRule' }
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
 

@@ -41,6 +41,15 @@ function port(text: string | undefined): number {
   return n;
 }
 
+/** v1's per-shop files, which the server no longer reads: `shop-setup` loads them into a shop. */
+export const RETIRED_FILES = ['shop-settings.json', 'parts.csv', 'logo.png', 'logo.jpg', 'logo.jpeg', 'logo.svg'] as const;
+
+/** The start-up warning for the retired files still in `root`, or null when there are none. */
+export function retiredFilesWarning(root: string): string | null {
+  const found = RETIRED_FILES.filter((f) => existsSync(join(root, f)));
+  return found.length ? `${found.join(', ')} are no longer read; load them into the shop with shop-setup.` : null;
+}
+
 /** The files in the repo root (vehicles.json, web/, setup_code.txt, shop.log) and the database's env. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string = __dirname): Config {
   const root = shopRoot(env, start);

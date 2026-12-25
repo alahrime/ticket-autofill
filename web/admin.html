@@ -883,8 +883,8 @@ function loadTicket(t) {
       el("span", {class: "status " + t.status, text: t.status})) : el("h2", {class: "title", text: est ? "New estimate" : "New ticket"}),
     el("div", {class: "meta", text: t.id ? (est ? estimateNo(t) : "#" + t.id) + (t.created ? (est ? " · made " : " · opened ") + age(t.created) + " ago" : "")
       : est ? "Type the customer, the car and every part and labor charge. It is not a bill until the customer agrees."
-      : "Type the customer, the car, the technician and every part and labor charge. " +
-        "The bill adds shop supplies and tax."}),
+      : "Type the customer, the car, the technician and every part and labor charge."},
+      t.id || est ? null : el("span", {"data-adds": "new", text: addsLine("new")})),
     est && !t.id ? el("p", {}, el("a", {href: "/estimates", text: "Saved estimates", onclick: ev => {  // one made before: find it there
       if ((S.dirty || asideTyped()) && !confirm("Leave without saving your changes?")) ev.preventDefault();
     }})) : null));
@@ -948,8 +948,7 @@ function loadTicket(t) {
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
       el("span", {}, "Total (before tax) ", el("b", {id: "tTotal", text: money(tot.total)})),
       est && !yes ? null : el("span", {}, "Deposits paid ", el("b", {id: "tDeps", text: money(staging(t) ? depSum(depList(t)) : tot.deposits)}))),
-    el("div", {class: "meta", text: est && !yes ? "The printed estimate adds shop supplies and tax."
-                                                 : "The bill adds shop supplies and tax, and takes off the deposits."})));
+    el("div", {class: "meta", "data-adds": est && !yes ? "estimate" : "bill", text: addsLine(est && !yes ? "estimate" : "bill")})));
 
   if ((editable(t) && (!est || yes)) || (t.deposits || []).length) parts.push(depositsBox(t));  // an estimate: once agreed
 
@@ -1092,6 +1091,7 @@ function wireLine(host, desc, code, upd, ed) {
 // there like any other line. A charge left blank is typed on the ticket (the first line gets the cursor);
 // linesCharged() stops a save or a bill without it. No lines: no Oil Change button.
 let OIL_CHANGE = [];  // from /api/oil-change: asked after /api/me, then again from poll() until one load works
+let RULE = null;      // the shop's tax and supplies rule, from the same reply; null until it is in
 const OIL = {loaded: false, tried: false, busy: false};  // loaded: the shop's answer is in (an empty list is one)
 async function loadOilChange() {
   if (OIL.loaded || OIL.busy) return;
@@ -1099,9 +1099,24 @@ async function loadOilChange() {
   try {
     const r = await api("GET", "/api/oil-change");
     if (Array.isArray(r.data.lines)) { OIL_CHANGE = r.data.lines; OIL.loaded = true; }
+    if (r.data.rule && typeof r.data.rule === "object") RULE = r.data.rule;
   } catch (e) { /* not loaded yet: no button until a retry works */ }
   finally { OIL.busy = false; OIL.tried = true; }
   if ($("btnOilChange")) $("btnOilChange").hidden = !OIL_CHANGE.length;
+  for (const e of document.querySelectorAll("[data-adds]")) e.textContent = addsLine(e.dataset.adds);
+}
+
+// What a bill adds, from the shop's rule: "shop supplies and tax", "tax", "shop supplies" or nothing (until the
+// rule is in: shop 1's, both). "new": after the new ticket's how-to; "bill" / "estimate": under the totals.
+function addsWhat() {
+  const r = RULE || {taxRateBp: 1, suppliesBp: 1};
+  return [r.suppliesBp > 0 ? "shop supplies" : "", r.taxRateBp > 0 ? "tax" : ""].filter(Boolean).join(" and ");
+}
+function addsLine(kind) {
+  const w = addsWhat();
+  if (kind === "estimate") return w ? "The printed estimate adds " + w + "." : "";
+  if (kind === "bill") return w ? "The bill adds " + w + ", and takes off the deposits." : "The bill takes off the deposits.";
+  return w ? " The bill adds " + w + "." : "";
 }
 function addOilChange() {
   if (S.busy || !S.cur || !editable(S.cur) || !OIL_CHANGE.length) return;

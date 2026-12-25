@@ -9,6 +9,7 @@ import { checkRule, type TaxRule } from '@shop/domain';
 import { type Part, parseParts } from '../catalog/csv';
 import { BadInput } from '../errors';
 import { type Checked, checkHeader, checkNames, checkNotice, checkOil } from './check';
+import { looksLike } from './logo';
 import type { OwnerFields, ShopLogo } from './store';
 
 /** The logo files, first found wins, and their types. */
@@ -131,6 +132,7 @@ export function readSetupFolder(folder: string): SetupFolder | { bad: string } {
     if (statSync(join(folder, name)).size > LOGO_MAX) return { bad: `${name}: the logo must be at most 256 KiB` };
     const bytes = readFileSync(join(folder, name));
     if (bytes.length > LOGO_MAX) return { bad: `${name}: the logo must be at most 256 KiB` };
+    if (!looksLike(type, bytes)) return { bad: `${name}: the file is not the image its name says` };
     out.logo = { type, bytes };
     out.given.push('logo');
   }
