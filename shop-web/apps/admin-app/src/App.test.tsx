@@ -87,4 +87,23 @@ describe('App', () => {
     renderWithClient(<App />);
     expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
   });
+
+  it('the header names the shop and every title ends with it, once /api/me answers', async () => {
+    const me = { role: 'admin', name: 'Pat Desk', id: 1, shop: { slug: 'madeup', name: 'MADEUP MOTORS' } };
+    mockFetch((_m, url) => (url === '/api/me' ? [200, me] : [200, { rows: [], total: 0, page: 1, per_page: 50 }]));
+    window.history.replaceState(null, '', '/bills');
+    renderWithClient(<App />);
+    expect(await within(screen.getByRole('banner')).findByText('MADEUP MOTORS')).toBeInTheDocument();
+    expect(document.title).toBe('Bill history - Shop admin · MADEUP MOTORS');
+  });
+
+  it('a print page title ends with the shop name too', async () => {
+    const me = { role: 'admin', name: 'Pat Desk', id: 1, shop: { slug: 'madeup', name: 'MADEUP MOTORS' } };
+    mockFetch((_m, url) => (url === '/api/me' ? [200, me] : undefined));
+    vi.stubGlobal('print', vi.fn());
+    window.history.replaceState(null, '', '/bills/9000010/print?noprint=1');
+    renderWithClient(<App />);
+    await screen.findByRole('alert');
+    await vi.waitFor(() => expect(document.title).toBe('Bill 9000010 - Shop admin · MADEUP MOTORS'));
+  });
 });

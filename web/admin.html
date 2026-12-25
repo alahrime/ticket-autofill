@@ -59,6 +59,9 @@ a.btn.hero2{min-height:52px;padding:12px 22px;font-size:18px;font-weight:700;bac
   header .tools>.hero,header .tools>a.btn.hero2{flex:1 1 0;padding:12px 10px}
 }
 #net{font-size:14px;color:var(--muted)}
+/* which shop this is (from /api/me): its own line above the buttons; phones have no room for it (3 rows already) */
+#shopName{flex-basis:100%;min-width:0;font-size:14px;font-weight:700;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shopName:empty{display:none}
 #net.bad{color:var(--danger-text);font-weight:600}
 a.btn{display:inline-flex;align-items:center;box-sizing:border-box;min-height:48px;padding:10px 18px;border-radius:10px;background:var(--raised);border:1px solid var(--border-strong);color:var(--text);text-decoration:none}
 main{padding:16px 16px 48px;max-width:1400px;margin:0 auto}
@@ -200,6 +203,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   header .tools>.hero,header .tools>a.btn.hero2{font-size:16px;white-space:nowrap;min-width:0;padding:12px 6px;gap:6px}
   header .tools>.menu{flex:none}
   header .tools>a.btn.estimate,header .tools>a.btn.tax{flex-basis:100%;order:1}
+  #shopName{display:none}
   main{padding:12px 12px 40px}
   .box{padding:14px 12px}
   .actions>button{flex:1 1 140px}
@@ -228,6 +232,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 @media (max-width:640px){.users .c-created,.users .c-role{display:none}.users .role-inline{display:block}}
 </style></head><body>
 <header>
+ <span id="shopName"></span>
  <button type="button" id="btnBoard" class="light back" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Back to board</button>
  <h1 id="title">Desk</h1>
  <span id="net" role="status" aria-live="polite"></span>
@@ -341,7 +346,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
 <script>
 "use strict";
 const POLL_MS = 4000, AGE_MS = 60000, TIMEOUT_MS = 15000;
-const OFFLINE = "Couldn't reach the shop PC — check the connection and try again.";
+const OFFLINE = "Couldn't reach the server — check the connection and try again.";
 const NOT_HERE = "Not available on this server.";  // delete / restore on the old Python server
 const KEPT = ["approved", "filled"];  // deleted, these stay in the records (never purged)
 const BOARD = ["waiting", "working", "review", "approved"];
@@ -376,7 +381,7 @@ const S = {
   polling: false,   // one poll at a time
   openSeq: 0,       // only the latest tap on a card opens a ticket
   authLost: false,  // a 401 came while the desk had typing on screen
-  me: null,         // {role, name, id} from /api/me
+  me: null,         // {role, name, id} from /api/me (and its shop's name, in the header)
   users: [],        // from /api/users
   resetting: null,  // the user whose PIN/password the reset box is for
   firstOk: false,   // the first invoice number is confirmed (learned from the server, never assumed)
@@ -743,6 +748,7 @@ async function poll() {
     }
     if (!S.authLost) setNet(true, "");
     if (!Object.keys(CARS).length) loadVehicles();  // the first try failed (or the list is missing): try again
+    if (OIL.tried && !OIL.loaded) loadOilChange();  // the same for the Oil Change lines
     if (S.view === "ticket" && S.cur && S.cur.id) await syncOpen(changed);  // a new ticket isn't on the server yet
   } catch (e) {
     if (e.status !== 401) setNet(false, e.message.replace(/\.$/, "") + " — retrying…");
@@ -773,7 +779,7 @@ async function syncOpen(changed) {
     const was = S.cur;
     loadTicket(S.newer);
     if (was.status === "approved" && S.cur.status === "approved" && S.cur.totals?.total !== was.totals?.total)
-      tError("Prices changed on another device — make sure the bill on the shop PC has the same prices.");
+      tError("Prices changed on another device — check the lines before you bill.");
   }
 }
 
@@ -887,16 +893,16 @@ function loadTicket(t) {
   else if (est && t.id) parts.push(el("div", {class: "msg note", text: "Estimate: not in Bill history or the tax report until the customer agrees and you make it a bill."}));
   if (t.back_note) parts.push(el("div", {class: "msg note"},
     el("b", {text: "Sent back: "}), el("span", {class: "ro", text: t.back_note})));
-  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Sent to billing"}));
+  if (t.status === "approved") parts.push(el("div", {class: "msg ok ready", text: "Ready to bill"}));
   if (t.mech_edit && t.status !== "filled") parts.push(el("div", {class: "msg note",
     text: (t.mechanic || "The technician") + " changed this invoice on the phone after it was sent (" + age(t.mech_edit) +
-          " ago). Check the lines; Save when they're right. If it's already billed on the shop PC, fix it there too."}));
+          " ago). Check the lines; Save when they're right."}));
   if (t.status === "working") parts.push(el("div", {class: "msg note",
     text: "With " + (t.mechanic || "the technician") + " — they can add lines on their phone too."}));
   const fix = fixing(t), own = billNo(t);
   if (fix) parts.push(el("div", {class: "msg note", text: "Fixing bill #" + S.fix.no + ". Save & reprint keeps its number and date."}));
   else if (own) parts.push(el("div", {class: "msg ok", text: "Billed as #" + own + "."}));
-  else if (t.status === "filled") parts.push(el("div", {class: "msg ok", text: "Billed on the shop PC."}));
+  else if (t.status === "filled") parts.push(el("div", {class: "msg ok", text: "Billed in the old system."}));
   if (t.status === "deleted") parts.push(el("div", {class: "msg note", text: "Deleted. Restore it from the Deleted list to change it."}));
 
   // customer on the left, vehicle on the right, as on InvoMax's invoice screen. What the customer wants and the
@@ -1085,12 +1091,16 @@ function wireLine(host, desc, code, upd, ed) {
 // "Oil Change": the lines nearly every one has (the shop's, from Shop settings), put in the list at once and changed
 // there like any other line. A charge left blank is typed on the ticket (the first line gets the cursor);
 // linesCharged() stops a save or a bill without it. No lines: no Oil Change button.
-let OIL_CHANGE = [];  // from /api/oil-change, loaded once after /api/me
+let OIL_CHANGE = [];  // from /api/oil-change: asked after /api/me, then again from poll() until one load works
+const OIL = {loaded: false, tried: false, busy: false};  // loaded: the shop's answer is in (an empty list is one)
 async function loadOilChange() {
+  if (OIL.loaded || OIL.busy) return;
+  OIL.busy = true;
   try {
     const r = await api("GET", "/api/oil-change");
-    if (Array.isArray(r.data.lines)) OIL_CHANGE = r.data.lines;
-  } catch (e) { /* none loaded: no button */ }
+    if (Array.isArray(r.data.lines)) { OIL_CHANGE = r.data.lines; OIL.loaded = true; }
+  } catch (e) { /* not loaded yet: no button until a retry works */ }
+  finally { OIL.busy = false; OIL.tried = true; }
   if ($("btnOilChange")) $("btnOilChange").hidden = !OIL_CHANGE.length;
 }
 function addOilChange() {
@@ -2261,6 +2271,7 @@ async function loadMe() {
     const d = (await api("GET", "/api/me")).data;
     S.me = {role: String(d.role || ""), name: String(d.name || ""), id: typeof d.id === "number" ? d.id : null};
     $("me").textContent = S.me.name ? "Signed in as " + S.me.name : "";
+    $("shopName").textContent = d.shop && typeof d.shop.name === "string" ? d.shop.name : "";
     if (S.view === "users") renderUsers();
   } catch (e) { /* the header just stays blank */ }
 }

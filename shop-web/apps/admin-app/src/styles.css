@@ -217,6 +217,16 @@ a.btn,
 .top .back {
   padding-left: 10px;
 }
+/* which shop this is (from /api/me): between Back to board and the buttons */
+.top .shop-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .top .tools {
   display: flex;
   flex-wrap: wrap;

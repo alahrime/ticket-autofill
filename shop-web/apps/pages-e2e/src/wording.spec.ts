@@ -95,3 +95,10 @@ test('the technician scan catches readable text, and skips keys, selectors and p
     'Mechanic',
   ]); // the option's value="mechanic" is a key, not words
 });
+
+// v2 runs on a server, not on the shop's PC, and an approved ticket is billed here: no "shop PC" and no "Sent to
+// billing" anyone reads (comments and the old tickets' stored status keep the history).
+test('no page says "shop PC" or "Sent to billing" in anything a person reads', () => {
+  expect(offenders(/shop PC/i)).toEqual([]);
+  expect(offenders(/sent to billing/i)).toEqual([]);
+});

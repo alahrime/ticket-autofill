@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { V1_NOTICE } from '@shop/domain';
 import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
-import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
+import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOP_NAME, SHOPS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
@@ -168,7 +168,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // account already has: listed once), v1's notice and shop 1's Oil Change lines; and the repo's parts.csv as its
   // catalog (the hints and the suggestions' catalog prices).
   setupShop(SHOPS.main, {
-    shop: { name: 'TEST AUTO REPAIR', address: ['100 MAIN ST', 'ANYTOWN, ST 00000'], phone: '(555)010-0000', hours: 'MON-FRI 8-5' },
+    shop: { name: SHOP_NAME, address: ['100 MAIN ST', 'ANYTOWN, ST 00000'], phone: '(555)010-0000', hours: 'MON-FRI 8-5' },
     technicianNames: ['TEST TECH ONE', ' al fixit '],
     billNotice: V1_NOTICE,
     oilChange: SHOP1_OIL_CHANGE,

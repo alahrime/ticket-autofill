@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tokenHash } from '../src/accounts';
 import { loadConfig } from '../src/config';
 import { makeSetupCode } from '../src/routes/auth';
+import { SettingsStore } from '../src/settings/store';
 import { ADMIN, CAR, errLine, makeServer, PASSWORD, PINS, sid, type TestServer } from './helpers';
 
 jest.setTimeout(30_000);
@@ -57,13 +58,26 @@ describe('pages and sign-in', () => {
     }
     writeFileSync(join(s.config.web, 'tech.html'), '<p>edited</p>');
     expect((await s.call('/tech', undefined, m)).text).toBe('<p>edited</p>');
+    const shop = { slug: 'shop-1', name: 'Shop shop-1' }; // no settings row yet: the shop's own name
     expect((await s.call('/api/me', undefined, m)).body).toEqual({
       role: 'mechanic',
       name: 'Al Fixit',
       id: s.ids['Al Fixit'],
+      shop,
     });
-    expect((await s.call('/api/me', undefined, a)).body).toEqual({ role: 'admin', name: ADMIN, id: s.ids[ADMIN] });
+    expect((await s.call('/api/me', undefined, a)).body).toEqual({ role: 'admin', name: ADMIN, id: s.ids[ADMIN], shop });
     expect(loadConfig({}).host).toBe('127.0.0.1'); // everything comes in through the tunnel
+  });
+
+  it('/api/me names the shop: the settings name, else the shop\'s own name when that is blank', async () => {
+    const a = await s.admin();
+    const m = await s.tech('Al Fixit');
+    const shopOf = async (c: string): Promise<unknown> => ((await s.call('/api/me', undefined, c)).body as { shop?: unknown }).shop;
+    const at = '2026-12-25T10:00:00';
+    await s.inShop((q) => new SettingsStore().setOwnerFields(q, { name: 'MADEUP MOTORS' }, at));
+    for (const c of [a, m]) expect(await shopOf(c)).toEqual({ slug: 'shop-1', name: 'MADEUP MOTORS' });
+    await s.inShop((q) => new SettingsStore().setOwnerFields(q, { name: '' }, at));
+    for (const c of [a, m]) expect(await shopOf(c)).toEqual({ slug: 'shop-1', name: 'Shop shop-1' });
   });
 
   it('checkin is gone', async () => {

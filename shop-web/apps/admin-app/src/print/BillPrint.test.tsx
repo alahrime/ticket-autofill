@@ -343,7 +343,7 @@ describe('BillPrint', () => {
     show();
     const copy = (await screen.findAllByRole('region', { name: /^Bill copy/ }))[0];
     expect(within(copy).getByRole('row', { name: 'TOTAL 111.00' })).toBeInTheDocument();
-    expect(urls).toEqual(['/api/own-bills/9000010?rev=1']);
+    expect(urls.filter((u) => u !== '/api/me')).toEqual(['/api/own-bills/9000010?rev=1']); // /api/me: the tab title's shop name
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   });
 

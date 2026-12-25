@@ -771,7 +771,7 @@ test.describe('own billing on', () => {
   });
 });
 
-test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
+test('a v1 ticket billed in the old system has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
   const request = page.context().request;
   await signIn(request, 'admin', ADMIN);
   const made = await createTicket(request, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PART XKS', qty: 1, price: 10, labor: 5 }] });
@@ -781,7 +781,7 @@ test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix b
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await moveTicket(request, t, 'filled'); // marked filled, as v1 did once billed on the shop PC: the page's poll shows it
   await expect(page.locator('#viewTicket .status')).toHaveText('filled', { timeout: 20_000 });
-  await expect(page.locator('#viewTicket')).toContainText('Billed on the shop PC.');
+  await expect(page.locator('#viewTicket')).toContainText('Billed in the old system.');
   for (const name of ['Delete bill', 'Reprint', 'Fix bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
 });
 

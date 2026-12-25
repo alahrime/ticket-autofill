@@ -211,6 +211,19 @@ describe('ShopSettings', () => {
     expect(screen.queryByRole('img', { name: 'The shop logo' })).toBeNull();
   });
 
+  it('409: the Logo section follows the reloaded settings too', async () => {
+    const user = userEvent.setup();
+    const theirs = { ...SETTINGS, name: 'Their Name', version: 5, hasLogo: true };
+    api({ put: () => [409, { error: 'someone else saved the settings first', current: theirs }] });
+    show();
+    await screen.findByDisplayValue('Made-Up Motors');
+    expect(screen.queryByRole('img', { name: 'The shop logo' })).toBeNull();
+    await user.click(save());
+    await screen.findByRole('alert');
+    expect(screen.getByRole('img', { name: 'The shop logo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove the logo' })).toBeInTheDocument();
+  });
+
   it("a refused logo says why", async () => {
     const user = userEvent.setup();
     api({ other: (_m, url) => (url === '/api/settings/logo' ? [413, { error: 'The logo must be at most 256 KiB.' }] : undefined) });

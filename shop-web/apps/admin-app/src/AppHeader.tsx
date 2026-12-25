@@ -2,6 +2,7 @@
 // (New ticket, Estimate, Bill history, Monthly Tax Gross Income) big and first, and everything else in the ☰ menu. The menu opens under its button;
 // Escape (focus back on the button), a click outside it, or picking something closes it.
 import { useEffect, useId, useRef, useState } from 'react';
+import { useShopName } from './lib/useDocumentTitle';
 
 const Svg = ({ d }: { d: string[] }) => (
   <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -68,12 +69,14 @@ function Menu({ path }: { path: string }) {
 }
 
 export function AppHeader({ path }: { path: string }) {
+  const shop = useShopName();
   return (
     <header className="top">
       <a className="back" href="/admin">
         <Svg d={['M15 5l-7 7 7 7']} />
         Back to board
       </a>
+      {shop && <span className="shop-name">{shop}</span>}
       <div className="tools">
         <a className="btn hero" href="/admin#new">
           <Svg d={['M12 5v14', 'M5 12h14']} />

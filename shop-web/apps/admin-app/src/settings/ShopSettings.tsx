@@ -236,9 +236,9 @@ function OilLines({ rows, onChange }: { rows: OilRow[]; onChange(rows: OilRow[])
   );
 }
 
-function Logo({ initial }: { initial: boolean }) {
+/** `has` follows the page's settings (as loaded, saved, or reloaded after a 409); `setHas` after an upload or removal. */
+function Logo({ has, setHas }: { has: boolean; setHas(has: boolean): void }) {
   const id = useId();
-  const [has, setHas] = useState(initial);
   const [shown, setShown] = useState(0); // the preview's ?v=: a new one after each upload
   const [said, setSaid] = useState<Said>(null);
   const [busy, setBusy] = useState(false);
@@ -445,7 +445,7 @@ function Editor({ initial }: { initial: Settings }) {
         </div>
       </form>
       <Section title="Logo">
-        <Logo initial={shown.hasLogo} />
+        <Logo has={shown.hasLogo} setHas={(hasLogo) => setShown((s) => ({ ...s, hasLogo }))} />
       </Section>
       <Section title="Parts list">
         <PartsList />

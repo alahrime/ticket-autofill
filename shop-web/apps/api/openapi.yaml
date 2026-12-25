@@ -38,7 +38,7 @@ paths:
       summary: Who is signed in on this device
       responses:
         '200':
-          description: The session's role, name and user id.
+          description: The session's role, name and user id, and its shop.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
@@ -1251,11 +1251,18 @@ components:
 
     Me:
       type: object
-      required: [role, name, id]
+      required: [role, name, id, shop]
       properties:
         role: { $ref: '#/components/schemas/Role' }
         name: { type: string }
         id: { type: [integer, 'null'] }
+        shop:
+          type: object
+          description: The caller's shop, for the pages' header. `name` is the Shop settings name, or the shop's own name while that is blank.
+          required: [slug, name]
+          properties:
+            slug: { type: string }
+            name: { type: string }
 
     Role:
       type: string

@@ -79,6 +79,7 @@ export * from './listTicketsParams.js';
 export * from './listUsers200.js';
 export * from './liveStatus.js';
 export * from './me.js';
+export * from './meShop.js';
 export * from './method.js';
 export * from './move.js';
 export * from './newTicket.js';

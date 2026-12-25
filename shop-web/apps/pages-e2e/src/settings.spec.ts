@@ -172,7 +172,9 @@ test.describe('Shop settings', () => {
     const t = await createTicket(context.request, { ...car(), mechanic: 'Al Fixit' });
     const page = await context.newPage();
     const open = async (): Promise<void> => {
+      const oil = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/oil-change'); // the lines are in
       await page.goto('/admin');
+      expect((await oil).status()).toBe(200);
       await page.locator('#board .card', { hasText: t.last }).click();
       await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
       await expect(page.getByRole('button', { name: 'Add part' })).toBeVisible();
@@ -187,6 +189,26 @@ test.describe('Shop settings', () => {
     await open();
     await expect(page.getByRole('button', { name: 'Oil Change' })).toHaveCount(0);
     await saveSettings(context, { oilChange: SHOP1_OIL_CHANGE });
+    await context.close();
+  });
+
+  test("a failed Oil Change load is tried again by the desk's poll: the button comes back", async ({ browser }) => {
+    const context = await adminContext(browser);
+    const t = await createTicket(context.request, { ...car(), mechanic: 'Al Fixit' });
+    const page = await context.newPage();
+    let asked = 0;
+    await page.route('**/api/oil-change', async (route) => {
+      asked += 1;
+      if (asked === 1) await route.fulfill({ status: 500, json: { error: 'made-up failure' } });
+      else await route.continue();
+    });
+    await page.goto('/admin');
+    await page.locator('#board .card', { hasText: t.last }).click();
+    await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
+    await expect(page.getByRole('button', { name: 'Oil Change' })).toBeVisible(); // after the next poll's retry
+    expect(asked).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(9000); // two more polls: loaded, so no more asking
+    expect(asked).toBe(2);
     await context.close();
   });
 });
