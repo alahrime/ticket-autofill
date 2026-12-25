@@ -173,6 +173,7 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     history: parts.history,
     jobs: parts.jobs,
     ownBills: parts.ownBills,
+    settings: parts.settings,
   };
   const server = await listen(createApp(deps), config, { stallMs: opts.stallMs });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

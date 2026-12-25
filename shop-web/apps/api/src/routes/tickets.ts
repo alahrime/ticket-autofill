@@ -29,6 +29,7 @@ import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { type ShopCtx, shopRoute } from '../http/shop-route';
 import type { Q } from '../pg/db';
+import type { SettingsStore } from '../settings/store';
 import { asJson, mine, queryValues, reach, sees, signedIn } from '../view';
 
 export const MAX_NOTE = 2000;
@@ -58,12 +59,12 @@ const same = (a: unknown, b: unknown): boolean =>
   casefold(squash(a)) === casefold(squash(b));
 
 /**
- * The technicians the desk can pick: the active mechanic accounts' names, then the names-only technicians of
- * shop-settings.json (`technicianNames`) that no account already has (case and spaces ignored).
+ * The technicians the desk can pick: the active mechanic accounts' names, then the shop's names-only technicians
+ * (its settings' `technicianNames`) that no account already has (case and spaces ignored).
  */
-export async function technicianChoices(q: Q, accounts: Accounts, namesOnly: readonly string[] = []): Promise<string[]> {
+export async function technicianChoices(q: Q, accounts: Accounts, settings: SettingsStore): Promise<string[]> {
   const names = (await accounts.list(q, 'mechanic', true)).map((u) => u.name);
-  for (const n of namesOnly) if (!names.some((m) => same(m, n))) names.push(n);
+  for (const n of (await settings.get(q)).technicianNames) if (!names.some((m) => same(m, n))) names.push(n);
   return names;
 }
 
@@ -139,8 +140,8 @@ async function changeTicket(
   res: Response,
   change: Change,
 ): Promise<void> {
-  const { store, ownBills, accounts, config } = depsOf(req);
-  const choices = await technicianChoices(q, accounts, config.technicianNames);
+  const { store, ownBills, accounts, settings } = depsOf(req);
+  const choices = await technicianChoices(q, accounts, settings);
   const id = idOf(req);
   const s = asSession(user);
   const role = s.role as keyof typeof WHO;
@@ -240,8 +241,8 @@ export function ticketRoutes(): Router {
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
   r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user, onCommit }, req, res) => {
-    const { store, accounts, config } = depsOf(req);
-    const choices = await technicianChoices(q, accounts, config.technicianNames);
+    const { store, accounts, settings } = depsOf(req);
+    const choices = await technicianChoices(q, accounts, settings);
     const s = asSession(user);
     const body = req.body as Body;
     const estimate = s.role === 'admin' && body['estimate'] === true;

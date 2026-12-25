@@ -8,6 +8,7 @@ import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
 import { page, redirect, sendHtml } from '../http/pages';
 import { sessionOf } from '../http/security';
+import { shopRoute } from '../http/shop-route';
 
 export const APP_PAGES = ['/bills', '/jobs', '/tax-report', '/estimates', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
 const ASSETS = '/app/assets/';
@@ -94,36 +95,29 @@ const appPage: RequestHandler = async (req, res) => {
   sendHtml(res, 200, html);
 };
 
-/** The shop's optional logo in the shop root, first found wins. */
-const LOGOS: ReadonlyArray<[string, string]> = [
-  ['logo.png', 'image/png'],
-  ['logo.jpg', 'image/jpeg'],
-  ['logo.jpeg', 'image/jpeg'],
-  ['logo.svg', 'image/svg+xml'],
-];
+/**
+ * /shop-logo: the signed-in admin's shop's logo (shop_logos) for the bill's print page; 404 when the shop has none.
+ * An SVG never runs script.
+ */
+const shopLogo = shopRoute('admin', async ({ q }, req, res) => {
+  const logo = await depsOf(req).settings.logo(q);
+  if (!logo) return notFound(res);
+  // nosniff comes from securityHeaders, and so does an SVG's no-script CSP (it strips any other on non-HTML)
+  res.set({ 'Content-Type': logo.type, 'Cache-Control': 'no-cache' });
+  res.status(200).send(logo.bytes);
+});
 
-/** /shop-logo: the logo for the bill's print page, to an admin; 404 when the shop has none. An SVG never runs script. */
-const shopLogo: RequestHandler = async (req, res) => {
+/** Not an admin (signed out, or a technician): to /admin, its sign-in, before shopRoute would answer 401 / 403. */
+const adminOnly: RequestHandler = async (req, res, next) => {
   const s = (await sessionOf(req, res))?.user ?? null;
   noteActor(res, s);
   if (s?.role !== 'admin') return redirect(res, 303, '/admin');
-  for (const [name, type] of LOGOS) {
-    let body: Buffer;
-    try {
-      body = await readFile(join(depsOf(req).config.root, name));
-    } catch {
-      continue; // not there (or unreadable): try the next
-    }
-    // nosniff comes from securityHeaders, and so does an SVG's no-script CSP (it strips any other on non-HTML)
-    res.set({ 'Content-Type': type, 'Cache-Control': 'no-cache' });
-    return void res.status(200).send(body);
-  }
-  notFound(res);
+  next();
 };
 
 export function appRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
-  r.get('/shop-logo', shopLogo);
+  r.get('/shop-logo', adminOnly, shopLogo);
   for (const p of APP_PAGES) r.get(p, appPage);
   r.get(/^\/app\/assets\/./, asset);
   return r;

@@ -39,3 +39,14 @@ export class AlreadyBilled extends Error {
     this.name = 'AlreadyBilled';
   }
 }
+
+/** Someone else saved first (a stale version): 409 with what is stored now (`body`), so nothing is lost silently. */
+export class Conflict extends Error {
+  constructor(
+    message: string,
+    readonly body: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'Conflict';
+  }
+}

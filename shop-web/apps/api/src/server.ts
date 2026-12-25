@@ -13,6 +13,7 @@ import { JobIndex } from './jobs/index';
 import { JobMap } from './jobs/jobmap';
 import { Db } from './pg/db';
 import { pending } from './pg/migrate';
+import { SettingsStore } from './settings/store';
 import { type PurgeOpts, startPurge } from './purge';
 import { makeSetupCode } from './routes/auth';
 import { TicketStore } from './store';
@@ -56,13 +57,14 @@ export function listen(app: RequestListener, where: { host: string; port: number
  * The links between tickets and bills, our own bills, Bill history (with the shop's old bills) and the job index:
  * all on Postgres, each call in the request's shop transaction.
  */
-export type HistoryParts = { links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex };
+export type HistoryParts = { links: LinkStore; ownBills: OwnBills; history: History; jobs: JobIndex; settings: SettingsStore };
 
-/** Makes the parts Bill history and the job index need (nothing to open: the job index is built per shop on first use). */
+/** Makes the parts Bill history, our bills (with the shop settings) and the job index need (nothing to open: the job index is built per shop on first use). */
 export function openHistory(config: Config, store: TicketStore): HistoryParts {
   const links = new LinkStore();
-  const ownBills = new OwnBills(store, config);
-  return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), config.catalog) };
+  const settings = new SettingsStore();
+  const ownBills = new OwnBills(store, settings);
+  return { links, ownBills, history: new History(store, ownBills), jobs: new JobIndex(new JobMap(), config.catalog), settings };
 }
 
 /** Why the server won't start on a database that lacks migrations, and what to run. */
@@ -90,8 +92,8 @@ export async function startServer(
     if (missing.length) throw new Error(notMigrated(missing));
     const store = new TicketStore();
     const accounts = new Accounts(pg);
-    const { links, ownBills, history, jobs } = openHistory(config, store);
-    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills };
+    const { links, ownBills, history, jobs, settings } = openHistory(config, store);
+    const deps: Deps = { pg, store, accounts, config, links, history, jobs, ownBills, settings };
     server = await listen(createApp(deps), config, { log: config.log, ...listenOpts });
     // straight after listening: a second copy that failed above changed nothing
     try {

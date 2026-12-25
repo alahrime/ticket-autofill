@@ -110,7 +110,19 @@ const B_MARKERS = [
   'quentin', 'xylophone', '0137777', '013-7777', '013 7777', 'zqx-9071', 'zqx9071', '1zqxb7uq9wv000731', 'gronkulator',
   'wombat', 'flange', 'qzwx', 'bexley', 'quillon', 'zebulon', 'quarrel', '6600417', '6600999', '7300100', '7300101',
   '7300102', '91.37', 'quokkavale', 'zarnwick', ...B_AMOUNTS,
+  // its shop settings: name, notice, a names-only technician, an Oil Change line, and its logo's bytes
+  'grizzlethorp', 'vorpalnotice', 'ottoline', 'mumblefroth', 'snorkelwig',
 ];
+
+/** B's shop settings (made up), set as the owner would before B's bills are made. */
+const B_SETTINGS = {
+  name: 'GRIZZLETHORP MOTORS',
+  address: ['1 MADE-UP WAY'],
+  billNotice: 'VORPALNOTICE: MADE UP',
+  technicianNames: ['Ottoline Snarf'],
+  oilChange: [{ kind: 'part' as const, desc: 'MUMBLEFROTH OIL', qty: 1, price: 9.99, labor: null }],
+};
+const B_LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!-- snorkelwig --></svg>');
 
 let s: TestServer;
 let shopB: number;
@@ -227,6 +239,8 @@ describe('one shop never sees or changes another', () => {
     await s.pg.withShop(shopB, async (q) => {
       await s.accounts.add(q, B.admin, 'admin', 'made-up-pass-2');
       await s.accounts.add(q, B.tech, 'mechanic', B.techPin);
+      await s.deps.settings.setOwnerFields(q, B_SETTINGS, '2026-12-24T09:00:00');
+      await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
     });
     aAdmin = await cookieFor(s.shopId, A.admin, 'made-up-pass-1', 'admin');
     aTech = await cookieFor(s.shopId, A.tech, A.techPin, 'mechanic');
@@ -260,7 +274,18 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/tickets', 'quokkavale', 'zarnwick');
     await seen('/api/estimates', 'xylophone', 'zqx-9071');
     await seen(`/api/estimates/${bEstimate}`, 'quokkavale', 'zarnwick', '46.19');
-    await seen('/api/reports/tax?from=2026-11-01&to=2099-12-31', '6600417', '6600999', '7300100', 'quentin');
+    await seen('/api/reports/tax?from=2026-11-01&to=2099-12-31', '6600417', '6600999', '7300100', 'quentin', 'grizzlethorp');
+    await seen('/api/mechanics', 'ottoline');
+    await seen(`/api/own-bills/${b.ownBills[0]}`, 'grizzlethorp', 'vorpalnotice');
+    await seen('/shop-logo', 'snorkelwig');
+  });
+
+  it("A's /shop-logo and A's pages never give B's settings or logo", async () => {
+    for (const path of ['/shop-logo', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin']) {
+      const text = (await call(aAdmin, 'get', path)).text.toLowerCase();
+      expect([path, B_MARKERS.filter((m) => text.includes(m))]).toEqual([path, []]);
+    }
+    expect((await call(aAdmin, 'get', '/shop-logo')).status).toBe(404); // A has no logo
   });
 
   it("every route in openapi.yaml, as A's admin and A's technician with B's ids and values: no B data, no B change", async () => {

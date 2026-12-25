@@ -39,6 +39,8 @@ type Row = {
   supplies: number;
   tax: number;
   rate: number;
+  /** Our bill's taxed part as its rule worked it out (cents); null for old bills, typed finals and ours from before. */
+  taxed: number | null;
 };
 
 const dollars = (cents: number): number => Math.round(cents) / 100;
@@ -49,7 +51,7 @@ export async function taxReport(q: Q, tickets: string, from: string, to: string)
   const im = await q.rows<Row>(
     `SELECT 'im' || invoice_no AS key, 'invomax' AS source, invoice_no AS no, "date" AS day,
        CASE WHEN trim("first" || "last") <> '' THEN trim("first" || ' ' || "last") ELSE name END AS name,
-       plate_norm AS plate, parts, labor, supplies, tax, tax_rate AS rate
+       plate_norm AS plate, parts, labor, supplies, tax, tax_rate AS rate, NULL::int AS taxed
      FROM legacy_invoices WHERE gone_at = '' AND "date" >= $1 AND "date" <= $2`,
     [from, to],
   );
@@ -60,7 +62,8 @@ export async function taxReport(q: Q, tickets: string, from: string, to: string)
          CASE WHEN f.source = 'ours' THEN substr(f.linked_at, 1, 10) ELSE coalesce(t.day, substr(f.linked_at, 1, 10)) END AS day,
          trim(coalesce(t.first, '') || ' ' || coalesce(t.last, '')) AS name, coalesce(t.plate, '') AS plate,
          coalesce(f.parts, 0) AS parts, coalesce(f.labor, 0) AS labor, coalesce(f.supplies, 0) AS supplies,
-         coalesce(f.tax, 0) AS tax, 0.06::float8 AS rate
+         coalesce(f.tax, 0) AS tax, 0.06::float8 AS rate,
+         CASE WHEN f.source = 'ours' THEN f.taxable END AS taxed
        FROM invoice_finals f LEFT JOIN (${tickets}) t ON t.id = f.ticket_id
        WHERE f.source = 'ours' OR (f.source = 'typed' AND NOT EXISTS (
          SELECT 1 FROM legacy_invoices i WHERE i.invoice_no = f.invoice_no AND i.gone_at = ''))
@@ -82,7 +85,8 @@ export async function taxReport(q: Q, tickets: string, from: string, to: string)
   const bills = [...im, ...finals.filter((r) => r.day >= from && r.day <= to)]
     .sort((a, b) => a.day.localeCompare(b.day) || Number(a.no) - Number(b.no) || a.key.localeCompare(b.key))
     .map((r): TaxBill => {
-      const taxable = taxableCents(r, r.rate);
+      // our bill's own rule, frozen when it was made; else worked back from the tax at the bill's rate
+      const taxable = r.taxed ?? taxableCents(r, r.rate);
       return {
         key: r.key,
         source: r.source,
