@@ -46,8 +46,8 @@ it('catalog', async () => {
   let r = await s.call('/api/catalog?q=BRAKE', undefined, c);
   expect(r.status).toBe(200);
   const h = r.body as unknown[];
-  expect(h).toHaveLength(8); // capped; in code order
-  expect(h[0]).toEqual({ code: 'BR0', description: 'BRAKE THING 0', part_price: 0, labor_price: 5 });
+  expect(h).toHaveLength(8); // capped; in the file's order
+  expect(h[0]).toEqual({ code: 'FBP', description: 'FRONT BRAKE PADS', part_price: 100, labor_price: 100 });
   expect(Object.keys(h[0] as object)).toEqual(['code', 'description', 'part_price', 'labor_price']);
   expect(((await s.call('/api/catalog?q=FRONT%20BRAKE', undefined, c)).body as J)[0]).toEqual({
     code: 'FBP',
@@ -65,6 +65,25 @@ it('catalog', async () => {
   expect(r.status).toBe(401);
   expect((await upload(HEADER, c)).body).toEqual({ count: 0 });
   expect(await s.call('/api/catalog?q=brake', undefined, c)).toMatchObject({ status: 200, body: [] }); // an empty catalog: no hints
+});
+
+it("the catalog keeps the file's order: hints, a repeated code and the download", async () => {
+  const c = await s.admin();
+  // codes out of alphabetical order, 10 rows matching "gizmo", and ZB again later with new values
+  const codes = ['ZB', 'MA', 'AC', 'QX', 'BA', 'YY', 'CA', 'XZ', 'AA', 'NN'];
+  const file =
+    HEADER +
+    codes.map((code, i) => `${code},GIZMO ${code},gizmo,no,${i + 1},1\n`).join('') +
+    'ZB,GIZMO ZB NEW,gizmo,yes,99,2\n';
+  expect((await upload(file, c)).body).toEqual({ count: 10 });
+  const got = (await s.call('/api/catalog?q=gizmo', undefined, c)).body as J[];
+  expect(got.map((h) => h.code)).toEqual(codes.slice(0, 8)); // the first 8 in file order, not code order
+  expect(got[0]).toEqual({ code: 'ZB', description: 'GIZMO ZB NEW', part_price: 99, labor_price: 2 }); // first place, last values
+  const down = (await download(c)).text;
+  expect(down.split('\r\n').slice(1, -1).map((l) => l.split(',')[0])).toEqual(codes);
+  expect(down).toContain('ZB,GIZMO ZB NEW,gizmo,yes,99.00,2.00\r\n');
+  expect((await upload(down, c)).body).toEqual({ count: 10 });
+  expect((await download(c)).text).toBe(down);
 });
 
 it('hints from a list of parts', () => {
@@ -183,7 +202,7 @@ it('a BOM and CRLF upload round-trips', async () => {
     'attachment; filename="parts.csv"',
   ]);
   expect(r.text).toBe(
-    'code,description,aliases,sided,part_price,labor_price\r\n' + 'Q0,CLIP,,no,0.00,1.00\r\n' + 'Q1,"STRUT, NEW",strut,yes,151.00,100.00\r\n',
+    'code,description,aliases,sided,part_price,labor_price\r\n' + 'Q1,"STRUT, NEW",strut,yes,151.00,100.00\r\n' + 'Q0,CLIP,,no,0.00,1.00\r\n',
   );
   const byCode = (text: string) => parseParts(text).sort((a, b) => (a.code < b.code ? -1 : 1));
   expect(byCode(r.text)).toEqual(byCode(sent));

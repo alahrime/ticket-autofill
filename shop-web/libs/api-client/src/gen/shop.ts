@@ -1462,7 +1462,8 @@ export const getDownloadCatalogUrl = () => {
 
 /**
  * v1's parts.csv format: a header `code,description,aliases,sided,part_price,labor_price`, one row per part in
- * code order, aliases joined with `|`, sided `yes` or `no`, prices in dollars with 2 decimals, CRLF line ends.
+ * the uploaded file's order (a repeated code at its first row's place), aliases joined with `|`, sided `yes` or
+ * `no`, prices in dollars with 2 decimals, CRLF line ends.
  * Uploading it back changes nothing.
  * @summary The shop's parts catalog as a CSV file (admin)
  */

@@ -314,10 +314,21 @@ CREATE TABLE parts_catalog (
 ALTER TABLE invoice_finals ADD COLUMN taxable integer;
 ${SETTINGS_TABLES.map(walled).join('')}`;
 
+/**
+ * A catalog keeps its file's order (v1's parts.csv: hints are its first matching rows): `position` is the row's place
+ * in the file, from 0. ADD COLUMN's default fills rows already there without reading them (forced row-level security
+ * would hide them from an UPDATE here), so they read in code order (the tiebreak); every later write gives its own.
+ */
+const CATALOG_POSITION = `
+ALTER TABLE parts_catalog ADD COLUMN position integer NOT NULL DEFAULT 0 CHECK (position >= 0);
+ALTER TABLE parts_catalog ALTER COLUMN position DROP DEFAULT;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { name: '001_init', sql: INIT },
   { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
   { name: '003_schema_migrations_readable', sql: MIGRATIONS_READABLE },
   { name: '004_sessions_walled', sql: SESSIONS_WALLED },
   { name: '005_shop_settings', sql: SHOP_SETTINGS },
+  { name: '006_parts_catalog_position', sql: CATALOG_POSITION },
 ];
