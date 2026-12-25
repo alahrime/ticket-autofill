@@ -106,4 +106,41 @@ describe('App', () => {
     await screen.findByRole('alert');
     await vi.waitFor(() => expect(document.title).toBe('Bill 9000010 - Shop admin · MADEUP MOTORS'));
   });
+
+  it('after Shop settings saves a new name (or reloads one after a 409), the header and title follow it', async () => {
+    const user = userEvent.setup();
+    const settings = {
+      name: 'OLD MOTORS', address: [], phone: '', hours: '', technicianNames: [], billNotice: '', oilChange: [],
+      firstInvoiceNo: 1000000, rule: { taxRateBp: 600, taxLabor: false, taxSupplies: true, suppliesBp: 500, suppliesCapCents: 2000 },
+      version: 1, hasLogo: false,
+    };
+    let stored = settings;
+    let conflict = false;
+    mockFetch((method, url, body) => {
+      if (url === '/api/me') return [200, { role: 'admin', name: 'Pat Desk', id: 1, shop: { slug: 'madeup', name: stored.name } }];
+      if (url === '/api/settings' && method === 'GET') return [200, stored];
+      if (url === '/api/settings' && method === 'PUT') {
+        if (conflict) {
+          stored = { ...stored, name: 'THEIR MOTORS', version: stored.version + 1 };
+          return [409, { error: 'someone else saved the settings first', current: stored }];
+        }
+        stored = { ...stored, ...(body as object), version: stored.version + 1 };
+        return [200, stored];
+      }
+      return undefined;
+    });
+    window.history.replaceState(null, '', '/settings');
+    renderWithClient(<App />);
+    const banner = screen.getByRole('banner');
+    expect(await within(banner).findByText('OLD MOTORS')).toBeInTheDocument();
+    const name = await screen.findByLabelText('Shop name', { selector: 'input' });
+    await user.clear(name);
+    await user.type(name, 'NEW MOTORS');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await within(banner).findByText('NEW MOTORS')).toBeInTheDocument();
+    await vi.waitFor(() => expect(document.title).toBe('Shop settings - Shop admin · NEW MOTORS'));
+    conflict = true;
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await within(banner).findByText('THEIR MOTORS')).toBeInTheDocument();
+  });
 });

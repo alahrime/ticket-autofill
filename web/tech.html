@@ -26,7 +26,7 @@ body{font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:
 a{color:var(--link)}
 header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 -12px;padding:8px 12px;position:sticky;top:0;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:0 2px 12px #0005;z-index:2}
 header b{font-size:18px}
-header .who{min-width:0}
+header .hd{min-width:0}
 /* which shop this is (from /api/me), above who is signed in */
 #shopName{display:block;font-size:14px;font-weight:700;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #shopName:empty{display:none}
@@ -114,7 +114,7 @@ dialog h3,dialog p{overflow-wrap:anywhere}
 dialog p{margin:8px 0}
 [hidden]{display:none!important}
 </style></head><body>
-<header><div class="who"><span id="shopName"></span><span id="signedin" hidden>Signed in as <b id="me"></b></span> <span id="saved" aria-live="polite"></span> <span id="net" aria-live="polite"></span></div>
+<header><div class="hd"><span id="shopName"></span><span id="signedin" hidden>Signed in as <b id="me"></b></span> <span id="saved" aria-live="polite"></span> <span id="net" aria-live="polite"></span></div>
 <form id="signout" method="post" action="/logout" hidden><button class="light" type="submit">Sign out</button></form></header>
 <div id="msg" role="alert" hidden></div>
 

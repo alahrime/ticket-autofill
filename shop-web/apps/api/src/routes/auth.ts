@@ -126,16 +126,9 @@ export function authRoutes(): Router {
   }
   r.get(
     '/api/me',
-    shopRoute('any', async ({ q, shopId, user }, req, res) => {
+    shopRoute('any', async ({ q, user }, req, res) => {
       // the pages' header: the settings name, else the shop's own (a shop with no settings yet)
-      const shop = await q.one<{ slug: string; name: string }>('SELECT slug, name FROM shops WHERE id = $1', [shopId]);
-      const named = (await depsOf(req).settings.get(q)).name.trim();
-      res.json({
-        role: user.role,
-        name: user.name,
-        id: user.id,
-        shop: { slug: shop?.slug ?? '', name: named || (shop?.name ?? '') },
-      });
+      res.json({ role: user.role, name: user.name, id: user.id, shop: await depsOf(req).settings.shop(q) });
     }),
   );
   r.get('/setup', async (req, res) => {

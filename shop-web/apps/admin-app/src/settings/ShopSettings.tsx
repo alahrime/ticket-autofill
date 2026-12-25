@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useId, useState } from 'react';
 import {
   ApiError,
+  getGetMeQueryKey,
   getGetSettingsQueryKey,
   type OilLine,
   type SettingsConflict,
@@ -369,6 +370,7 @@ function Editor({ initial }: { initial: Settings }) {
     setShown(s);
     setForm(formOf(s));
     client.setQueryData(getGetSettingsQueryKey(), (old: object | undefined) => (old ? { ...old, data: s } : old));
+    void client.invalidateQueries({ queryKey: getGetMeQueryKey() }); // the header and tab title name the shop
   };
 
   const save = async (): Promise<void> => {

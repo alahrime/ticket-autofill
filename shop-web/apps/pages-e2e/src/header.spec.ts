@@ -105,6 +105,9 @@ test('the desk at 1280px, the phone at 375px and Bill history name the shop', as
   const tech = await phone.newPage();
   await tech.goto('/tech');
   await expect(tech.getByRole('banner').getByText(SHOP_NAME, { exact: true })).toBeVisible();
+  // the rest of the header keeps its plain weight (no job card's name style)
+  const weight = (sel: string): Promise<string> => tech.locator(sel).evaluate((e) => getComputedStyle(e).fontWeight);
+  expect([await weight('#signedin'), await weight('#saved'), await weight('#net')]).toEqual(['400', '400', '400']);
   expect(await tech.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await phone.close();
 });

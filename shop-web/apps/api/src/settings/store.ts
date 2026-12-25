@@ -155,6 +155,16 @@ export class SettingsStore {
     return saved;
   }
 
+  /**
+   * The shop as the pages and the tax report name it: its slug, and the settings name (trimmed), else the shop's
+   * own name (shops.name) while that is blank. One place, so /api/me and the tax report can't drift apart.
+   */
+  async shop(q: Q): Promise<{ slug: string; name: string }> {
+    const row = await q.one<{ slug: string; name: string }>(`SELECT slug, name FROM shops WHERE id = ${SHOP}`);
+    const named = (await this.get(q)).name.trim();
+    return { slug: row?.slug ?? '', name: named || (row?.name ?? '') };
+  }
+
   /** Whether the shop has a logo (without reading it). */
   async hasLogo(q: Q): Promise<boolean> {
     return (await q.one('SELECT 1 AS x FROM shop_logos')) !== undefined;

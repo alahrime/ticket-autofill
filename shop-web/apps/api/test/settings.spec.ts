@@ -70,10 +70,24 @@ describe('bills and the settings', () => {
     expect(bill.shop).toEqual({ name: '', address: [], phone: '', hours: '', notice: '' });
     expect(bill.rule).toEqual(SHOP1_RULE);
     expect(bill.amounts).toMatchObject({ parts: 100, labor: 50, supplies: 7.5, tax: 6.45, total: 163.95 });
-    // the tax report: no shop name, and the bill's taxable as frozen
+    // the tax report: the shop's own name (no settings name yet), and the bill's taxable as frozen
     const r = (await s.call('/api/reports/tax?from=2000-01-01&to=2099-12-31', undefined, a)).body as J;
-    expect(r.shop).toBe('');
+    expect(r.shop).toBe('Shop shop-1');
     expect(await inShop((q) => q.one('SELECT taxable FROM invoice_finals WHERE invoice_no = $1', ['9000010']))).toEqual({ taxable: 10750 });
+  });
+
+  it('the tax report and /api/me name the shop alike: the settings name, else the shop\'s own', async () => {
+    const named = async (): Promise<[unknown, unknown]> => {
+      const r = (await s.call('/api/reports/tax?from=2000-01-01&to=2099-12-31', undefined, a)).body as J;
+      const me = (await s.call('/api/me', undefined, a)).body as J;
+      return [r.shop, me.shop];
+    };
+    expect(await named()).toEqual(['Shop shop-1', { slug: 'shop-1', name: 'Shop shop-1' }]);
+    await inShop((q) => settings.setOwnerFields(q, { name: 'MADEUP MOTORS' }, AT));
+    expect(await named()).toEqual(['MADEUP MOTORS', { slug: 'shop-1', name: 'MADEUP MOTORS' }]);
+    await inShop((q) => settings.setOwnerFields(q, { name: '' }, AT));
+    expect(await named()).toEqual(['Shop shop-1', { slug: 'shop-1', name: 'Shop shop-1' }]);
+    expect(await inShop((q) => settings.shop(q))).toEqual({ slug: 'shop-1', name: 'Shop shop-1' });
   });
 
   it('the rule a bill was made with is kept', async () => {
