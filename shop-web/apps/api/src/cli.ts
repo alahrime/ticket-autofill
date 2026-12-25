@@ -1,12 +1,15 @@
 // `admin <name> [--shop <slug>]`: makes or resets a shop's admin from the command line (shop.py main()). The shop
 // is MYOPIC_SHOP's (config.shopSlug) unless --shop names another. `migrate`: applies the migrations the database
-// lacks, as its owner (DATABASE_OWNER_URL).
+// lacks, as its owner (DATABASE_OWNER_URL). `shop-setup --shop <slug> <folder>`: the owner sets a shop's settings and
+// logo from files in v1's formats (settings/setup.ts), as the app role in that shop, in one transaction.
 import { createInterface } from 'node:readline';
-import { Invalid } from '@shop/domain';
+import { Invalid, nowIso } from '@shop/domain';
 import { Accounts, makeAdmin, shopIdBySlug } from './accounts';
 import { NO_DATABASE, NO_OWNER_DATABASE } from './config';
 import { Db } from './pg/db';
 import { migrate } from './pg/migrate';
+import { readSetupFolder, type SetupKey } from './settings/setup';
+import { SettingsStore, type ShopSettings } from './settings/store';
 
 export type CliIo = {
   prompt(q: string, hidden: boolean): Promise<string>;
@@ -62,6 +65,70 @@ export async function runAdminCommand(
     `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.`,
   );
   return 0;
+}
+
+/** A setting as `shop-setup` compares and reports it. */
+const shown: Record<Exclude<SetupKey, 'logo'>, (s: ShopSettings) => unknown> = {
+  shop: (s) => ({ name: s.name, address: s.address, phone: s.phone, hours: s.hours }),
+  technicianNames: (s) => s.technicianNames,
+  billNotice: (s) => s.billNotice,
+  oilChange: (s) => s.oilChange,
+  firstInvoiceNo: (s) => s.firstInvoiceNo,
+  taxRule: (s) => s.rule,
+};
+
+const SETUP_USAGE = 'usage: node shop-web/apps/api/dist/main.js shop-setup --shop <slug> <folder>';
+
+/**
+ * Runs `shop-setup --shop <slug> <folder>` on the database in `where` (as the app role) -> exit code. Every key
+ * is checked before anything is written; a bad one changes nothing and is named. Prints each setting it changed.
+ */
+export async function runShopSetupCommand(args: string[], io: CliIo, where: CliWhere, now: () => Date = () => new Date()): Promise<number> {
+  const parsed = shopArg(args);
+  if (!parsed || parsed[1] === undefined || parsed[0].length !== 2 || parsed[0][0] !== 'shop-setup') {
+    io.out(SETUP_USAGE);
+    return 1;
+  }
+  const [[, folder], slug] = parsed as [[string, string], string];
+  const read = readSetupFolder(folder);
+  if ('bad' in read) {
+    io.out(`${read.bad}; nothing changed.`);
+    return 1;
+  }
+  if (!where.databaseUrl) throw new Error(NO_DATABASE);
+  const db = Db.open(where.databaseUrl, { max: 1 });
+  try {
+    const shop = await shopIdBySlug(db, slug);
+    if (shop === null) {
+      io.out(`No shop ${slug}; nothing changed.`);
+      return 1;
+    }
+    const settings = new SettingsStore();
+    const at = nowIso(now());
+    const changed = await db.withShop(shop, async (q) => {
+      const cur = await settings.get(q);
+      const next = { ...cur, ...read.fields };
+      const keys = read.given.filter((k): k is Exclude<SetupKey, 'logo'> => k !== 'logo');
+      const diff: SetupKey[] = keys.filter((k) => JSON.stringify(shown[k](cur)) !== JSON.stringify(shown[k](next)));
+      if (diff.length) await settings.setOwnerFields(q, read.fields, at);
+      if (read.logo) {
+        const was = await settings.logo(q);
+        if (!was || was.type !== read.logo.type || !was.bytes.equals(read.logo.bytes)) {
+          await settings.setLogo(q, read.logo, at);
+          diff.push('logo');
+        }
+      }
+      return diff.map((k) => (k === 'logo' ? `logo: ${read.logo?.type}, ${read.logo?.bytes.length} bytes` : `${k}: ${JSON.stringify(shown[k as Exclude<SetupKey, 'logo'>](next))}`));
+    });
+    if (!changed.length) io.out(`Shop ${slug}: nothing changed (the settings were already so).`);
+    else {
+      io.out(`Shop ${slug}: changed`);
+      for (const line of changed) io.out(`  ${line}`);
+    }
+    return 0;
+  } finally {
+    await db.close();
+  }
 }
 
 /**

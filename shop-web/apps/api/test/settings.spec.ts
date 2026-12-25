@@ -8,6 +8,7 @@ import { runShopSetupCommand } from '../src/cli';
 import { BadInput, Conflict } from '../src/errors';
 import { checkEdit } from '../src/settings/check';
 import { DEFAULT_SETTINGS, type SettingsEdit, SettingsStore } from '../src/settings/store';
+import type { Q } from '@shop/pg';
 import { CAR, makeServer, type TestServer } from './helpers';
 import { tempDir } from './tmp';
 
@@ -35,7 +36,7 @@ beforeEach(async () => {
 });
 afterEach(() => s.close());
 
-const inShop = <T>(fn: Parameters<TestServer['inShop']>[0]): Promise<T> => s.inShop(fn) as Promise<T>;
+const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => s.inShop(fn);
 
 /** A ticket ready to bill (approved, with Al Fixit and LINES) -> its id and version. */
 async function billable(lines: unknown[] = LINES): Promise<{ id: number; version: number }> {
@@ -281,6 +282,7 @@ describe('shop-setup', () => {
   const TAX = { taxRatePercent: 6, taxLabor: false, taxSupplies: true, suppliesPercent: 5, suppliesCapDollars: 20 };
 
   it('shop-setup loads v1 files', async () => {
+    await inShop((q) => settings.setOwnerFields(q, { rule: R2 }, AT)); // so the file's rule is a change
     file({
       invomaxDir: null, backupTargets: ['E:'], ownBilling: true, // v1's other keys: ignored
       shop: HEADER,

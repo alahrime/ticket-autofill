@@ -394,8 +394,6 @@ describe('config', () => {
       databaseUrl: '',
       shopSlug: 'shop-1',
       app: join(R, 'shop-web', 'apps', 'admin-app', 'dist'),
-      shopInfo: { name: '', address: [], phone: '', hours: '' },
-      technicianNames: [],
     });
     expect(loadConfig({ SHOP_ROOT: R, DATABASE_URL: 'postgres://app@db.test/shops', MYOPIC_SHOP: 'test-shop' })).toMatchObject({
       databaseUrl: 'postgres://app@db.test/shops',

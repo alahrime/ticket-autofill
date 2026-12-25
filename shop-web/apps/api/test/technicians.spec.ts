@@ -1,4 +1,4 @@
-// Names-only technicians (shop-settings.json `technicianNames`): on the desk's list after the accounts, once each,
+// Names-only technicians (the shop settings' `technicianNames`): on the desk's list after the accounts, once each,
 // and accepted as a ticket's technician; they still can't sign in. Made-up names only.
 import { CAR, makeServer, type TestServer } from './helpers';
 
@@ -13,6 +13,10 @@ beforeEach(async () => {
 });
 afterEach(() => s.close());
 
+/** The shop's names-only technicians, as the owner sets them. */
+const names = (technicianNames: string[]): Promise<unknown> =>
+  s.inShop((q) => s.deps.settings.setOwnerFields(q, { technicianNames }, '2026-12-24T10:00:00'));
+
 async function call(path: string, data?: unknown, cookie?: string): Promise<[number, J]> {
   const r = await s.call(path, data, cookie);
   return [r.status, r.body];
@@ -22,14 +26,14 @@ describe('names-only technicians', () => {
   it('GET /api/mechanics: the accounts, then the settings names no account has (case and spaces ignored)', async () => {
     const a = await s.admin();
     expect((await call('/api/mechanics', undefined, a))[1]).toEqual({ mechanics: ['Al Fixit', 'Bo Wrench'] });
-    s.config.technicianNames = ['TEST TECH ONE', 'al  FIXIT', 'TEST TECH TWO'];
+    await names(['TEST TECH ONE', 'al  FIXIT', 'TEST TECH TWO']);
     expect((await call('/api/mechanics', undefined, a))[1]).toEqual({
       mechanics: ['Al Fixit', 'Bo Wrench', 'TEST TECH ONE', 'TEST TECH TWO'],
     });
   });
 
   it('a ticket takes one as its technician, on create, edit and accept; an unknown name is still refused', async () => {
-    s.config.technicianNames = ['TEST TECH ONE'];
+    await names(['TEST TECH ONE']);
     const a = await s.admin();
     let [code, t] = await call('/api/tickets', { ...CAR, mechanic: 'test tech one' }, a);
     expect([code, t.mechanic]).toEqual([200, 'TEST TECH ONE']); // in the settings' spelling
@@ -47,7 +51,7 @@ describe('names-only technicians', () => {
   });
 
   it('is not an account: not in the users list, and cannot sign in', async () => {
-    s.config.technicianNames = ['TEST TECH ONE'];
+    await names(['TEST TECH ONE']);
     const a = await s.admin();
     const [, u] = await call('/api/users', undefined, a);
     expect(u.users.map((x: J) => x.name)).not.toContain('TEST TECH ONE');

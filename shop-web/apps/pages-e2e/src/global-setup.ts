@@ -4,11 +4,13 @@
 // vehicles.json, the admin app built into the temp root (shop-web/apps/admin-app/dist there, where config.app
 // looks), the admin made with the server's own `admin <name>` command, two mechanics added through the API, and Bill
 // history's made-up data (two old InvoMax bills seeded into the main shop's legacy_invoices, and two filled XKS-4827
-// tickets, one linked). Returns the teardown.
+// tickets, one linked), and the main shop's settings loaded with the server's `shop-setup` command. Returns the
+// teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { V1_NOTICE } from '@shop/domain';
 import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOPS } from './shop';
 
@@ -33,6 +35,28 @@ function linkOldBill(pg: TestDb, shopId: number, ticketId: number, invoiceNo: st
       [shopId, ticketId, invoiceNo, `${day()}T09:00:00`],
     ),
   );
+}
+
+/** Shop 1's Oil Change lines (its owner's prices), as its setup file gives them. */
+export const SHOP1_OIL_CHANGE = [
+  { kind: 'labor', desc: 'OIL CHANGE', qty: 1, price: null, labor: null },
+  { kind: 'part', desc: 'OIL FILTER', qty: 1, price: 19.99, labor: null },
+  { kind: 'part', desc: 'FULLY SYNTHETIC OIL', qty: 5, price: 12.99, labor: null },
+];
+
+/**
+ * Sets shop `slug`'s settings with the server's own `shop-setup` command, from a shop-settings.json in v1's format
+ * written to a temp folder (removed after), on the run's database (env's DATABASE_URL).
+ */
+export function setupShop(slug: string, settings: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): void {
+  const folder = mkdtempSync(join(tmpdir(), 'shop-setup-e2e-'));
+  try {
+    writeFileSync(join(folder, 'shop-settings.json'), JSON.stringify(settings));
+    const r = spawnSync(process.execPath, [MAIN, 'shop-setup', '--shop', slug, folder], { env, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`shop-setup failed: ${r.stdout} ${r.stderr}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 /** Where config.app looks for the built admin app under a shop root. */
@@ -133,9 +157,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
     ] },
   ]);
-  // Two names-only technicians: one new, one an account already has (listed once).
-  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ technicianNames: ['TEST TECH ONE', ' al fixit '] }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), MYOPIC_SHOP: SHOPS.main };
+  // The main shop's settings, as its owner loads them: a made-up header, two names-only technicians (one new, one an
+  // account already has: listed once), v1's notice and shop 1's Oil Change lines.
+  setupShop(SHOPS.main, {
+    shop: { name: 'TEST AUTO REPAIR', address: ['100 MAIN ST', 'ANYTOWN, ST 00000'], phone: '(555)010-0000', hours: 'MON-FRI 8-5' },
+    technicianNames: ['TEST TECH ONE', ' al fixit '],
+    billNotice: V1_NOTICE,
+    oilChange: SHOP1_OIL_CHANGE,
+  }, env);
 
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
     env,

@@ -3,7 +3,7 @@
 // shop (made-up shop details, made-up old InvoMax bills 9000001-9000005 in its legacy_invoices) on a spare port and
 // temp root, beside the shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { Db } from '@shop/pg';
 import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
-import { MAIN, REPO } from './global-setup';
+import { V1_NOTICE } from '@shop/domain';
+import { MAIN, REPO, setupShop } from './global-setup';
 import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
@@ -75,8 +76,8 @@ async function startOwnShop(): Promise<void> {
   }));
   // the old bills, in the shop's legacy_invoices: own bills number above them; Bill history and job mapping read them
   await seedShopLegacy(SHOPS.ownBills, old);
-  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
+  setupShop(SHOPS.ownBills, { shop: SHOP, billNotice: V1_NOTICE }, env);
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
   if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -70,7 +70,8 @@ const fromRow = (r: Row): ShopSettings => ({
   hours: r.hours,
   technicianNames: r.technician_names,
   billNotice: r.bill_notice,
-  oilChange: r.oil_change,
+  // jsonb keeps its own key order: back in the lines' order
+  oilChange: r.oil_change.map(({ kind, desc, qty, price, labor }) => ({ kind, desc, qty, price, labor })),
   firstInvoiceNo: r.first_invoice_no,
   rule: {
     taxRateBp: r.tax_rate_bp,

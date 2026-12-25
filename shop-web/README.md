@@ -29,7 +29,7 @@ Everything is in one Postgres 16 database. Every table holding a shop's data has
 | `DATABASE_OWNER_URL` | the `migrate` command only | The same database as its owner role. The running server never needs it. |
 | `MYOPIC_SHOP` | the server and the `admin` command | The slug of the one shop the sign-in pages serve (default `shop-1`). After sign-in, every request takes its shop from its session. |
 | `TEST_DATABASE_URL` | the api tests and pages-e2e | An owner or superuser URL of a scratch server: the tests make `myopic_app` if missing, a migrated template database, and one database per test file, dropped afterwards. |
-| `SHOP_ROOT`, `SHOP_PORT` | the server | The folder holding `web/`, `parts.csv`, `vehicles.json`, `shop-settings.json`, `setup_code.txt` and `shop.log` (default: found by walking up to `web/admin.html`), and the port (default 8081). |
+| `SHOP_ROOT`, `SHOP_PORT` | the server | The folder holding `web/`, `parts.csv`, `vehicles.json`, `setup_code.txt` and `shop.log` (default: found by walking up to `web/admin.html`), and the port (default 8081). |
 
 **Tests.** `tools/pg-local.sh` starts a throwaway cluster under `${TMPDIR:-/tmp}/myopic-pg` on port 54329 (trust auth, 127.0.0.1 only; when run as root it runs Postgres as the `postgres` system user) and prints the `TEST_DATABASE_URL` export. Run it again after a reboot. CI uses a `postgres:16` service instead.
 
@@ -50,6 +50,7 @@ node apps/api/dist/main.js
 - **The server refuses to start** while a migration is missing from `schema_migrations`, and says to run `migrate`. Add a migration by appending to `MIGRATIONS` in `libs/pg/src/migrations.ts`; never edit one that has shipped.
 - **Shops are added by hand** (the `INSERT` above) until the owner console (phase 6). With no row for `MYOPIC_SHOP`, the server still starts and the sign-in pages say "This shop isn't set up yet."
 - **`admin <name> [--shop <slug>]`** makes or resets an admin of `MYOPIC_SHOP`'s shop, or of the shop `--shop` names.
+- **`shop-setup --shop <slug> <folder>`** sets a shop's settings and logo (as the app role, `DATABASE_URL`, in one transaction) from `<folder>`'s `shop-settings.json` (v1's `shop` and `technicianNames`, plus optional `billNotice`, `oilChange`, `firstInvoiceNo` and `taxRule: {taxRatePercent, taxLabor, taxSupplies, suppliesPercent, suppliesCapDollars}`) and its first `logo.png`, `logo.jpg`, `logo.jpeg` or `logo.svg`. A missing key leaves its setting as it is; a bad key changes nothing and is named. A shop with no settings has a blank header, no technicians, no notice, no Oil Change button, first number 1000000 and shop 1's tax rule.
 
 ## The admin app
 
