@@ -241,6 +241,7 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
    <div id="menuPanel" class="menu-panel" hidden>
     <p id="me"></p>
     <a href="/estimates" id="linkSavedEst" class="btn" hidden>Saved estimates</a>
+    <a href="/settings" id="linkSettings" class="btn" hidden>Shop settings</a>
     <button type="button" id="btnUsers" class="light">Technicians &amp; admins</button>
     <button type="button" id="btnDeleted" class="light">Deleted</button>
     <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
@@ -684,7 +685,7 @@ function show(view) {
   $("btnBoard").hidden = view === "board";
   $("linkBills").hidden = view !== "board";
   $("linkTax").hidden = view !== "board";
-  $("linkEstimates").hidden = $("linkSavedEst").hidden = view !== "board";
+  $("linkEstimates").hidden = $("linkSavedEst").hidden = $("linkSettings").hidden = view !== "board";
   if (view !== "ticket") $("title").textContent = view === "users" ? "Technicians & admins" : view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }
@@ -935,7 +936,7 @@ function loadTicket(t) {
     el("div", {class: "ferr", "data-for": "lines", role: "status", "aria-live": "polite"}),
     ed ? el("div", {class: "actions", id: "tLineAdd"}, [["labor", "Add labor"], ["part", "Add part"]].map(([kind, text]) =>
       el("button", {type: "button", class: "light", id: "btnAdd-" + kind, text, onclick: () => openEntry(kind)})),  // the kind first
-      el("button", {type: "button", class: "light", id: "btnOilChange", text: "Oil Change", onclick: addOilChange})) : null,
+      el("button", {type: "button", class: "light", id: "btnOilChange", text: "Oil Change", hidden: !OIL_CHANGE.length, onclick: addOilChange})) : null,
     el("div", {class: "totals"},
       el("span", {}, "Parts ", el("b", {id: "tParts", text: money(tot.parts)})),
       el("span", {}, "Labor ", el("b", {id: "tLabor", text: money(tot.labor)})),
@@ -1081,15 +1082,19 @@ function wireLine(host, desc, code, upd, ed) {
   return showCode;
 }
 
-// "Oil Change": the three lines nearly every one has, put in the list at once and changed there like any other line.
-// The labor charge varies by car, so it is left blank and gets the cursor; linesCharged() stops a save or a bill without it.
-const OIL_CHANGE = [  // the prices are the owner's (2026-12-21)
-  {kind: "labor", desc: "OIL CHANGE", qty: 1, price: null, labor: null},
-  {kind: "part", desc: "OIL FILTER", qty: 1, price: 19.99, labor: null},
-  {kind: "part", desc: "FULLY SYNTHETIC OIL", qty: 5, price: 12.99, labor: null},
-];
+// "Oil Change": the lines nearly every one has (the shop's, from Shop settings), put in the list at once and changed
+// there like any other line. A charge left blank is typed on the ticket (the first line gets the cursor);
+// linesCharged() stops a save or a bill without it. No lines: no Oil Change button.
+let OIL_CHANGE = [];  // from /api/oil-change, loaded once after /api/me
+async function loadOilChange() {
+  try {
+    const r = await api("GET", "/api/oil-change");
+    if (Array.isArray(r.data.lines)) OIL_CHANGE = r.data.lines;
+  } catch (e) { /* none loaded: no button */ }
+  if ($("btnOilChange")) $("btnOilChange").hidden = !OIL_CHANGE.length;
+}
 function addOilChange() {
-  if (S.busy || !S.cur || !editable(S.cur)) return;
+  if (S.busy || !S.cur || !editable(S.cur) || !OIL_CHANGE.length) return;
   const rows = OIL_CHANGE.map(({kind, ...ln}) => lineRow({...ln, id: 0, note: "", code: (PARTS.get(ln.desc) || {}).code || ""}, true, kind));
   $("tLines").append(...rows);
   markDirty(); recalc();
@@ -2504,7 +2509,7 @@ window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); }
 show("board");
 fillList("year-list", Array.from({length: NEXT_YEAR - FIRST_YEAR + 1}, (_, i) => String(NEXT_YEAR - i)));
 addRoleChanged();
-loadMe();
+loadMe().then(loadOilChange);
 loadVehicles();
 loadMechanics();
 poll();

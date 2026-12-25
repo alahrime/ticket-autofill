@@ -6,11 +6,15 @@ import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 import type { Bill, BillRow } from '@shop/api-client';
 
-export type Call = { method: string; url: string; body: unknown };
+/** `body`: a JSON body parsed; anything else (a File, a Blob) as sent. `type`: its Content-Type, when set. */
+export type Call = { method: string; url: string; body: unknown; type?: string };
 export type Answer = [number, unknown] | undefined;
 export type Handler = (method: string, url: string, body: unknown) => Answer | Promise<Answer>;
 
-/** Replaces fetch: each call goes to `handler` (no answer: 404; a promise: answered when it settles) and is recorded. */
+/**
+ * Replaces fetch: each call goes to `handler` (no answer: 404; a promise: answered when it settles; a 204: no body)
+ * and is recorded.
+ */
 export function mockFetch(handler: Handler): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -18,9 +22,11 @@ export function mockFetch(handler: Handler): Call[] {
     vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const url = String(input);
       const method = init.method ?? 'GET';
-      const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-      calls.push({ method, url, body });
+      const type = new Headers(init.headers).get('Content-Type') ?? undefined;
+      const body = typeof init.body === 'string' && type !== 'text/csv' ? (JSON.parse(init.body) as unknown) : (init.body ?? undefined);
+      calls.push({ method, url, body, ...(type && { type }) });
       const [status, json] = (await handler(method, url, body)) ?? [404, { error: 'not found' }];
+      if (status === 204) return new Response(null, { status });
       return new Response(JSON.stringify(json), { status, headers: { 'Content-Type': 'application/json' } });
     }),
   );

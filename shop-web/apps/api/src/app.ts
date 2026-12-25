@@ -15,6 +15,7 @@ import { billRoutes } from './routes/bills';
 import { catalogRoutes } from './routes/catalog';
 import { ownBillRoutes } from './routes/ownbills';
 import { jobMapRoutes } from './routes/jobmap';
+import { settingsRoutes } from './routes/settings';
 import { suggestRoutes } from './routes/suggest';
 import { ticketRoutes } from './routes/tickets';
 import { userRoutes } from './routes/users';
@@ -95,6 +96,7 @@ export function createApp(deps: Deps): Express {
   app.use(ownBillRoutes());
   app.use(jobMapRoutes());
   app.use(suggestRoutes());
+  app.use(settingsRoutes());
   app.use(appRoutes());
   app.use(async (req, res) => {
     // as shop.py: an /api/ GET or any POST needs a session first; then nothing here is 404

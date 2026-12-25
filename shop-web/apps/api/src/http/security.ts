@@ -56,7 +56,7 @@ export const refuseCrossSite: RequestHandler = (req, res, next) => {
 };
 
 /** Uploads ("METHOD path"): their route reads the body with its own limit and answers 413 over it. */
-export const UPLOADS: ReadonlySet<string> = new Set(['PUT /api/catalog/csv']);
+export const UPLOADS: ReadonlySet<string> = new Set(['PUT /api/catalog/csv', 'PUT /api/settings/logo']);
 
 /** A body said to be over 1 MB: 400 before reading any of it (an upload's route says 413 itself). */
 export const refuseHugeBody: RequestHandler = (req, _res, next) => {

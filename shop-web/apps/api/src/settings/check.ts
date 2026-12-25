@@ -90,12 +90,20 @@ function field<T>(name: string, c: Checked<T>): T {
   return c.ok;
 }
 
+/** The keys of an admin's edit; nothing else is taken. */
+export const EDIT_KEYS: readonly string[] = ['name', 'address', 'phone', 'hours', 'technicianNames', 'billNotice', 'oilChange', 'version'];
+/** Only the owner sets these (Myopic support): an admin's edit holding one is refused, naming it. */
+const OWNER_KEYS: readonly string[] = ['rule', 'firstInvoiceNo'];
+
 /**
  * A shop admin's edit of the settings, checked: every field present and within its limits, else BadInput naming
- * the first bad field. The owner's keys (the rule, the first number) and any other key are dropped, never stored.
+ * the first bad field. The owner's keys (the rule, the first number) are refused by name; any other key is refused
+ * without saying it back (errors never echo the input).
  */
 export function checkEdit(x: unknown): SettingsEdit {
   if (!isObject(x)) throw new BadInput('the settings must be an object');
+  for (const k of OWNER_KEYS) if (Object.hasOwn(x, k)) throw new BadInput(`${k} is set by Myopic support, not here`);
+  if (Object.keys(x).some((k) => !EDIT_KEYS.includes(k))) throw new BadInput(`the settings take only ${EDIT_KEYS.join(', ')}`);
   const head = checkHeader(x);
   if ('bad' in head) {
     // name the first bad header field

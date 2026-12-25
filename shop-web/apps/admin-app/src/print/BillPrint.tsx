@@ -221,8 +221,12 @@ function EstimateBottom({ bill }: { bill: BillSnapshot }) {
   );
 }
 
+/** The notice a bill prints: its shop's, as frozen in the snapshot ('' prints none); v1's for a bill made before. */
+export const noticeOf = (bill: BillSnapshot): string => bill.shop.notice ?? text.V1_NOTICE;
+
 /** The last page's bottom: approval, notes and signature | the fine print | the totals. */
 function Bottom({ bill }: { bill: BillSnapshot }) {
+  const notice = noticeOf(bill);
   return (
     <div className="bottom">
       <div className="stack">
@@ -236,7 +240,8 @@ function Bottom({ bill }: { bill: BillSnapshot }) {
           <p className="small">{text.APPROVAL_NOTICE}</p>
         </div>
         <p className="notes">
-          <b>{text.CHARGE}</b> <span>{text.PARTS_NEW}</span> <span>{text.STORAGE_NOTICE}</span>
+          <b>{text.CHARGE}</b> <span>{text.PARTS_NEW}</span>
+          {notice && <> <span>{notice}</span></>}
         </p>
         <Signature title={text.ACCEPTANCE_SIGNATURE} terms={text.ACCEPTANCE_TERMS} />
       </div>

@@ -28,6 +28,7 @@ tags:
   - name: users
   - name: bills
   - name: jobs
+  - name: settings
 
 paths:
   /api/me:
@@ -368,6 +369,117 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+
+  /api/settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: The shop's settings, and whether it has a logo (admin)
+      description: |
+        A shop never set up reads as the defaults: a blank header, no technician names, no notice, no Oil Change
+        lines, the first invoice number 1000000 and shop 1's rule, version 0. The rule and the first invoice number
+        are set by Myopic support; the page shows them read-only.
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShopSettings' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+    put:
+      operationId: saveSettings
+      tags: [settings]
+      summary: Save the shop's settings (admin)
+      description: |
+        Every field the admin may change, with the `version` read. The rule and the first invoice number are not
+        taken: a body holding either (or any other key) is a 400. A bad field is a 400 naming it. Someone else saved
+        since `version`: 409 with the settings stored now (`current`), nothing changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsEdit' }
+            example:
+              name: TEST AUTO REPAIR
+              address: [100 MAIN ST, 'ANYTOWN, ST 00000']
+              phone: (555)010-0000
+              hours: MON-FRI 8-5
+              technicianNames: [TEST TECH ONE]
+              billNotice: STORAGE AFTER 24 HOURS (MADE UP)
+              oilChange: [{ kind: labor, desc: OIL CHANGE, qty: 1, price: null, labor: null }]
+              version: 0
+      responses:
+        '200':
+          description: The settings as saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShopSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409':
+          description: Someone else saved first; `current` is what is stored now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsConflict' }
+
+  /api/settings/logo:
+    put:
+      operationId: uploadLogo
+      tags: [settings]
+      summary: Set the shop's logo, printed on its bills (admin)
+      description: |
+        The image itself as the body, PNG, JPEG or SVG, at most 256 KiB. Another type, or a file that is not the
+        image its type says, is a 400; a bigger one is a 413 (refused before more of it is read). GET /shop-logo
+        serves it (an SVG never runs script there).
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, contentMediaType: image/png }
+          image/jpeg:
+            schema: { type: string, contentMediaType: image/jpeg }
+          image/svg+xml:
+            schema: { type: string, contentMediaType: image/svg+xml }
+            example: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+      responses:
+        '204': { description: Saved. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '413':
+          description: The image is over 256 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      operationId: removeLogo
+      tags: [settings]
+      summary: Remove the shop's logo (admin)
+      responses:
+        '204': { description: Removed (or there was none). }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/oil-change:
+    get:
+      operationId: getOilChange
+      tags: [settings]
+      summary: What the desk's Oil Change button adds (admin)
+      description: The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button.
+      responses:
+        '200':
+          description: The lines.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines: { type: array, items: { $ref: '#/components/schemas/OilLine' } }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
 
   /api/mechanics:
     get:
@@ -1873,6 +1985,74 @@ components:
         address: { type: array, items: { type: string } }
         phone: { type: string }
         hours: { type: string }
+        notice:
+          type: string
+          description: The notice the bill printed ('' printed none). Absent on bills made before shop settings, which print v1's storage notice.
+
+    TaxRule:
+      description: How a shop's tax and supplies are worked out. Set by Myopic support.
+      type: object
+      required: [taxRateBp, taxLabor, taxSupplies, suppliesBp, suppliesCapCents]
+      properties:
+        taxRateBp: { type: integer, minimum: 0, maximum: 2500, description: 'The tax rate in hundredths of a percent: 600 is 6%.' }
+        taxLabor: { type: boolean, description: Whether labor is taxed. }
+        taxSupplies: { type: boolean, description: Whether shop supplies are taxed. }
+        suppliesBp: { type: integer, minimum: 0, maximum: 2500, description: 'Shop supplies, in hundredths of a percent of parts and labor.' }
+        suppliesCapCents: { type: [integer, 'null'], minimum: 0, description: 'The most shop supplies can be, in cents; null: no cap.' }
+
+    OilLine:
+      description: One of the lines the desk's Oil Change button adds (dollars).
+      type: object
+      required: [kind, desc, qty, price, labor]
+      properties:
+        kind: { type: string, enum: [labor, part] }
+        desc: { type: string }
+        qty: { type: integer, minimum: 1 }
+        price: { type: [number, 'null'] }
+        labor: { type: [number, 'null'] }
+
+    ShopSettings:
+      description: A shop's settings, as the Shop settings page shows them.
+      type: object
+      required: [name, address, phone, hours, technicianNames, billNotice, oilChange, firstInvoiceNo, rule, version, hasLogo]
+      properties:
+        name: { type: string }
+        address: { type: array, items: { type: string }, maxItems: 5 }
+        phone: { type: string }
+        hours: { type: string }
+        technicianNames: { type: array, items: { type: string }, description: Technicians with no account (names only). }
+        billNotice: { type: string, description: "Printed on every bill; '' prints none." }
+        oilChange: { type: array, items: { $ref: '#/components/schemas/OilLine' } }
+        firstInvoiceNo: { type: integer, description: Read-only here. }
+        rule: { $ref: '#/components/schemas/TaxRule' }
+        version: { type: integer, minimum: 0, description: 'How many times they were saved; send it back with a save.' }
+        hasLogo: { type: boolean }
+
+    SettingsEdit:
+      description: |
+        What a shop's admin saves, with the version read. Only these keys: the rule and the first invoice number
+        are refused by name, any other key without saying it back. The route checks each field (each up to its
+        limit, one line, no control characters) and names the first bad one.
+      x-checked-in: route
+      type: object
+      required: [name, address, phone, hours, technicianNames, billNotice, oilChange, version]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 80 }
+        address: { type: array, items: { type: string, maxLength: 80 }, maxItems: 5 }
+        phone: { type: string, maxLength: 80 }
+        hours: { type: string, maxLength: 80 }
+        technicianNames: { type: array, items: { type: string, minLength: 1, maxLength: 40 }, maxItems: 50 }
+        billNotice: { type: string, maxLength: 300 }
+        oilChange: { type: array, items: { $ref: '#/components/schemas/OilLine' }, maxItems: 10 }
+        version: { type: integer, minimum: 0 }
+
+    SettingsConflict:
+      type: object
+      required: [error, current]
+      properties:
+        error: { type: string }
+        current: { $ref: '#/components/schemas/ShopSettings' }
 
     BillSnapshot:
       description: Everything our bill prints, as stored for one revision (money in dollars).
@@ -1906,6 +2086,9 @@ components:
         parts: { type: array, items: { $ref: '#/components/schemas/PartRow' } }
         amounts: { $ref: '#/components/schemas/BillAmounts' }
         shop: { $ref: '#/components/schemas/ShopInfo' }
+        rule:
+          $ref: '#/components/schemas/TaxRule'
+          description: The rule the bill was made with. Absent on bills made before shop settings (shop 1's rule).
         estimate: { $ref: '#/components/schemas/FromEstimate' }
 
     FromEstimate:

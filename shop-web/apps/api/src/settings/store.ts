@@ -143,7 +143,7 @@ export class SettingsStore {
     const { version, ...edit } = e;
     const saved = await this.write(q, { ...cur, ...edit, firstInvoiceNo: cur.firstInvoiceNo, rule: cur.rule }, version, at);
     if (saved) return saved;
-    throw new Conflict('someone else saved the settings first', { settings: await this.get(q) });
+    throw new Conflict('someone else saved the settings first', { current: await this.get(q) });
   }
 
   /** The owner's change (the `shop-setup` command): only the fields given; the rest stay as stored. */
@@ -153,6 +153,11 @@ export class SettingsStore {
     const saved = await this.write(q, { ...cur, ...f }, cur.version, at);
     if (!saved) throw new Conflict('the settings changed meanwhile; run it again');
     return saved;
+  }
+
+  /** Whether the shop has a logo (without reading it). */
+  async hasLogo(q: Q): Promise<boolean> {
+    return (await q.one('SELECT 1 AS x FROM shop_logos')) !== undefined;
   }
 
   /** The shop's logo, or null when it has none. */

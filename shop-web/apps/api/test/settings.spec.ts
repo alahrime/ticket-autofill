@@ -9,7 +9,7 @@ import { BadInput, Conflict } from '../src/errors';
 import { checkEdit } from '../src/settings/check';
 import { DEFAULT_SETTINGS, type SettingsEdit, SettingsStore } from '../src/settings/store';
 import type { Q } from '@shop/pg';
-import { CAR, makeServer, type TestServer } from './helpers';
+import { CAR, makeServer, type Reply, send, type TestServer } from './helpers';
 import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
@@ -227,8 +227,15 @@ describe('checkEdit', () => {
     throw new Error('accepted');
   };
 
-  it('keeps a good edit, names trimmed and once each, and drops owner keys', () => {
-    expect(checkEdit({ ...good, rule: R2, firstInvoiceNo: 5000000 })).toEqual({ ...good, technicianNames: ['TEST TECH ONE', 'TEST TECH TWO'] });
+  it('keeps a good edit, names trimmed and once each', () => {
+    expect(checkEdit(good)).toEqual({ ...good, technicianNames: ['TEST TECH ONE', 'TEST TECH TWO'] });
+  });
+
+  it("refuses the owner's keys, naming them, and any other key, without echoing it", () => {
+    expect(bad({ rule: R2 })).toContain('rule');
+    expect(bad({ firstInvoiceNo: 5000000 })).toContain('firstInvoiceNo');
+    expect(bad({ hasLogo: true })).not.toContain('hasLogo');
+    expect(bad({ '<i>zzkey</i>': 1 })).not.toContain('zzkey');
   });
 
   it.each([
@@ -472,5 +479,102 @@ describe('shop-setup', () => {
     expect(await run(['--shop', 'shop-two', folder.dir])).toBe(0);
     expect(await now()).toEqual(DEFAULT_SETTINGS);
     expect(await s.pg.withShop(other, (q) => settings.get(q))).toMatchObject(HEADER);
+  });
+});
+
+describe('the settings routes', () => {
+  const EDIT = {
+    ...HEADER,
+    technicianNames: ['TEST TECH ONE'],
+    billNotice: 'MADE-UP NOTICE',
+    oilChange: [{ kind: 'part', desc: 'OIL FILTER', qty: 1, price: 19.99, labor: null }],
+  };
+  /** method path with a JSON body (or raw bytes of `type`) as `cookie`. */
+  const req = (cookie: string, method: string, path: string, body?: unknown, type = 'application/json'): Promise<Reply> => {
+    const raw = body === undefined ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const h: Record<string, string> = { Cookie: cookie };
+    if (raw) Object.assign(h, { 'Content-Type': type, 'Content-Length': String(raw.length) });
+    return send(s.base, method, path, raw, h);
+  };
+  const put = (cookie: string, body: unknown): Promise<Reply> => req(cookie, 'PUT', '/api/settings', body);
+  const logo = (cookie: string, bytes: Buffer, type: string): Promise<Reply> => req(cookie, 'PUT', '/api/settings/logo', bytes, type);
+
+  it('GET gives the defaults and whether there is a logo; PUT saves and gives the new settings', async () => {
+    const got = await req(a, 'GET', '/api/settings');
+    expect([got.status, got.body]).toEqual([200, { ...DEFAULT_SETTINGS, hasLogo: false }]);
+    const saved = await put(a, { ...EDIT, version: 0 });
+    expect([saved.status, saved.body]).toEqual([200, { ...EDIT, firstInvoiceNo: 1000000, rule: SHOP1_RULE, version: 1, hasLogo: false }]);
+    expect((await req(a, 'GET', '/api/settings')).body).toEqual(saved.body);
+    expect((await req(a, 'GET', '/api/oil-change')).body).toEqual({ lines: EDIT.oilChange });
+    const bad = await put(a, { ...EDIT, billNotice: 'A\nB', version: 1 });
+    expect([bad.status, (bad.body as J).error]).toEqual([400, expect.stringContaining('billNotice')]);
+  });
+
+  it('two admins saving at once', async () => {
+    await inShop((q) => s.accounts.add(q, 'Second Admin', 'admin', 'made-up-pass-9'));
+    const a2 = await s.signIn('admin', 'Second Admin', 'made-up-pass-9');
+    expect((await put(a, { ...EDIT, version: 0 })).status).toBe(200);
+    const [r1, r2] = await Promise.all([put(a, { ...EDIT, name: 'FIRST SAVE', version: 1 }), put(a2, { ...EDIT, name: 'SECOND SAVE', version: 1 })]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+    const [won, lost] = r1.status === 200 ? [r1, r2] : [r2, r1];
+    expect((lost.body as J).error).toEqual(expect.any(String));
+    expect((lost.body as J).current).toEqual(won.body);
+    expect((lost.body as J).current).toMatchObject({ name: (won.body as J).name, version: 2, hasLogo: false });
+    expect((await req(a, 'GET', '/api/settings')).body).toEqual(won.body);
+  });
+
+  it("an admin can't set the rule or the first number", async () => {
+    const r = await put(a, { ...EDIT, version: 0, rule: { ...SHOP1_RULE, taxRateBp: 0 } });
+    expect([r.status, (r.body as J).error]).toEqual([400, expect.stringContaining('rule')]);
+    const n = await put(a, { ...EDIT, version: 0, firstInvoiceNo: 5000000 });
+    expect([n.status, (n.body as J).error]).toEqual([400, expect.stringContaining('firstInvoiceNo')]);
+    // another key: refused too, never echoed
+    const u = await put(a, { ...EDIT, version: 0, '<b>zzkey</b>': 1 });
+    expect(u.status).toBe(400);
+    expect(u.text).not.toContain('zzkey');
+    expect(await inShop((q) => settings.get(q))).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('a logo is checked', async () => {
+    expect((await logo(a, Buffer.from('made up'), 'text/plain')).status).toBe(400);
+    expect((await logo(a, Buffer.from('not a png at all'), 'image/png')).status).toBe(400); // not what it says it is
+    const big = Buffer.concat([PNG, Buffer.alloc(262144 + 1 - PNG.length)]);
+    const tooBig = await logo(a, big, 'image/png');
+    expect([tooBig.status, (tooBig.body as J).error]).toEqual([413, expect.any(String)]);
+    expect(await inShop((q) => settings.logo(q))).toBeNull();
+    // 256 KiB exactly is fine
+    expect((await logo(a, big.subarray(0, 262144), 'image/png')).status).toBe(204);
+    expect((await req(a, 'GET', '/api/settings')).body).toMatchObject({ hasLogo: true });
+    // an SVG with a script: stored, and served with the no-script CSP
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    expect((await logo(a, svg, 'image/svg+xml')).status).toBe(204);
+    const served = await s.call('/shop-logo', undefined, a);
+    expect([served.status, served.headers['content-type'], served.headers['x-content-type-options']]).toEqual([200, 'image/svg+xml', 'nosniff']);
+    expect(served.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    // removed
+    expect((await req(a, 'DELETE', '/api/settings/logo')).status).toBe(204);
+    expect((await s.call('/shop-logo', undefined, a)).status).toBe(404);
+    // shop B uploads one: shop A's /shop-logo stays 404
+    const shopB = await s.pgDb.shop('shop-b');
+    await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Other Admin', 'admin', 'made-up-pass-8'));
+    const b = `sid=${await s.accounts.login(shopB, 'Other Admin', 'made-up-pass-8', 'admin', '127.0.0.1')}`;
+    expect((await logo(b, PNG, 'image/png')).status).toBe(204);
+    expect((await s.call('/shop-logo', undefined, b)).status).toBe(200);
+    expect((await s.call('/shop-logo', undefined, a)).status).toBe(404);
+    expect((await req(a, 'GET', '/api/settings')).body).toMatchObject({ hasLogo: false });
+  });
+
+  it('a technician gets 403 on every settings route', async () => {
+    const m = await s.tech('Al Fixit');
+    const tries: Array<[string, string, unknown, string?]> = [
+      ['GET', '/api/settings', undefined],
+      ['PUT', '/api/settings', { ...EDIT, version: 0 }],
+      ['PUT', '/api/settings/logo', PNG, 'image/png'],
+      ['DELETE', '/api/settings/logo', undefined],
+      ['GET', '/api/oil-change', undefined],
+    ];
+    for (const [method, path, body, type] of tries) expect([method, path, (await req(m, method, path, body, type)).status]).toEqual([method, path, 403]);
+    expect(await inShop((q) => settings.get(q))).toEqual(DEFAULT_SETTINGS);
+    expect(await inShop((q) => settings.logo(q))).toBeNull();
   });
 });

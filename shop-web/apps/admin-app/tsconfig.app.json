@@ -22,6 +22,9 @@
   "references": [
     {
       "path": "../../libs/api-client/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/domain/tsconfig.lib.json"
     }
   ]
 }

@@ -15,7 +15,11 @@ export const CHARGE = 'CHARGE';
 /** The box next to Labor / Sublet. */
 export const PARTS_NEW = 'All Parts Are New Unless Shown As (U) Used';
 
-export const STORAGE_NOTICE = 'DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.';
+/**
+ * v1's storage notice: what a bill made before shop settings prints (its snapshot has no notice). A newer bill
+ * prints its shop's own notice, frozen in the snapshot (`shop.notice`; '' prints none).
+ */
+export { V1_NOTICE } from '@shop/domain';
 
 /** The signature line: `X ........` is drawn by the layout. The title is spread out with letter-spacing. */
 export const ACCEPTANCE_SIGNATURE = 'ACCEPTANCE SIGNATURE';

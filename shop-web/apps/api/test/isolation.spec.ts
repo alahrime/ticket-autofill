@@ -287,12 +287,14 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/mechanics', 'ottoline');
     await seen(`/api/own-bills/${b.ownBills[0]}`, 'grizzlethorp', 'vorpalnotice');
     await seen('/shop-logo', 'snorkelwig');
+    await seen('/api/settings', 'grizzlethorp', 'vorpalnotice', 'ottoline', 'mumblefroth');
+    await seen('/api/oil-change', 'mumblefroth');
     await seen('/api/catalog/csv', 'qxvorn', 'flibberwock');
     await seen('/api/catalog?q=gasket', 'qxvorn', 'flibberwock');
   });
 
   it("A's /shop-logo and A's pages never give B's settings or logo", async () => {
-    for (const path of ['/shop-logo', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin']) {
+    for (const path of ['/shop-logo', '/api/settings', '/api/oil-change', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin']) {
       const text = (await call(aAdmin, 'get', path)).text.toLowerCase();
       expect([path, B_MARKERS.filter((m) => text.includes(m))]).toEqual([path, []]);
     }
@@ -364,17 +366,21 @@ describe('one shop never sees or changes another', () => {
       const examples = query.filter((p) => p.example !== undefined).map((p): [string, string] => [p.name, String(p.example)]);
       queries.push(examples.length ? `?${new URLSearchParams(examples).toString()}` : '');
       for (const p of query) if (QUERY[p.name] !== undefined) queries.push(`?${new URLSearchParams({ [p.name]: QUERY[p.name] as string }).toString()}`);
-      const csv: string | undefined = op.requestBody?.content?.['text/csv']?.example;
+      // a file upload (a CSV, an image): the first other content type with an example, sent as it is
+      const file = Object.entries((op.requestBody?.content ?? {}) as Record<string, J>).find(
+        ([type, c]) => type !== 'application/json' && c.example !== undefined,
+      );
+      const upload: string | undefined = file ? String(file[1].example) : undefined;
       const example = op.requestBody?.content?.['application/json']?.example;
-      if (op.requestBody && example === undefined && csv === undefined) throw new Error(`${method} ${path}: no request example`);
+      if (op.requestBody && example === undefined && upload === undefined) throw new Error(`${method} ${path}: no request example`);
 
       for (const [who, cookie] of [['A admin', aAdmin], ['A technician', aTech]] as const) {
         for (const { url, ticketId } of urls) {
           for (const q of queries) {
-            const body = op.requestBody && csv === undefined ? bodyFor(example, ticketId) : undefined;
+            const body = op.requestBody && upload === undefined ? bodyFor(example, ticketId) : undefined;
             const r =
-              csv !== undefined
-                ? await send(s.base, method.toUpperCase(), url + q, Buffer.from(csv), { Cookie: cookie, 'Content-Type': 'text/csv' })
+              upload !== undefined
+                ? await send(s.base, method.toUpperCase(), url + q, Buffer.from(upload), { Cookie: cookie, 'Content-Type': (file as [string, J])[0] })
                 : await call(cookie, method, url + q, body);
             exercised.add(`${method.toUpperCase()} ${path}`);
             const where = `${who}: ${method.toUpperCase()} ${url}${q} -> ${r.status}`;
@@ -385,7 +391,7 @@ describe('one shop never sees or changes another', () => {
             }
             if (r.status === 401) byWho[who].signIn++;
             // a value sent in the request may come back in the reply (an echo); every other B value must not
-            const sent = `${url}${q} ${JSON.stringify(body ?? csv ?? '')}`.toLowerCase();
+            const sent = `${url}${q} ${JSON.stringify(body ?? upload ?? '')}`.toLowerCase();
             const text = r.text.toLowerCase();
             const leaked = B_MARKERS.filter((m) => !sent.includes(m) && text.includes(m));
             if (leaked.length) problems.push(`${where}: shows B's ${leaked.join(', ')}`);

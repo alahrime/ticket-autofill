@@ -32,6 +32,7 @@ describe('App', () => {
     const links = within(panel).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual([
       ['Saved estimates', '/estimates'],
+      ['Shop settings', '/settings'],
       ['Technicians & admins', '/admin#users'],
       ['Deleted', '/admin#deleted'],
     ]);
@@ -67,6 +68,17 @@ describe('App', () => {
     renderWithClient(<App />);
     expect(screen.getByRole('heading', { level: 1, name: 'Monthly Tax Gross Income' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Monthly Tax Gross Income' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('routes /settings to Shop settings, marked in the menu', async () => {
+    const user = userEvent.setup();
+    mockFetch(() => undefined);
+    window.history.replaceState(null, '', '/settings');
+    renderWithClient(<App />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Shop settings' })).toBeInTheDocument();
+    expect(document.title).toBe('Shop settings - Shop admin');
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
+    expect(screen.getByRole('link', { name: 'Shop settings' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('anything else says so', () => {

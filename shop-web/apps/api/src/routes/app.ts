@@ -10,7 +10,7 @@ import { page, redirect, sendHtml } from '../http/pages';
 import { sessionOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 
-export const APP_PAGES = ['/bills', '/jobs', '/tax-report', '/estimates', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
+export const APP_PAGES = ['/bills', '/jobs', '/tax-report', '/estimates', '/settings', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
 const ASSETS = '/app/assets/';
 export const ASSET_CACHE = 'public, max-age=31536000, immutable';
 
