@@ -1,5 +1,6 @@
-// Job mapping: rules that map old (v1) bill lines (a shop's legacy_lines) to parts.csv job codes, the in-memory
+// Job mapping: rules that map old (v1) bill lines (a shop's legacy_lines) to the shop's catalog job codes, the in-memory
 // index over all lines (per shop), the proposals and the admin routes. Made-up bills only (9000001+).
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GENERIC_CODES } from '@shop/domain';
 import type { Q } from '@shop/pg';
@@ -7,13 +8,14 @@ import { freshDb, type SeedInvoice, type SeedLine, seedLegacy, type TestDb } fro
 import { JobIndex } from '../src/jobs/index';
 import { JobMap, matchRule, normalDesc, type Rule } from '../src/jobs/jobmap';
 import { propose } from '../src/jobs/propose';
-import { loadParts } from '../src/routes/catalog';
+import { parseParts } from '../src/catalog/csv';
+import { CatalogStore } from '../src/catalog/store';
 import { makeServer, type TestServer } from './helpers';
 import { REPO_ROOT } from './tmp';
 
 jest.setTimeout(30_000);
 
-const PARTS = loadParts(join(REPO_ROOT, 'parts.csv'));
+const PARTS = parseParts(readFileSync(join(REPO_ROOT, 'parts.csv'), 'utf8'));
 
 const rule = (im_code: string, words: string[], job: string, made_at = '2026-11-21T10:00:00', id = 1): Rule => ({
   id,
@@ -159,7 +161,9 @@ describe('JobIndex', () => {
     // the shop's vehicles.json, as the import read the lines' vehicle text against it
     await seedLegacy(pg.db, shop, OLD_BILLS, { vehicles: { Cadillac: { XT5: [2017, 2027] } } });
     map = new JobMap();
-    jobs = new JobIndex(map, join(REPO_ROOT, 'parts.csv'));
+    const catalog = new CatalogStore();
+    await pg.db.withShop(shop, (q) => catalog.replace(q, PARTS)); // the repo's parts.csv as the shop's catalog
+    jobs = new JobIndex(map, catalog);
   });
 
   afterEach(() => pg.drop());
@@ -379,13 +383,13 @@ describe('job-map routes', () => {
     expect((await s.call('/api/job-map?page=2', undefined, a)).body).toMatchObject({ groups: [], page: 2 });
   });
 
-  it('refuses a job that is not a parts.csv code or ignore, and bad input', async () => {
+  it('refuses a job that is not a catalog code or ignore, and bad input', async () => {
     const a = await s.admin();
     const post = async (body: unknown): Promise<[number, unknown]> => {
       const r = await s.call('/api/job-map', body, a);
       return [r.status, r.body];
     };
-    expect(await post({ im_code: 'LABOR', words: ['MISC'], job: 'NOPE' })).toEqual([400, { error: 'job must be a parts.csv code or ignore' }]);
+    expect(await post({ im_code: 'LABOR', words: ['MISC'], job: 'NOPE' })).toEqual([400, { error: 'job must be a catalog code or ignore' }]);
     expect((await post({ im_code: 'LABOR', words: ['MISC'], job: 'ignore' }))[0]).toBe(200);
     expect((await post({ im_code: '', words: [], job: 'FBP' }))[0]).toBe(400);
     expect((await post({ im_code: 'TOOLONGCODE', words: [], job: 'FBP' }))[0]).toBe(400);

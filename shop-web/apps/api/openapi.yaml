@@ -28,6 +28,7 @@ tags:
   - name: users
   - name: bills
   - name: jobs
+  - name: settings
 
 paths:
   /api/me:
@@ -37,7 +38,7 @@ paths:
       summary: Who is signed in on this device
       responses:
         '200':
-          description: The session's role, name and user id.
+          description: The session's role, name and user id, and its shop.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
@@ -291,7 +292,7 @@ paths:
     get:
       operationId: getCatalog
       tags: [catalog]
-      summary: Part hints from parts.csv
+      summary: Part hints from the shop's parts catalog
       parameters:
         - name: q
           in: query
@@ -307,6 +308,179 @@ paths:
                 type: array
                 maxItems: 8
                 items: { $ref: '#/components/schemas/Hint' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/catalog/csv:
+    get:
+      operationId: downloadCatalog
+      tags: [catalog]
+      summary: The shop's parts catalog as a CSV file (admin)
+      description: |
+        v1's parts.csv format: a header `code,description,aliases,sided,part_price,labor_price`, one row per part in
+        the uploaded file's order (a repeated code at its first row's place), aliases joined with `|`, sided `yes` or
+        `no`, prices in dollars with 2 decimals, CRLF line ends.
+        Uploading it back changes nothing.
+      responses:
+        '200':
+          description: The catalog file, as an attachment named parts.csv.
+          headers:
+            Content-Disposition:
+              schema: { type: string, examples: ['attachment; filename="parts.csv"'] }
+          content:
+            text/csv:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+    put:
+      operationId: uploadCatalog
+      tags: [catalog]
+      summary: Replace the shop's parts catalog with a CSV file (admin)
+      description: |
+        The whole catalog becomes the file's parts, or nothing changes. The file is v1's parts.csv: the six columns
+        (any order; other columns are ignored), a BOM and CRLF / LF / CR line ends accepted, a later row with the same
+        code replacing the earlier one. At most 5000 rows and 1 MiB; codes 1 to 20 characters; `sided` yes or no;
+        prices from 0 to 99999.99 with at most 2 decimals. A bad file is a 400 naming the missing column or the
+        first bad row (the header is row 1).
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string }
+            example: |
+              code,description,aliases,sided,part_price,labor_price
+              FBP,FRONT BRAKE PADS,front brake pads|front pads|fbp,no,100,100
+              OIL,OIL CHANGE,oil change|oil,no,30,0
+      responses:
+        '200':
+          description: The catalog was replaced; `count` parts now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count]
+                properties:
+                  count: { type: integer, minimum: 0, maximum: 5000 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '413':
+          description: The file is over 1 MiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: The shop's settings, and whether it has a logo (admin)
+      description: |
+        A shop never set up reads as the defaults: a blank header, no technician names, no notice, no Oil Change
+        lines, the first invoice number 1000000 and shop 1's rule, version 0. The rule and the first invoice number
+        are set by Myopic support; the page shows them read-only.
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShopSettings' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+    put:
+      operationId: saveSettings
+      tags: [settings]
+      summary: Save the shop's settings (admin)
+      description: |
+        Every field the admin may change, with the `version` read. The rule and the first invoice number are not
+        taken: a body holding either (or any other key) is a 400. A bad field is a 400 naming it. Someone else saved
+        since `version`: 409 with the settings stored now (`current`), nothing changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsEdit' }
+            example:
+              name: TEST AUTO REPAIR
+              address: [100 MAIN ST, 'ANYTOWN, ST 00000']
+              phone: (555)010-0000
+              hours: MON-FRI 8-5
+              technicianNames: [TEST TECH ONE]
+              billNotice: STORAGE AFTER 24 HOURS (MADE UP)
+              oilChange: [{ kind: labor, desc: OIL CHANGE, qty: 1, price: null, labor: null }]
+              version: 0
+      responses:
+        '200':
+          description: The settings as saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShopSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409':
+          description: Someone else saved first; `current` is what is stored now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsConflict' }
+
+  /api/settings/logo:
+    put:
+      operationId: uploadLogo
+      tags: [settings]
+      summary: Set the shop's logo, printed on its bills (admin)
+      description: |
+        The image itself as the body, PNG, JPEG or SVG, at most 256 KiB. Another type, or a file that is not the
+        image its type says, is a 400; a bigger one is a 413 (refused before more of it is read). GET /shop-logo
+        serves it (an SVG never runs script there).
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, contentMediaType: image/png }
+          image/jpeg:
+            schema: { type: string, contentMediaType: image/jpeg }
+          image/svg+xml:
+            schema: { type: string, contentMediaType: image/svg+xml }
+            example: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+      responses:
+        '204': { description: Saved. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '413':
+          description: The image is over 256 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      operationId: removeLogo
+      tags: [settings]
+      summary: Remove the shop's logo (admin)
+      responses:
+        '204': { description: Removed (or there was none). }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/oil-change:
+    get:
+      operationId: getOilChange
+      tags: [settings]
+      summary: What the desk's Oil Change button adds, and the shop's rule (admin)
+      description: |
+        The shop's Oil Change lines, in dollars; none means the desk shows no Oil Change button. The shop's tax and
+        supplies rule, so the desk can say what a bill adds (shop supplies, tax, both or neither).
+      responses:
+        '200':
+          description: The lines and the rule.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines, rule]
+                properties:
+                  lines: { type: array, items: { $ref: '#/components/schemas/OilLine' } }
+                  rule: { $ref: '#/components/schemas/TaxRule' }
         '401': { $ref: '#/components/responses/SignIn' }
         '403': { $ref: '#/components/responses/NotAllowed' }
 
@@ -577,7 +751,7 @@ paths:
       description: |
         Part and labor lines on bills InvoMax still has, grouped: one group per code, but one per description
         words for a generic code (LABOR, INSTALL-). Biggest first (most lines), 100 a page. `proposed` is worked
-        out on each request from parts.csv (whole words only); only accepted rules are stored.
+        out on each request from the shop's catalog (whole words only); only accepted rules are stored.
       parameters:
         - name: unmapped
           in: query
@@ -613,7 +787,7 @@ paths:
       description: |
         Lines with this code whose description has every one of `words` (empty: every line with the code) are
         `job`. The rule with the most words wins, a tie the newer. Adds the rule or replaces the one with the same
-        code and words (as a set). `job` must be a parts.csv code or `ignore`, else 400. A new rule past 2000 in
+        code and words (as a set). `job` must be a code in the shop's catalog or `ignore`, else 400. A new rule past 2000 in
         all, or 300 for its code, is 400 `too many rules`; changing a stored one is always allowed.
       requestBody:
         required: true
@@ -690,13 +864,13 @@ paths:
         From the shop's own history: InvoMax lines mapped to the job plus our filled tickets (those tied to an
         InvoMax bill count once). The closest group of 3 or more, over the last 24 months and then all time:
         same model within 2 years, same model, same make, any car. With fewer than 3 samples anywhere, all of
-        them answer. No history: the parts.csv price (`count` 0, basis `catalog`), or null. Dollars; `part` is
+        them answer. No history: the shop's catalog price (`count` 0, basis `catalog`), or null. Dollars; `part` is
         per unit, `labor` is multiplied by `qty` (a qty below 1 counts as 1). The price can always be changed.
       parameters:
         - name: code
           in: query
           required: true
-          description: A parts.csv job code (1 to 20 characters).
+          description: A job code of the shop's catalog (1 to 20 characters).
           schema: { type: string, minLength: 1, maxLength: 20, x-error: code must be 1 to 20 characters }
           example: FBP
         - name: year
@@ -1080,11 +1254,18 @@ components:
 
     Me:
       type: object
-      required: [role, name, id]
+      required: [role, name, id, shop]
       properties:
         role: { $ref: '#/components/schemas/Role' }
         name: { type: string }
         id: { type: [integer, 'null'] }
+        shop:
+          type: object
+          description: The caller's shop, for the pages' header. `name` is the Shop settings name, or the shop's own name while that is blank.
+          required: [slug, name]
+          properties:
+            slug: { type: string }
+            name: { type: string }
 
     Role:
       type: string
@@ -1108,7 +1289,7 @@ components:
         qty: { type: number }
         price: { type: [number, 'null'] }
         labor: { type: [number, 'null'] }
-        code: { type: string, description: The parts.csv code when matched. }
+        code: { type: string, description: The catalog code when matched. }
         id: { type: integer }
         note: { type: string, maxLength: 200, description: 'Optional, printed under the line; absent when there is none.' }
 
@@ -1617,7 +1798,7 @@ components:
       properties:
         im_code: { $ref: '#/components/schemas/ImCode' }
         words: { $ref: '#/components/schemas/JobWords' }
-        job: { type: string, description: 'A parts.csv code, or ignore.', x-checked-in: route }
+        job: { type: string, description: 'A catalog code, or ignore.', x-checked-in: route }
 
     JobRule:
       type: object
@@ -1814,6 +1995,74 @@ components:
         address: { type: array, items: { type: string } }
         phone: { type: string }
         hours: { type: string }
+        notice:
+          type: string
+          description: The notice the bill printed ('' printed none). Absent on bills made before shop settings, which print v1's storage notice.
+
+    TaxRule:
+      description: How a shop's tax and supplies are worked out. Set by Myopic support.
+      type: object
+      required: [taxRateBp, taxLabor, taxSupplies, suppliesBp, suppliesCapCents]
+      properties:
+        taxRateBp: { type: integer, minimum: 0, maximum: 2500, description: 'The tax rate in hundredths of a percent: 600 is 6%.' }
+        taxLabor: { type: boolean, description: Whether labor is taxed. }
+        taxSupplies: { type: boolean, description: Whether shop supplies are taxed. }
+        suppliesBp: { type: integer, minimum: 0, maximum: 2500, description: 'Shop supplies, in hundredths of a percent of parts and labor.' }
+        suppliesCapCents: { type: [integer, 'null'], minimum: 0, description: 'The most shop supplies can be, in cents; null: no cap.' }
+
+    OilLine:
+      description: One of the lines the desk's Oil Change button adds (dollars).
+      type: object
+      required: [kind, desc, qty, price, labor]
+      properties:
+        kind: { type: string, enum: [labor, part] }
+        desc: { type: string }
+        qty: { type: integer, minimum: 1 }
+        price: { type: [number, 'null'] }
+        labor: { type: [number, 'null'] }
+
+    ShopSettings:
+      description: A shop's settings, as the Shop settings page shows them.
+      type: object
+      required: [name, address, phone, hours, technicianNames, billNotice, oilChange, firstInvoiceNo, rule, version, hasLogo]
+      properties:
+        name: { type: string }
+        address: { type: array, items: { type: string }, maxItems: 5 }
+        phone: { type: string }
+        hours: { type: string }
+        technicianNames: { type: array, items: { type: string }, description: Technicians with no account (names only). }
+        billNotice: { type: string, description: "Printed on every bill; '' prints none." }
+        oilChange: { type: array, items: { $ref: '#/components/schemas/OilLine' } }
+        firstInvoiceNo: { type: integer, description: Read-only here. }
+        rule: { $ref: '#/components/schemas/TaxRule' }
+        version: { type: integer, minimum: 0, description: 'How many times they were saved; send it back with a save.' }
+        hasLogo: { type: boolean }
+
+    SettingsEdit:
+      description: |
+        What a shop's admin saves, with the version read. Only these keys: the rule and the first invoice number
+        are refused by name, any other key without saying it back. The route checks each field (each up to its
+        limit, one line, no control characters) and names the first bad one.
+      x-checked-in: route
+      type: object
+      required: [name, address, phone, hours, technicianNames, billNotice, oilChange, version]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 80 }
+        address: { type: array, items: { type: string, maxLength: 80 }, maxItems: 5 }
+        phone: { type: string, maxLength: 80 }
+        hours: { type: string, maxLength: 80 }
+        technicianNames: { type: array, items: { type: string, minLength: 1, maxLength: 40 }, maxItems: 50 }
+        billNotice: { type: string, maxLength: 300 }
+        oilChange: { type: array, items: { $ref: '#/components/schemas/OilLine' }, maxItems: 10 }
+        version: { type: integer, minimum: 0 }
+
+    SettingsConflict:
+      type: object
+      required: [error, current]
+      properties:
+        error: { type: string }
+        current: { $ref: '#/components/schemas/ShopSettings' }
 
     BillSnapshot:
       description: Everything our bill prints, as stored for one revision (money in dollars).
@@ -1847,6 +2096,9 @@ components:
         parts: { type: array, items: { $ref: '#/components/schemas/PartRow' } }
         amounts: { $ref: '#/components/schemas/BillAmounts' }
         shop: { $ref: '#/components/schemas/ShopInfo' }
+        rule:
+          $ref: '#/components/schemas/TaxRule'
+          description: The rule the bill was made with. Absent on bills made before shop settings (shop 1's rule).
         estimate: { $ref: '#/components/schemas/FromEstimate' }
 
     FromEstimate:

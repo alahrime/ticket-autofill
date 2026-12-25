@@ -274,7 +274,7 @@ describe('BillPrint', () => {
       text.APPROVAL_NOTICE,
       text.CHARGE,
       text.PARTS_NEW,
-      text.STORAGE_NOTICE,
+      text.V1_NOTICE,
       text.ACCEPTANCE_SIGNATURE,
       text.ACCEPTANCE_TERMS,
       text.LIABILITY,
@@ -283,8 +283,33 @@ describe('BillPrint', () => {
     expect(paragraphs.every((p) => p.length > 0)).toBe(true);
     for (const p of paragraphs) expect(within(copy).getByText(p)).toBeInTheDocument();
     for (const h of text.APPROVAL_COLUMNS) expect(within(copy).getByText(h)).toBeInTheDocument();
-    expect(text.STORAGE_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
+    expect(text.V1_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
     expect(text.AUTHORIZATION).toContain('labor is warranted for 90 days or 4000 miles');
+  });
+
+  it("prints the shop's notice from the snapshot", async () => {
+    api({ ...SNAPSHOT, shop: { ...SNAPSHOT.shop, notice: 'ZZ NOTICE' } });
+    show();
+    const copy = (await screen.findAllByRole('region', { name: /^Bill copy/ }))[0];
+    expect(within(copy).getByText('ZZ NOTICE')).toBeInTheDocument();
+    expect(within(copy).queryByText(text.V1_NOTICE)).toBeNull();
+  });
+
+  it("prints no notice when the shop's is blank", async () => {
+    api({ ...SNAPSHOT, shop: { ...SNAPSHOT.shop, notice: '' } });
+    show();
+    const copy = (await screen.findAllByRole('region', { name: /^Bill copy/ }))[0];
+    expect(within(copy).queryByText(text.V1_NOTICE)).toBeNull();
+    expect(within(copy).getByText(text.PARTS_NEW)).toBeInTheDocument();
+    expect(copy.querySelector('.notes')?.textContent).toBe(`${text.CHARGE} ${text.PARTS_NEW}`);
+  });
+
+  it('prints V1_NOTICE for a bill made before shop settings (no notice in its snapshot)', async () => {
+    expect(SNAPSHOT.shop.notice).toBeUndefined();
+    api(SNAPSHOT);
+    show();
+    const copy = (await screen.findAllByRole('region', { name: /^Bill copy/ }))[0];
+    expect(within(copy).getByText(text.V1_NOTICE)).toBeInTheDocument();
   });
 
   it('calls print once after the data has loaded', async () => {
@@ -318,7 +343,7 @@ describe('BillPrint', () => {
     show();
     const copy = (await screen.findAllByRole('region', { name: /^Bill copy/ }))[0];
     expect(within(copy).getByRole('row', { name: 'TOTAL 111.00' })).toBeInTheDocument();
-    expect(urls).toEqual(['/api/own-bills/9000010?rev=1']);
+    expect(urls.filter((u) => u !== '/api/me')).toEqual(['/api/own-bills/9000010?rev=1']); // /api/me: the tab title's shop name
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   });
 

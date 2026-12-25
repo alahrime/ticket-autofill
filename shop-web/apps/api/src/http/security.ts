@@ -55,14 +55,18 @@ export const refuseCrossSite: RequestHandler = (req, res, next) => {
   res.status(403).json({ error: 'not allowed' });
 };
 
-/** A body said to be over 1 MB: 400 before reading any of it. */
+/** Uploads ("METHOD path"): their route reads the body with its own limit and answers 413 over it. */
+export const UPLOADS: ReadonlySet<string> = new Set(['PUT /api/catalog/csv', 'PUT /api/settings/logo']);
+
+/** A body said to be over 1 MB: 400 before reading any of it (an upload's route says 413 itself). */
 export const refuseHugeBody: RequestHandler = (req, _res, next) => {
+  if (UPLOADS.has(`${req.method} ${req.path}`)) return next();
   next(Number(req.headers['content-length'] ?? 0) > MAX_BODY ? new BadInput(TOO_BIG) : undefined);
 };
 
-/** The whole body, at most max bytes (else BadInput); Gone when the client stops sending. */
-export function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> {
-  if (Number(req.headers['content-length'] ?? 0) > max) return Promise.reject(new BadInput(TOO_BIG));
+/** The whole body, at most max bytes (else tooBig(): BadInput unless given); Gone when the client stops sending. */
+export function readBody(req: IncomingMessage, max = MAX_BODY, tooBig: () => Error = () => new BadInput(TOO_BIG)): Promise<Buffer> {
+  if (Number(req.headers['content-length'] ?? 0) > max) return Promise.reject(tooBig());
   return new Promise((ok, fail) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -77,7 +81,7 @@ export function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> 
       if (size > max) {
         stop();
         req.pause();
-        fail(new BadInput(TOO_BIG));
+        fail(tooBig());
       } else chunks.push(c);
     };
     const onEnd = (): void => {

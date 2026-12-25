@@ -12,6 +12,7 @@ import type { FromEstimate } from './fromEstimate.js';
 import type { LaborRow } from './laborRow.js';
 import type { PartRow } from './partRow.js';
 import type { ShopInfo } from './shopInfo.js';
+import type { TaxRule } from './taxRule.js';
 
 /**
  * Everything our bill prints, as stored for one revision (money in dollars).
@@ -31,5 +32,7 @@ export interface BillSnapshot {
   parts: PartRow[];
   amounts: BillAmounts;
   shop: ShopInfo;
+  /** The rule the bill was made with. Absent on bills made before shop settings (shop 1's rule). */
+  rule?: TaxRule;
   estimate?: FromEstimate;
 }

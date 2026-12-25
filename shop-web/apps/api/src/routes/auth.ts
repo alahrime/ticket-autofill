@@ -126,8 +126,9 @@ export function authRoutes(): Router {
   }
   r.get(
     '/api/me',
-    shopRoute('any', async ({ user }, _req, res) => {
-      res.json({ role: user.role, name: user.name, id: user.id });
+    shopRoute('any', async ({ q, user }, req, res) => {
+      // the pages' header: the settings name, else the shop's own (a shop with no settings yet)
+      res.json({ role: user.role, name: user.name, id: user.id, shop: await depsOf(req).settings.shop(q) });
     }),
   );
   r.get('/setup', async (req, res) => {

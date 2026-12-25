@@ -1,12 +1,12 @@
-// Where the shop's files are and where the server listens (shop.py's constants).
-import { existsSync, readFileSync } from 'node:fs';
+// Where the server's files are and where it listens (shop.py's constants). A shop's own settings (the bill header,
+// technicians, rule, logo, parts catalog) are in Postgres (settings/, catalog/), set with the `shop-setup` command.
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 export type Config = {
   host: string;
   port: number;
   root: string;
-  catalog: string;
   vehicles: string;
   web: string;
   setup: string;
@@ -16,93 +16,7 @@ export type Config = {
   /** The shop the sign-in pages and the `admin` command serve (`MYOPIC_SHOP`, a slug; default shop-1). */
   shopSlug: string;
   app: string;
-  /** The shop's details for the bill header (`"shop"` in shop-settings.json); all empty until set. */
-  shopInfo: ShopInfo;
-  /**
-   * Technicians with no sign-in account (`"technicianNames"` in shop-settings.json): offered on the desk's
-   * Technician list and accepted on a ticket, after the accounts. Default [].
-   */
-  technicianNames: string[];
 };
-
-export type ShopInfo = { name: string; address: string[]; phone: string; hours: string };
-
-type Settings = { shopInfo: ShopInfo; technicianNames: string[] };
-
-/** Shop strings print on every bill: short, one line, no control characters. */
-const SHOP_TEXT_MAX = 80;
-const SHOP_ADDRESS_MAX = 5;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f]/;
-const isText = (x: unknown): x is string => typeof x === 'string' && x.length <= SHOP_TEXT_MAX && !CONTROL.test(x);
-/** A names-only technician: 1-40 characters once trimmed, no control characters. */
-const TECH_NAME_MAX = 40;
-const techName = (x: unknown): string | null => {
-  if (typeof x !== 'string' || CONTROL.test(x)) return null;
-  const t = x.trim();
-  return t.length >= 1 && [...t].length <= TECH_NAME_MAX ? t : null;
-};
-
-/**
- * shop-settings.json: missing -> defaults; unreadable JSON or not an object -> defaults and one warning (the server
- * still starts). Each key is checked on its own: a bad one falls back to its default and is named in the one
- * warning, the good ones are kept. Other keys are ignored: a v1 file's `invomaxDir`, `backupTargets` and
- * `ownBilling` load without a warning (own billing is always on).
- */
-function settings(file: string): Settings {
-  const defaults: Settings = {
-    shopInfo: { name: '', address: [], phone: '', hours: '' },
-    technicianNames: [],
-  };
-  const warn = (bad: string): void =>
-    console.warn(
-      `shop-settings.json is not valid (${bad}); using the defaults for it. Expected: ` +
-        `shop: {name, address (up to ${SHOP_ADDRESS_MAX} lines), phone, hours} (each up to ${SHOP_TEXT_MAX} characters, one line), ` +
-        `technicianNames: list of names (each 1-${TECH_NAME_MAX} characters, one line).`,
-    );
-  if (!existsSync(file)) return defaults;
-  let o: Record<string, unknown>;
-  try {
-    const j: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (j === null || typeof j !== 'object' || Array.isArray(j)) throw new Error('shape');
-    o = j as Record<string, unknown>;
-  } catch {
-    warn('the file');
-    return defaults;
-  }
-  const bad: string[] = [];
-  const out: Settings = { ...defaults };
-
-  const shop = o['shop'];
-  if (shop !== undefined) {
-    const s = shop !== null && typeof shop === 'object' && !Array.isArray(shop) ? (shop as Record<string, unknown>) : {};
-    const { name, address, phone, hours } = s;
-    if (isText(name) && isText(phone) && isText(hours) && Array.isArray(address) && address.length <= SHOP_ADDRESS_MAX && address.every(isText)) {
-      out.shopInfo = { name, address: [...address], phone, hours };
-    } else bad.push('shop');
-  }
-
-  const techs = o['technicianNames'];
-  if (techs === undefined) {
-    // default
-  } else if (Array.isArray(techs)) {
-    // each name on its own: a bad one is dropped (and warned about), the good ones are kept, the first spelling wins
-    const seen = new Set<string>();
-    for (const x of techs) {
-      const n = techName(x);
-      if (n === null) continue;
-      const key = n.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.technicianNames.push(n);
-      }
-    }
-    if (techs.some((x) => techName(x) === null)) bad.push('technicianNames');
-  } else bad.push('technicianNames');
-
-  if (bad.length > 0) warn(bad.join(', '));
-  return out;
-}
 
 export const HOST = '127.0.0.1'; // loopback only: a reverse proxy in front takes outside requests
 export const PORT = 8081;
@@ -127,16 +41,23 @@ function port(text: string | undefined): number {
   return n;
 }
 
-/** The files in the repo root (parts.csv, vehicles.json, web/, setup_code.txt, shop.log) and the database's env. */
+/** v1's per-shop files, which the server no longer reads: `shop-setup` loads them into a shop. */
+export const RETIRED_FILES = ['shop-settings.json', 'parts.csv', 'logo.png', 'logo.jpg', 'logo.jpeg', 'logo.svg'] as const;
+
+/** The start-up warning for the retired files still in `root`, or null when there are none. */
+export function retiredFilesWarning(root: string): string | null {
+  const found = RETIRED_FILES.filter((f) => existsSync(join(root, f)));
+  return found.length ? `${found.join(', ')} are no longer read; load them into the shop with shop-setup.` : null;
+}
+
+/** The files in the repo root (vehicles.json, web/, setup_code.txt, shop.log) and the database's env. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string = __dirname): Config {
   const root = shopRoot(env, start);
   const at = (name: string): string => join(root, name);
-  const set = settings(at('shop-settings.json'));
   return {
     host: HOST,
     port: port(env['SHOP_PORT']),
     root,
-    catalog: at('parts.csv'),
     vehicles: at('vehicles.json'),
     web: at('web'),
     setup: at('setup_code.txt'),
@@ -144,7 +65,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, start: string =
     databaseUrl: env['DATABASE_URL'] ?? '',
     shopSlug: env['MYOPIC_SHOP'] || DEFAULT_SHOP,
     app: join(root, 'shop-web', 'apps', 'admin-app', 'dist'),
-    shopInfo: set.shopInfo,
-    technicianNames: set.technicianNames,
   };
 }

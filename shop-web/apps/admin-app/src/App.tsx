@@ -1,5 +1,5 @@
 // The admin app's shell: the header (AppHeader: back to the board, New ticket, Bill history, the menu) and the page for
-// location.pathname. /bills, /jobs, /tax-report, /estimates, /bills/<no>/print and /estimates/<id>/print are served by the shop server to a signed-in admin only.
+// location.pathname. /bills, /jobs, /tax-report, /estimates, /settings, /bills/<no>/print and /estimates/<id>/print are served by the shop server to a signed-in admin only.
 // The print pages are bare (no header): they are what goes to the printer.
 import { AppHeader } from './AppHeader';
 import { BillHistory } from './bills/BillHistory';
@@ -9,12 +9,14 @@ import { useDocumentTitle } from './lib/useDocumentTitle';
 import { usePathname } from './lib/useQueryState';
 import { BillPrint, EstimatePrint } from './print/BillPrint';
 import { TaxReport } from './reports/TaxReport';
+import { ShopSettings } from './settings/ShopSettings';
 
 const PAGES = [
   { path: '/bills', title: 'Bill history', Page: BillHistory },
   { path: '/estimates', title: 'Saved estimates', Page: Estimates },
   { path: '/jobs', title: 'Job mapping', Page: JobMapping },
   { path: '/tax-report', title: 'Monthly Tax Gross Income', Page: TaxReport },
+  { path: '/settings', title: 'Shop settings', Page: ShopSettings },
 ] as const;
 
 function NotFound() {

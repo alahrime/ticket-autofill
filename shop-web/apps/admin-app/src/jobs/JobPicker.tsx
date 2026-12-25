@@ -1,4 +1,4 @@
-// A job picker: a labelled search box that looks up parts.csv (GET /api/catalog gives up to 8 matches for the
+// A job picker: a labelled search box that looks up the shop's parts list (GET /api/catalog gives up to 8 matches for the
 // text, none for nothing) above a labelled <select> of "ignore", the current pick and the matches.
 import { useId, useMemo, useState } from 'react';
 import { type Hint, useGetCatalog } from '@shop/api-client';
@@ -6,7 +6,7 @@ import { type Hint, useGetCatalog } from '@shop/api-client';
 export const IGNORE = 'ignore';
 
 type Props = {
-  /** A parts.csv code, 'ignore', or '' for none yet. */
+  /** A catalog code, 'ignore', or '' for none yet. */
   value: string;
   onChange(job: string): void;
   disabled?: boolean;
@@ -63,7 +63,7 @@ export function JobPicker({ value, onChange, disabled, context }: Props) {
       </div>
       {q.isError && (
         <p className="error" role="alert">
-          Could not look up parts.csv.
+          Could not look up the parts list.
         </p>
       )}
     </div>

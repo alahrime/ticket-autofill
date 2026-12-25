@@ -2,7 +2,7 @@
 // menu (opens and closes with its button, Escape or a click outside); /admin#new, #users, #deleted open that screen.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './shop';
+import { SHOP_NAME, signIn } from './shop';
 
 const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu' });
 
@@ -84,4 +84,37 @@ test('Bill history: the same header; its menu reaches the desk screens', async (
   await menuButton(page).click();
   await page.getByRole('link', { name: 'Deleted' }).click();
   await expect(page.locator('#title')).toHaveText('Deleted');
+});
+
+// Every page says which shop it is in (/api/me's shop.name): the desk on a wide screen, the technician's phone and
+// the admin app, whose tab titles end with it too. The desk's phone-width header has no room: there it is hidden.
+test('the desk at 1280px, the phone at 375px and Bill history name the shop', async ({ browser }) => {
+  const wide = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await signIn(wide.request, 'admin', 'Owner Test');
+  const desk = await wide.newPage();
+  await desk.goto('/admin');
+  await expect(desk.getByRole('banner').getByText(SHOP_NAME, { exact: true })).toBeVisible();
+  const bills = await wide.newPage();
+  await bills.goto('/bills');
+  await expect(bills.getByRole('banner').getByText(SHOP_NAME, { exact: true })).toBeVisible();
+  await expect(bills).toHaveTitle(`Bill history - Shop admin · ${SHOP_NAME}`);
+  await wide.close();
+
+  const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  await signIn(phone.request, 'mechanic', 'Al Fixit');
+  const tech = await phone.newPage();
+  await tech.goto('/tech');
+  await expect(tech.getByRole('banner').getByText(SHOP_NAME, { exact: true })).toBeVisible();
+  // the rest of the header keeps its plain weight (no job card's name style)
+  const weight = (sel: string): Promise<string> => tech.locator(sel).evaluate((e) => getComputedStyle(e).fontWeight);
+  expect([await weight('#signedin'), await weight('#saved'), await weight('#net')]).toEqual(['400', '400', '400']);
+  expect(await tech.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await phone.close();
+});
+
+test('the desk at 375px keeps the shop name out of its header (no room), though it knows it', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await desk(page);
+  await expect(page.locator('#shopName')).toHaveText(SHOP_NAME); // /api/me answered
+  await expect(page.locator('#shopName')).toBeHidden();
 });

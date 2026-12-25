@@ -55,7 +55,7 @@ export const NOT_SET_UP = "This shop isn't set up yet.";
 export function setupPage(msg = '', name = ''): string {
   return page(
     'Shop setup',
-    `<p>No admin yet. Type the code from setup_code.txt on the shop PC.</p>
+    `<p>No admin yet. Type the setup code from setup_code.txt on the server.</p>
 <form method="post" action="/setup"><input name="code" autocomplete="off" placeholder="Setup code" required><br>
 <input name="name" autocomplete="username" placeholder="Username" value="${escapeHtml(name)}" required><br>
 <input type="password" name="password" autocomplete="new-password" placeholder="Password (10+ characters)" required><br>

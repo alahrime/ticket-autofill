@@ -1,9 +1,10 @@
 // The shop server: no arguments -> serve on 127.0.0.1:8081; `admin <name> [--shop <slug>]` -> make or reset a shop's admin;
-// `migrate` -> apply the database's missing migrations as its owner (DATABASE_OWNER_URL).
+// `migrate` -> apply the database's missing migrations as its owner (DATABASE_OWNER_URL);
+// `shop-setup --shop <slug> <folder>` -> set a shop's settings and logo from v1-format files (DATABASE_URL).
 // Exit codes while serving, for whatever supervises the process: 1 = stopped by an error, restart it;
 // 3 = the port is already taken (another copy is serving), don't restart.
-import { runAdminCommand, runMigrateCommand, terminalIo } from './cli';
-import { loadConfig } from './config';
+import { runAdminCommand, runMigrateCommand, runShopSetupCommand, terminalIo } from './cli';
+import { DEFAULT_SHOP, loadConfig } from './config';
 import { crashExit, logLine, processGuard } from './http/log';
 import { startServer } from './server';
 
@@ -12,6 +13,12 @@ const EXIT_PORT_IN_USE = 3;
 async function main(args: string[]): Promise<number | null> {
   // before loadConfig: a host that only migrates the database needs no shop folder (web/, parts.csv), just the URL
   if (args.length === 1 && args[0] === 'migrate') return runMigrateCommand(terminalIo(), process.env['DATABASE_OWNER_URL'] ?? '');
+  // nor does shop-setup: it reads its own folder
+  if (args[0] === 'shop-setup')
+    return runShopSetupCommand(args, terminalIo(), {
+      databaseUrl: process.env['DATABASE_URL'] ?? '',
+      shopSlug: process.env['MYOPIC_SHOP'] || DEFAULT_SHOP,
+    });
   const config = loadConfig();
   if (!args.length) {
     const server = await startServer(config);

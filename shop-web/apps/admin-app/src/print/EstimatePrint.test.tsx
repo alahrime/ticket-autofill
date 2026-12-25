@@ -57,6 +57,13 @@ describe('a printed estimate', () => {
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   });
 
+  it("prints its shop's header but never a notice: an estimate charges nothing (the shop's, v1's or none)", async () => {
+    show('/estimates/42/print', '/api/estimates/42', [200, { bill: { ...BILL, shop: { ...BILL.shop, notice: 'ZZ NOTICE' } }, ticket_id: 42 }]);
+    const [copy] = await screen.findAllByRole('region', { name: /^Estimate copy/ });
+    expect(within(copy).getByText('TEST SHOP')).toBeInTheDocument();
+    expect(within(copy).queryByText(/ZZ NOTICE|STORAGE/)).not.toBeInTheDocument();
+  });
+
   it('one billed or deleted meanwhile: says so, prints nothing', async () => {
     show('/estimates/42/print', '/api/estimates/42', [404, { error: 'no estimate 42' }]);
     expect(await screen.findByRole('alert')).toHaveTextContent('Estimate E-42 could not be loaded. no estimate 42');

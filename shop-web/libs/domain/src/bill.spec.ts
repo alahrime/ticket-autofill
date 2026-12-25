@@ -1,4 +1,4 @@
-import { addressLines, billAmounts, billRows, taxableCents } from './bill.js';
+import { addressLines, billAmounts, billRows, checkRule, SHOP1_RULE, taxableCents, taxedCents, V1_NOTICE, type TaxRule } from './bill.js';
 import type { Line } from './ticket.js';
 import { deposit, line } from './testing.js';
 
@@ -29,6 +29,91 @@ describe('billAmounts', () => {
     expect(billAmounts({ lines: [], deposits: [] })).toEqual({
       parts: 0, labor: 0, supplies: 0, tax: 0, total: 0, deposit: 0, balance: 0,
     });
+  });
+});
+
+const on = (parts: number, labor = 0, rule: Partial<TaxRule> = {}) =>
+  billAmounts({ lines: [ln('X', 1, parts, labor || null)], deposits: [] }, { ...SHOP1_RULE, ...rule });
+
+describe('tax and supplies rule', () => {
+  it('SHOP1_RULE gives every amount billAmounts gave before', () => {
+    expect(SHOP1_RULE).toEqual({ taxRateBp: 600, taxLabor: false, taxSupplies: true, suppliesBp: 500, suppliesCapCents: 2000 });
+    const cases = [
+      { lines: [ln('BRAKE PADS', 1, 322, 195)], deposits: [] },
+      { lines: [ln('ROTORS', 1, 362, 586)], deposits: [] },
+      { lines: [ln('OIL FILTER', 6, 12.99, null), ln('WIPERS', 1, 19.99, null), ln('BATTERY', 1, 50, null), ln('DIAGNOSTIC', 1, null, 135)], deposits: [] },
+      { lines: [ln('BRAKE PADS', 1, 219, 345)], deposits: [dep(100)] },
+      { lines: [], deposits: [] },
+    ];
+    for (const t of cases) expect(billAmounts(t, SHOP1_RULE)).toEqual(billAmounts(t));
+  });
+  it('labor taxed', () => {
+    const a = on(100, 50, { taxLabor: true });
+    expect([a.supplies, a.tax, a.total]).toEqual([750, 945, 16695]);
+  });
+  it('supplies untaxed', () => {
+    expect(on(100, 0, { taxSupplies: false }).tax).toBe(600);
+  });
+  it('no supplies charge', () => {
+    expect(on(100, 50, { suppliesBp: 0 }).supplies).toBe(0);
+  });
+  it('no cap', () => {
+    expect(on(1000, 0, { suppliesCapCents: null }).supplies).toBe(5000);
+  });
+  it('half-up at the cent', () => {
+    const rule = { taxRateBp: 825, suppliesBp: 0 };
+    expect(on(0.06, 0, rule).tax).toBe(0);
+    expect(on(0.07, 0, rule).tax).toBe(1);
+  });
+  it('rate 0', () => {
+    expect(on(100, 50, { taxRateBp: 0 }).tax).toBe(0);
+  });
+});
+
+describe('taxedCents', () => {
+  const a = { parts: 10000, labor: 5000, supplies: 750 };
+  it.each([
+    [false, false, 10000],
+    [false, true, 10750],
+    [true, false, 15000],
+    [true, true, 15750],
+  ])('taxLabor %s, taxSupplies %s', (taxLabor, taxSupplies, want) => {
+    expect(taxedCents(a, { ...SHOP1_RULE, taxLabor, taxSupplies })).toBe(want);
+  });
+});
+
+describe('checkRule', () => {
+  it('gives back a good rule, at the limits too', () => {
+    for (const r of [
+      SHOP1_RULE,
+      { ...SHOP1_RULE, taxRateBp: 0, suppliesBp: 2500, suppliesCapCents: 0 },
+      { ...SHOP1_RULE, taxRateBp: 2500, suppliesBp: 0, suppliesCapCents: 100000 },
+      { ...SHOP1_RULE, suppliesCapCents: null },
+    ])
+      expect(checkRule(r)).toEqual(r);
+  });
+  it.each(['taxRateBp', 'suppliesBp', 'suppliesCapCents'])('refuses a bad %s, naming it', (key) => {
+    for (const bad of [-1, 1.5, '600', key === 'suppliesCapCents' ? 100001 : 2501]) {
+      expect(checkRule({ ...SHOP1_RULE, [key]: bad })).toContain(key);
+    }
+  });
+  it.each(['taxLabor', 'taxSupplies'])('refuses a %s that is not a boolean', (key) => {
+    expect(checkRule({ ...SHOP1_RULE, [key]: 'false' })).toContain(key);
+  });
+  it.each(Object.keys(SHOP1_RULE))('refuses a missing %s', (key) => {
+    const r: Record<string, unknown> = { ...SHOP1_RULE };
+    delete r[key];
+    expect(checkRule(r)).toContain(key);
+  });
+  it('refuses an extra key, and what is not an object', () => {
+    expect(checkRule({ ...SHOP1_RULE, discountBp: 1 })).toContain('discountBp');
+    for (const x of [null, 5, 'rule', []]) expect(typeof checkRule(x)).toBe('string');
+  });
+});
+
+describe('V1_NOTICE', () => {
+  it('is the notice v1 printed', () => {
+    expect(V1_NOTICE).toBe('DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.');
   });
 });
 

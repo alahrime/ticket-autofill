@@ -5,6 +5,7 @@
  * The JSON API behind web/admin.html (the desk) and web/tech.html (the mechanics' phones).
  * OpenAPI spec version: 1.0.0
  */
+import type { MeShop } from './meShop.js';
 import type { Role } from './role.js';
 
 export interface Me {
@@ -12,4 +13,6 @@ export interface Me {
   name: string;
   /** @nullable */
   id: number | null;
+  /** The caller's shop, for the pages' header. `name` is the Shop settings name, or the shop's own name while that is blank. */
+  shop: MeShop;
 }
