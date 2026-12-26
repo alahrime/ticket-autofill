@@ -3,10 +3,9 @@
 // transaction. Checked on each use with two cheap queries: the lines are read again when the shop's newest
 // legacy_imports.id changes, and the rules applied again (no reading of lines) when the digest of the shop's
 // committed rules (JobMap.version) changes. Building only reads. Money out is dollars; Sample.unit is cents.
-import { statSync } from 'node:fs';
 import { GENERIC_CODES } from '@shop/domain';
+import type { CatalogStore } from '../catalog/store';
 import type { Q } from '../pg/db';
-import { loadParts, type Part } from '../routes/catalog';
 import { IGNORE, type JobMap, matchPrepared, normalDesc, type Prepared, prepareRules, type Rule } from './jobmap';
 import { propose, type Proposal } from './propose';
 
@@ -61,7 +60,7 @@ type Lines = {
   year: (number | null)[];
   make: string[];
   model: string[];
-  proposals: { key: string; list: (Proposal | null)[] } | null; // by group, for one parts.csv
+  proposals: { key: string; list: (Proposal | null)[] } | null; // by group, for one version of the shop's catalog
 };
 
 /** The rules applied to the lines. */
@@ -90,7 +89,7 @@ export class JobIndex {
 
   constructor(
     readonly map: JobMap,
-    private readonly catalog: string,
+    private readonly catalog: CatalogStore,
   ) {}
 
   /**
@@ -275,22 +274,11 @@ export class JobIndex {
     return list.map((x) => ({ ...x }));
   }
 
-  /** Proposals by group for parts.csv as it is now (worked out again when the file changes). */
-  private proposals(l: Lines): (Proposal | null)[] {
-    let key = 'none';
-    try {
-      const st = statSync(this.catalog);
-      key = `${st.mtimeMs}|${st.size}`;
-    } catch {
-      // missing: no proposals
-    }
+  /** Proposals by group for the shop's catalog as `q` sees it (worked out again when the catalog's digest changes). */
+  private async proposals(q: Q, l: Lines): Promise<(Proposal | null)[]> {
+    const key = await this.catalog.key(q);
     if (l.proposals?.key !== key) {
-      let parts: Part[];
-      try {
-        parts = key === 'none' ? [] : loadParts(this.catalog);
-      } catch {
-        parts = []; // malformed: no proposals
-      }
+      const parts = await this.catalog.all(q);
       l.proposals = { key, list: l.groups.map((g) => propose(g, parts)) };
     }
     return l.proposals.list;
@@ -302,7 +290,7 @@ export class JobIndex {
    */
   async groups(q: Q, shopId: number, opts: { unmappedOnly: boolean }): Promise<Group[]> {
     const { l, m } = await this.current(q, shopId);
-    const proposed = this.proposals(l);
+    const proposed = await this.proposals(q, l);
     const out: Group[] = [];
     l.groups.forEach((g, i) => {
       if (opts.unmappedOnly && (m.groupMapped[i] as number) >= g.lines) return;

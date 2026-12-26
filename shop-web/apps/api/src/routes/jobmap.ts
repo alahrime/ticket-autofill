@@ -9,7 +9,6 @@ import { jsonBody } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import { checkWords, IGNORE } from '../jobs/jobmap';
 import { queryValues, signedIn } from '../view';
-import { loadParts } from './catalog';
 
 export const GROUPS_PER_PAGE = 100;
 export const MAX_CODE = 8;
@@ -60,14 +59,8 @@ export function jobMapRoutes(): Router {
     const code = imCode(d['im_code']);
     const w = words(code, d['words']);
     const job = d['job'];
-    let codes: string[];
-    try {
-      codes = loadParts(depsOf(req).config.catalog).map((p) => p.code);
-    } catch {
-      codes = []; // parts.csv missing or malformed: only ignore
-    }
-    if (typeof job !== 'string' || (job !== IGNORE && !codes.includes(job)))
-      throw new BadInput('job must be a parts.csv code or ignore');
+    if (typeof job !== 'string' || (job !== IGNORE && !(await depsOf(req).catalog.get(q, job))))
+      throw new BadInput('job must be a catalog code or ignore');
     res.json({ rule: await depsOf(req).jobs.map.put(q, { im_code: code, words: w, job }, byOf(user)) });
   }));
 

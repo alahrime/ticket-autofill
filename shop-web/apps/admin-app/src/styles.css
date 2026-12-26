@@ -217,6 +217,16 @@ a.btn,
 .top .back {
   padding-left: 10px;
 }
+/* which shop this is (from /api/me): between Back to board and the buttons */
+.top .shop-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .top .tools {
   display: flex;
   flex-wrap: wrap;
@@ -912,4 +922,64 @@ select {
   width: auto;
   min-height: 44px;
   font-size: 16px;
+}
+
+/* Shop settings: one section per kind of setting, the form's fields one under another */
+.settings {
+  max-width: 900px;
+}
+.settings-section {
+  margin: 0 0 28px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--raised);
+}
+.settings-section > p:first-of-type {
+  margin-top: 0;
+  color: var(--muted);
+}
+.settings .field {
+  margin: 0 0 12px;
+  max-width: 560px;
+}
+.settings textarea {
+  font: inherit;
+  width: 100%;
+  max-width: 560px;
+  padding: 8px 10px;
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--text);
+}
+.settings input[type='file'] {
+  min-height: 0;
+  padding: 8px;
+}
+.settings-save {
+  margin: 0 0 28px;
+}
+.oil-lines {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 12px;
+}
+.oil-lines th,
+.oil-lines td {
+  padding: 4px;
+  text-align: left;
+}
+.oil-lines input.num {
+  max-width: 7em;
+  text-align: right;
+}
+.logo-preview {
+  display: block;
+  max-width: 240px;
+  max-height: 120px;
+  margin: 0 0 12px;
+  padding: 8px;
+  background: #fff;
+  border-radius: 8px;
 }

@@ -8,7 +8,7 @@
 
 export type SuggestPricesParams = {
   /**
-   * A parts.csv job code (1 to 20 characters).
+   * A job code of the shop's catalog (1 to 20 characters).
    * @minLength 1
    * @maxLength 20
    */

@@ -5,7 +5,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import { car, createTicket, moveTicket, signIn, type Ticket } from './shop';
+import { car, createTicket, moveTicket, SHOP_NAME, signIn, type Ticket } from './shop';
 
 const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, locale: 'en-US' };
 const SHOTS = process.env['DARK_SHOTS'];
@@ -63,6 +63,9 @@ test('desk board at 375px: dark, no serious axe findings', async ({ browser }) =
     };
   });
   expect(bar).toEqual({ rows: 3, overflows: false, shown: ['New ticket', 'Estimate', 'Bill history', 'Monthly Tax Gross Income', 'Menu'] });
+  // the shop's name is known by now (/api/me answered) but has no room at this width: hidden, so still 3 rows
+  await expect(page.locator('#shopName')).toHaveText(SHOP_NAME);
+  await expect(page.locator('#shopName')).toBeHidden();
   await noSerious(page);
   await shot(page, 'desk-board', false); // the board holds every test's tickets: the first screenful
   await context.close();

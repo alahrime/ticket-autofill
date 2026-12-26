@@ -1,7 +1,7 @@
-// A proposed rule for a group of InvoMax lines: the parts.csv job its code or description words name, by whole
+// A proposed rule for a group of InvoMax lines: the catalog job its code or description words name, by whole
 // tokens only (no fuzzy matching). Only accepted rules are stored; proposals are worked out on each request.
 import { GENERIC_CODES } from '@shop/domain';
-import type { Part } from '../routes/catalog';
+import type { Part } from '../catalog/csv';
 import { normalDesc } from './jobmap';
 
 export type Proposal = { job: string; words: string[] };

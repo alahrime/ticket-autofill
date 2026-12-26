@@ -11,4 +11,6 @@ export interface ShopInfo {
   address: string[];
   phone: string;
   hours: string;
+  /** The notice the bill printed ('' printed none). Absent on bills made before shop settings, which print v1's storage notice. */
+  notice?: string;
 }

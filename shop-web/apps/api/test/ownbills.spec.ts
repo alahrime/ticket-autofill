@@ -1,14 +1,12 @@
 // Our own bills: the first number, approve, fix and read (billing/ownbills.ts), the invoice_finals table, and the
 // /api/own-bills routes, on Postgres: each shop's bills, counter and old bills are its own. Made-up data only:
 // JANE DOE, (555)010-0000, XKS-4827, 9000001+.
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { billAmounts, Refused, Stale, type Ticket } from '@shop/domain';
+import { billAmounts, Refused, SHOP1_RULE, Stale, type Ticket } from '@shop/domain';
 import type { Q } from '@shop/pg';
 import { freshDb, seedLegacy, type TestDb } from '@shop/pg-testing';
 import { type BillSnapshot, OwnBills } from '../src/billing/ownbills';
-import { loadConfig } from '../src/config';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../src/errors';
+import { SettingsStore } from '../src/settings/store';
 import { TicketStore } from '../src/store';
 import { ADMIN, makeServer, send, shopTickets, type ShopTickets, type TestServer } from './helpers';
 
@@ -37,7 +35,9 @@ const JANE = {
 const NOW = new Date(2026, 10, 23, 14, 22, 5);
 const LATER = new Date(2026, 10, 24, 9, 5, 0);
 const BY = 'admin#1';
-const SHOP = { shopInfo: { name: 'MADE-UP AUTO', address: ['1 TEST ST', 'ANYTOWN, VA 00000'], phone: '(555)010-0001', hours: 'M-F 8-7' } };
+const SHOP = { name: 'MADE-UP AUTO', address: ['1 TEST ST', 'ANYTOWN, VA 00000'], phone: '(555)010-0001', hours: 'M-F 8-7' };
+const NOTICE = 'MADE-UP STORAGE NOTICE';
+const settings = new SettingsStore();
 
 /** OwnBills' calls for one shop, each in its own transaction (as a request runs them). */
 type ShopBills = {
@@ -140,7 +140,8 @@ beforeEach(async () => {
     ],
     { vehicles: null },
   );
-  own = shopBills(pg, shopId, new OwnBills(store, SHOP, () => NOW));
+  await inShop((q) => settings.setOwnerFields(q, { ...SHOP, billNotice: NOTICE }, '2026-11-01T09:00:00'));
+  own = shopBills(pg, shopId, new OwnBills(store, settings, () => NOW));
 });
 
 afterEach(() => pg.drop());
@@ -162,7 +163,7 @@ describe('the first number', () => {
   });
 
   it('is 1000000 (the first 7-digit number) with nothing used at all, and says so', async () => {
-    const fresh = shopBills(pg, await pg.shop(), new OwnBills(store, SHOP, () => NOW)); // a shop with no old bills
+    const fresh = shopBills(pg, await pg.shop(), new OwnBills(store, settings, () => NOW)); // a shop with no old bills
     expect(await fresh.firstNumber()).toEqual({
       confirmed: false,
       proposed: '1000000',
@@ -174,7 +175,7 @@ describe('the first number', () => {
     const other = await pg.shop();
     await imBill('9100000', '2026-11-21', 'XKS-4827', other);
     expect(await own.firstNumber()).toMatchObject({ proposed: '9000006' });
-    const theirs = shopBills(pg, other, new OwnBills(store, SHOP, () => NOW));
+    const theirs = shopBills(pg, other, new OwnBills(store, settings, () => NOW));
     expect(await theirs.firstNumber()).toMatchObject({ proposed: '9100001', from: { source: 'invomax', invoice_no: '9100000' } });
   });
 
@@ -223,7 +224,8 @@ describe('approve', () => {
       customer: { first: 'JANE', last: 'DOE', phone: '(555)010-0000' },
       vehicle: { year: '2015', make: 'HONDA', model: 'CIVIC', plate: 'XKS-4827', vin: '', odometer: '123456' },
       mechanic: 'Al Fixit',
-      shop: SHOP.shopInfo,
+      shop: { ...SHOP, notice: NOTICE },
+      rule: SHOP1_RULE,
       amounts,
     });
     expect(bill.labor).toEqual([
@@ -237,7 +239,7 @@ describe('approve', () => {
     expect(amounts).toEqual({ parts: 11500, labor: 10500, supplies: 1100, tax: 756, total: 23856, deposit: 2000, balance: 21856 });
     expect([t.status, t.version]).toEqual(['filled', 2]);
     expect(await finals()).toMatchObject([
-      { ticket_id: id, invoice_no: '9000010', source: 'ours', linked_by: BY, parts: 11500, labor: 10500, supplies: 1100, tax: 756, total: 23856 },
+      { ticket_id: id, invoice_no: '9000010', source: 'ours', linked_by: BY, parts: 11500, labor: 10500, supplies: 1100, tax: 756, total: 23856, taxable: 12600 },
     ]);
     const [rev] = await revisions();
     expect(rev).toMatchObject({ invoice_no: '9000010', revision: 1, by: BY, at: '2026-11-23T14:22:05' });
@@ -336,7 +338,7 @@ describe('approve', () => {
 
   it('nothing is numbered before the first number is confirmed (428)', async () => {
     const other = await pg.shop(); // a shop of its own: this one's confirm is not its
-    const fresh = shopBills(pg, other, new OwnBills(store, SHOP, () => NOW));
+    const fresh = shopBills(pg, other, new OwnBills(store, settings, () => NOW));
     const theirs = shopTickets(pg.db, other, store);
     const id = (await theirs.create(JANE)).id;
     expect(await thrown(fresh.approve(id, 1, BY, NOW))).toBeInstanceOf(NotConfirmed);
@@ -346,7 +348,7 @@ describe('approve', () => {
   it("two shops approve bills at once: each shop's invoice numbers run on from its own counter, no collisions", async () => {
     const other = await pg.shop();
     const theirs = shopTickets(pg.db, other, store);
-    const b = shopBills(pg, other, new OwnBills(store, SHOP, () => NOW));
+    const b = shopBills(pg, other, new OwnBills(store, settings, () => NOW));
     await b.confirmFirst('9000010', BY); // the same first number: the counters are the shops' own
     const N = 12;
     const mine: number[] = [];
@@ -431,15 +433,17 @@ describe('fix', () => {
     expect(await own.revision('9000099', 1)).toBeNull();
   });
 
-  it("keeps revision 1's shop details, even after the settings changed", async () => {
-    const cfg = { shopInfo: { ...SHOP.shopInfo, address: [...SHOP.shopInfo.address] } };
-    const mine = shopBills(pg, shopId, new OwnBills(store, cfg, () => NOW));
-    const first = await mine.approve(await ticket(), 1, BY, NOW);
-    cfg.shopInfo = { name: 'OTHER NAME', address: ['2 ELSEWHERE RD'], phone: '(555)010-0002', hours: 'SAT 9-1' };
-    const fixed = await mine.fix(first.invoice_no, { first: 'john' }, 2, BY, LATER);
+  it("keeps revision 1's shop details, notice and rule, even after the settings changed", async () => {
+    const first = await own.approve(await ticket(), 1, BY, NOW);
+    const other = { name: 'OTHER NAME', address: ['2 ELSEWHERE RD'], phone: '(555)010-0002', hours: 'SAT 9-1' };
+    const rule = { ...SHOP1_RULE, taxRateBp: 900 };
+    await inShop((q) => settings.setOwnerFields(q, { ...other, billNotice: 'OTHER NOTICE', rule }, '2026-11-24T09:00:00'));
+    const fixed = await own.fix(first.invoice_no, { first: 'john' }, 2, BY, LATER);
     expect(fixed.shop).toEqual(first.shop);
-    expect(fixed.shop).toEqual(SHOP.shopInfo);
-    expect((await mine.approve(await ticket(), 1, BY, NOW)).shop).toEqual(cfg.shopInfo); // a new bill takes the settings of now
+    expect(fixed.shop).toEqual({ ...SHOP, notice: NOTICE });
+    expect([fixed.rule, fixed.amounts]).toEqual([SHOP1_RULE, first.amounts]);
+    const next = await own.approve(await ticket(), 1, BY, NOW); // a new bill takes the settings of now
+    expect([next.shop, next.rule]).toEqual([{ ...other, notice: 'OTHER NOTICE' }, rule]);
   });
 
   it('a stale version or a bad edit stores nothing; an unknown number is 404', async () => {
@@ -523,7 +527,7 @@ describe('delete', () => {
     await own.approve(await ticket(), 1, BY, NOW);
     await own.remove('9000010', 2, '', BY, NOW);
     expect(await thrown(own.remove('9000010', 3, '', BY, NOW))).toBeInstanceOf(NotFound);
-    const own2 = shopBills(pg, shopId, new OwnBills(store, SHOP, () => NOW));
+    const own2 = shopBills(pg, shopId, new OwnBills(store, settings, () => NOW));
     const got = await Promise.allSettled([own2.remove('9000011', 2, '', BY, NOW), own.remove('9000011', 2, '', BY, NOW)]);
     expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect((got.find((g) => g.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(NotFound);
@@ -597,7 +601,7 @@ describe('delete', () => {
     const id = await ticket();
     await own.approve(id, 1, BY, NOW);
     const other = await pg.shop();
-    const theirs = shopBills(pg, other, new OwnBills(store, SHOP, () => NOW));
+    const theirs = shopBills(pg, other, new OwnBills(store, settings, () => NOW));
     expect(await theirs.latest('9000010')).toBeNull();
     expect(await theirs.ofTicket(id)).toBeNull();
     expect(await thrown(theirs.fix('9000010', { first: 'john' }, 2, BY, LATER))).toBeInstanceOf(NotFound);
@@ -700,8 +704,6 @@ describe('the /api/own-bills routes', () => {
     return { a, id: t.id as number };
   };
   it('own-bill routes answer with no ownBilling setting', async () => {
-    writeFileSync(join(s.config.root, 'shop-settings.json'), '{}');
-    Object.assign(s.config, loadConfig({ SHOP_ROOT: s.config.root, SHOP_PORT: '0' }));
     const a = await s.admin();
     const r = await s.call('/api/own-bills/first-number', undefined, a);
     expect(r.status).toBe(200);

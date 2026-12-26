@@ -57,6 +57,8 @@ function responseChecker(): (schema: J, value: unknown) => unknown {
 const EXPECT: Record<string, number> = {
   'POST /api/own-bills/first-number': 204, // confirmed: nothing to say
   'POST /api/tickets/{id}/bill': 201, // a new bill
+  'PUT /api/settings/logo': 204, // saved: nothing to say
+  'DELETE /api/settings/logo': 204,
 };
 
 /** Ticket 2 filled on 2026-11-20 with Jane Testcase's phone, and InvoMax bill 9000001 of the same day. */
@@ -138,18 +140,24 @@ describe('the OpenAPI contract', () => {
       const query = params.filter((x) => x.in === 'query' && x.example !== undefined);
       if (query.length) url += `?${new URLSearchParams(query.map((x): [string, string] => [x.name, String(x.example)])).toString()}`;
       let body: unknown;
-      if (method !== 'get') {
-        body = op.requestBody?.content?.['application/json']?.example;
+      // a file upload (a CSV, an image): the first other content type with an example, sent as it is
+      const file = Object.entries((op.requestBody?.content ?? {}) as Record<string, J>).find(
+        ([type, c]) => type !== 'application/json' && c.example !== undefined,
+      );
+      if (op.requestBody && !file) {
+        body = op.requestBody.content?.['application/json']?.example;
         if (body === undefined) throw new Error(`${method} ${path}: no request example`);
       }
-      const raw = Buffer.from(JSON.stringify(body ?? null));
+      const raw = file ? Buffer.from(String(file[1].example)) : body === undefined ? undefined : Buffer.from(JSON.stringify(body));
       const r =
-        method === 'get' || method === 'post'
+        !file && (method === 'get' || method === 'post')
           ? await s.call(url, body, a)
           : await send(s.base, method.toUpperCase(), url, raw, {
               Cookie: a,
-              'Content-Type': 'application/json',
-              'Content-Length': String(raw.length), // Node's client sends a DELETE body only with it
+              ...(raw && {
+                'Content-Type': file ? file[0] : 'application/json',
+                'Content-Length': String(raw.length), // Node's client sends a DELETE body only with it
+              }),
             });
       const where = `${method.toUpperCase()} ${url} -> ${r.status}`;
       expect([where, r.status === 404]).toEqual([where, false]);

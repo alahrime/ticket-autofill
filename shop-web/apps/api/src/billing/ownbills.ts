@@ -20,13 +20,16 @@ import {
   type PartRow,
   phoneDigits,
   Refused,
+  SHOP1_RULE,
   squash,
   Stale,
+  type TaxRule,
+  taxedCents,
   type Ticket,
 } from '@shop/domain';
-import type { Config } from '../config';
 import { AlreadyBilled, BadInput, NotConfirmed, NotFound } from '../errors';
 import type { Q } from '../pg/db';
+import type { SettingsStore, ShopHeader, ShopSettings } from '../settings/store';
 import type { TicketStore } from '../store';
 
 const SHOP = "current_setting('app.shop_id')::int";
@@ -46,7 +49,10 @@ export type BillSnapshot = {
   labor: LaborRow[];
   parts: PartRow[];
   amounts: BillAmounts;
-  shop: Config['shopInfo'];
+  /** The shop's header and notice when it was first approved; no `notice` (made before phase 3): v1's notice. */
+  shop: ShopHeader & { notice?: string };
+  /** The tax and supplies rule it was worked out with; absent (made before phase 3): SHOP1_RULE. */
+  rule?: TaxRule;
   /** The estimate it was made from: its number and the day it was made; absent when there was none. */
   estimate?: { no: string; date: string };
 };
@@ -87,8 +93,6 @@ export const INVOMAX_DAYS = 400;
 export const INVOMAX_OUTLIER = 10_000;
 /** Our numbers continue InvoMax's run: 7 digits, no leading zero. */
 export const OWN_NO = /^[1-9]\d{6}$/;
-/** The first 7-digit number: what a shop with no old bills is proposed. */
-const FIRST_NO = 1_000_000;
 // exactly 7 digits (InvoMax's run; the 8-digit outlier and odd numbers are left out)
 const SEVEN = "invoice_no ~ '^[0-9]{7}$'";
 // all digits, at most 15 (fits a bigint)
@@ -114,11 +118,12 @@ const isCents = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
  * hold lists, every line and deposit must pass the ticket rules again, and every amount must be whole cents, 0 or
  * more. Anything else is BadInput: the desk fixes the ticket first. `d` is the stored data column (jsonb, as
  * read); `sent`: what a fix replaced with a list the ticket rules checked (its raw value no longer counts).
- * `estimate`: only to be priced, so it may have no technician and no lines yet.
+ * `estimate`: only to be priced, so it may have no technician and no lines yet. `rule`: the tax and supplies rule.
  */
 function billable(
   t: Ticket,
   d: unknown,
+  rule: TaxRule,
   sent: { lines?: boolean; deposits?: boolean; estimate?: boolean } = {},
 ): { lines: Line[]; deposits: Deposit[]; amounts: BillAmounts } {
   const o = d !== null && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null;
@@ -136,7 +141,7 @@ function billable(
   if (bad || !clean.lines || !clean.deposits) throw new BadInput(`the ticket can't be billed as it is (${bad ?? 'damaged'})`);
   let amounts: BillAmounts;
   try {
-    amounts = billAmounts({ lines: clean.lines, deposits: clean.deposits });
+    amounts = billAmounts({ lines: clean.lines, deposits: clean.deposits }, rule);
   } catch {
     throw new BadInput("the ticket's amounts can't be worked out: fix its lines before billing");
   }
@@ -146,11 +151,20 @@ function billable(
   return { lines: clean.lines, deposits: clean.deposits, amounts };
 }
 
+/** The header and notice a new bill prints, from the shop's settings now. */
+const printed = (s: ShopSettings): BillSnapshot['shop'] => ({
+  name: s.name,
+  address: [...s.address],
+  phone: s.phone,
+  hours: s.hours,
+  notice: s.billNotice,
+});
+
 export class OwnBills {
-  /** `tickets`: the shop's tickets (read and saved on the same q, in the same transaction). */
+  /** `tickets` and `settings`: the shop's (read and saved on the same q, in the same transaction). */
   constructor(
     private readonly tickets: TicketStore,
-    private readonly config: Pick<Config, 'shopInfo'>,
+    private readonly settings: SettingsStore,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -204,12 +218,14 @@ export class OwnBills {
   }
 
   /**
-   * Whether the first number was confirmed, the number the next bill would get (or the one to propose), and
-   * where the highest number used came from.
+   * Whether the first number was confirmed, the number the next bill would get (or the one to propose: above the
+   * highest used, and at least the shop's first invoice number), and where the highest number used came from.
    */
   async firstNumber(q: Q): Promise<{ confirmed: boolean; proposed: string; from: HighestFrom }> {
     const high = await this.highestUsed(q);
-    return { confirmed: (await this.counter(q)) !== undefined, proposed: String(Math.max(high.n + 1, FIRST_NO)), from: high.from };
+    const confirmed = (await this.counter(q)) !== undefined;
+    const proposed = confirmed ? high.n + 1 : Math.max(high.n + 1, (await this.settings.get(q)).firstInvoiceNo);
+    return { confirmed, proposed: String(proposed), from: high.from };
   }
 
   /**
@@ -238,13 +254,14 @@ export class OwnBills {
     return String(n);
   }
 
-  /** `when` and `shop`: revision 1's (a fix keeps what the original printed); approve passes its own. */
+  /** `when`, `shop` and `rule`: revision 1's (a fix keeps what the original printed); approve passes its own. */
   private snapshot(
     t: Ticket,
     no: string,
     revision: number,
     when: { date: string; time: string },
-    shop: Config['shopInfo'],
+    shop: BillSnapshot['shop'],
+    rule: TaxRule,
     lines: Line[],
     amounts: BillAmounts,
   ): BillSnapshot {
@@ -262,6 +279,7 @@ export class OwnBills {
       parts: rows.parts,
       amounts,
       shop: { ...shop, address: [...shop.address] },
+      rule: { ...rule },
       ...(t.estimated ? { estimate: { no: estimateNo(t.id), date: t.estimated } } : {}),
     };
   }
@@ -303,7 +321,8 @@ export class OwnBills {
     if (t.status === 'filled' || fin) throw new Refused('this ticket is already filled');
     // 1. the version (save checks it again, in this transaction)
     if (t.version !== version) throw new Stale(t);
-    const { lines, deposits, amounts } = billable(t, raw);
+    const set = await this.settings.get(q);
+    const { lines, deposits, amounts } = billable(t, raw, set.rule);
     // 2. the number
     const no = await this.takeNumber(q, now);
     // 3. the ticket, filled, holding exactly the lines billed
@@ -315,11 +334,11 @@ export class OwnBills {
     await this.tickets.save(q, t, version);
     // 4. the final and revision 1
     const at = nowIso(now);
-    const bill = this.snapshot(t, no, 1, { date: at.slice(0, 10), time: at.slice(11, 16) }, this.config.shopInfo, lines, amounts);
+    const bill = this.snapshot(t, no, 1, { date: at.slice(0, 10), time: at.slice(11, 16) }, printed(set), set.rule, lines, amounts);
     await q.run(
-      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total)
-       VALUES (${SHOP}, $1, $2, 'ours', $3, $4, $5, $6, $7, $8, $9)`,
-      [ticketId, no, at, by, amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total],
+      `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by, parts, labor, supplies, tax, total, taxable)
+       VALUES (${SHOP}, $1, $2, 'ours', $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [ticketId, no, at, by, amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total, taxedCents(amounts, set.rule)],
     );
     await this.putRevision(q, bill, at, by);
     // 5. the counter
@@ -349,7 +368,8 @@ export class OwnBills {
 
   /**
    * A fix: the desk's edit of the billed ticket (as the edit route, a filled ticket allowed), then a new revision
-   * under the same number with revision 1's date, time and shop details, and the final's amounts updated, in
+   * under the same number with revision 1's date, time, shop details and rule (SHOP1_RULE for a bill made before
+   * bills kept their rule), and the final's amounts updated, in
    * `q`'s transaction, the final and the ticket locked. Earlier revisions are never changed. NotFound unless `no`
    * is ours; Stale; Invalid / BadInput as approve.
    */
@@ -362,22 +382,23 @@ export class OwnBills {
     const { t, raw } = await this.ticketRow(q, ticket_id);
     if (t.version !== version) throw new Stale(t);
     if (t.status !== 'filled') throw new Refused("this bill's ticket is not filled");
+    const was = JSON.parse(first.snapshot) as BillSnapshot;
+    const rule = was.rule ?? SHOP1_RULE;
     const d: Record<string, unknown> = { ...fields };
     for (const k of ['version', 'who', 'status']) delete d[k];
     const depositsSent = Object.hasOwn(d, 'deposits');
     edit(t, d, 'desk', () => nowIso(now), now, { billFix: true });
     // checked as approve does; lines or deposits sent (checked by edit) replace the stored ones
-    const { lines, deposits, amounts } = billable(t, raw, { lines: Object.hasOwn(d, 'lines'), deposits: depositsSent });
+    const { lines, deposits, amounts } = billable(t, raw, rule, { lines: Object.hasOwn(d, 'lines'), deposits: depositsSent });
     t.lines = lines;
     t.deposits = deposits;
     await this.tickets.save(q, t, version, { depositsSent });
-    const was = JSON.parse(first.snapshot) as BillSnapshot;
-    const bill = this.snapshot(t, no, last.revision + 1, { date: was.date, time: was.time }, was.shop, lines, amounts);
+    const bill = this.snapshot(t, no, last.revision + 1, { date: was.date, time: was.time }, was.shop, rule, lines, amounts);
     const at = nowIso(now);
     await q.run(
-      `UPDATE invoice_finals SET parts = $1, labor = $2, supplies = $3, tax = $4, total = $5, version = version + 1
-       WHERE ticket_id = $6 AND source = 'ours'`,
-      [amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total, ticket_id],
+      `UPDATE invoice_finals SET parts = $1, labor = $2, supplies = $3, tax = $4, total = $5, taxable = $6, version = version + 1
+       WHERE ticket_id = $7 AND source = 'ours'`,
+      [amounts.parts, amounts.labor, amounts.supplies, amounts.tax, amounts.total, taxedCents(amounts, rule), ticket_id],
     );
     await this.putRevision(q, bill, at, by);
     return bill;
@@ -419,11 +440,12 @@ export class OwnBills {
     const tickets = await this.tickets.list(q, [ESTIMATE]);
     const raws = await q.rows<{ id: number; data: unknown }>('SELECT id, data FROM tickets WHERE status = $1', [ESTIMATE]);
     const raw = new Map(raws.map((r) => [r.id, r.data]));
+    const { rule } = await this.settings.get(q);
     return tickets.flatMap((t) => {
       if (!raw.has(t.id)) return []; // gone between the two reads
       let total: number | null = null;
       try {
-        total = billable(t, raw.get(t.id), { estimate: true }).amounts.total;
+        total = billable(t, raw.get(t.id), rule, { estimate: true }).amounts.total;
       } catch {
         // no total
       }
@@ -447,9 +469,10 @@ export class OwnBills {
   async estimate(q: Q, id: number): Promise<BillSnapshot> {
     const { t, raw } = await this.ticketRow(q, id, false);
     if (t.status !== ESTIMATE) throw new NotFound(`no estimate ${id}`);
-    const { lines, amounts } = billable(t, raw, { estimate: true });
+    const set = await this.settings.get(q);
+    const { lines, amounts } = billable(t, raw, set.rule, { estimate: true });
     const when = { date: t.created.slice(0, 10), time: t.created.slice(11, 16) };
-    return this.snapshot(t, estimateNo(id), 1, when, this.config.shopInfo, lines, amounts);
+    return this.snapshot(t, estimateNo(id), 1, when, printed(set), set.rule, lines, amounts);
   }
 
   /** Every deleted bill's note, newest first (cents); notes of one second in the order written, the last first. */

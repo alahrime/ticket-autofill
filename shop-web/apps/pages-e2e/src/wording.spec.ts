@@ -1,5 +1,6 @@
 // No page names the old billing program: every string a person can read (the text and labels of web/admin.html
-// and web/tech.html, the strings of their scripts, and the strings and JSX text of apps/admin-app/src) is free of
+// and web/tech.html, the strings of their scripts, the strings and JSX text of apps/admin-app/src, and the server's
+// own sign-in and setup pages, apps/api/src/http/pages.ts) is free of
 // "InvoMax". Identifiers, settings keys, API paths, imports and comments may keep the name: they are skipped, so
 // is a string that is a bare key ('invomax', as in `source === 'invomax'`).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -57,6 +58,9 @@ function offenders(word: RegExp = OLD, skipPrint = false): string[] {
     const p = join(REPO, 'web', page);
     for (const s of pageStrings(readFileSync(p, 'utf8'), page)) if (word.test(s)) found.push(`${page}: ${s.trim().slice(0, 120)}`);
   }
+  // the server's own pages (sign-in, first-run setup): their HTML is in pages.ts's strings
+  const served = join(REPO, 'shop-web', 'apps', 'api', 'src', 'http', 'pages.ts');
+  for (const s of scriptStrings(readFileSync(served, 'utf8'), served)) if (word.test(s)) found.push(`api/src/http/pages.ts: ${s.trim().slice(0, 120)}`);
   const src = join(REPO, 'shop-web', 'apps', 'admin-app', 'src');
   for (const p of sources(src)) {
     if (skipPrint && relative(src, p).split(/[\\/]/)[0] === 'print') continue;
@@ -94,4 +98,11 @@ test('the technician scan catches readable text, and skips keys, selectors and p
     'Mechanics &amp; admins',
     'Mechanic',
   ]); // the option's value="mechanic" is a key, not words
+});
+
+// v2 runs on a server, not on the shop's PC, and an approved ticket is billed here: no "shop PC" and no "Sent to
+// billing" anyone reads (comments and the old tickets' stored status keep the history).
+test('no page says "shop PC" or "Sent to billing" in anything a person reads', () => {
+  expect(offenders(/shop PC/i)).toEqual([]);
+  expect(offenders(/sent to billing/i)).toEqual([]);
 });

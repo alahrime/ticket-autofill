@@ -26,6 +26,10 @@ body{font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:
 a{color:var(--link)}
 header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 -12px;padding:8px 12px;position:sticky;top:0;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:0 2px 12px #0005;z-index:2}
 header b{font-size:18px}
+header .hd{min-width:0}
+/* which shop this is (from /api/me), above who is signed in */
+#shopName{display:block;font-size:14px;font-weight:700;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shopName:empty{display:none}
 h1{font-size:22px;margin:16px 0}
 h2{font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:22px 0 8px;color:var(--muted)}
 h3{font-size:18px;margin:0 0 4px}
@@ -110,7 +114,7 @@ dialog h3,dialog p{overflow-wrap:anywhere}
 dialog p{margin:8px 0}
 [hidden]{display:none!important}
 </style></head><body>
-<header><div><span id="signedin" hidden>Signed in as <b id="me"></b></span> <span id="saved" aria-live="polite"></span> <span id="net" aria-live="polite"></span></div>
+<header><div class="hd"><span id="shopName"></span><span id="signedin" hidden>Signed in as <b id="me"></b></span> <span id="saved" aria-live="polite"></span> <span id="net" aria-live="polite"></span></div>
 <form id="signout" method="post" action="/logout" hidden><button class="light" type="submit">Sign out</button></form></header>
 <div id="msg" role="alert" hidden></div>
 
@@ -310,7 +314,7 @@ function errText(e) {
     if (msgs.length) return msgs.join("\n");
   }
   if (d.error) return cap(d.error);
-  return e && e.status > 0 ? `The shop PC had a problem (${e.status}).` : "Something went wrong.";
+  return e && e.status > 0 ? `The server had a problem (${e.status}).` : "Something went wrong.";
 }
 function clearFieldErrors() {
   for (const id of ["lerr", ...FIELDS.map(f => f[2])]) $(id).textContent = "";
@@ -364,7 +368,7 @@ async function api(path, body, headers, keepalive) {
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (!r.ok) throw new Http(r.status, data);
-  if (data === null || typeof data !== "object") throw new Http(r.status, {error: "Unexpected reply from the shop PC."});
+  if (data === null || typeof data !== "object") throw new Http(r.status, {error: "Unexpected reply from the server."});
   return {status: r.status, data, etag: tag};
 }
 
@@ -415,7 +419,7 @@ async function whoAmI() {
     const r = await api("/api/me");
     const name = r.data.name, id = r.data.id;
     if (typeof name !== "string" || !name || id == null) {
-      $("startmsg").textContent = "Unexpected reply from the shop PC.";
+      $("startmsg").textContent = "Unexpected reply from the server.";
       $("startmsg").className = "err";
       $("retry").hidden = false;
       return;
@@ -427,6 +431,7 @@ async function whoAmI() {
     }
     me = name;
     uid = String(id);  // drafts are kept per account
+    $("shopName").textContent = r.data.shop && typeof r.data.shop.name === "string" ? r.data.shop.name : "";
   } catch (e) {
     if (e.status === 401) return;
     $("startmsg").textContent = errText(e);
@@ -525,7 +530,7 @@ function card(t, waiting) {
   info.append(top, el("span", "car", vehicle(t)));
   if (t.request) info.append(el("span", "req", t.request));
   if (!waiting && t.back_note) info.append(el("span", "tag", "Sent back"));
-  if (t.status === "approved") info.append(el("span", "tag", "Sent to billing · " + money((t.totals || {}).total)));
+  if (t.status === "approved") info.append(el("span", "tag", "Ready to bill · " + money((t.totals || {}).total)));
   c.append(info);
   if (waiting) {
     const b = btn("Accept", "", () => accept(t, b));

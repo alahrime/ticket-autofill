@@ -65,7 +65,7 @@ export function billRoutes(): Router {
     const to = day(first(url, 'to') ?? '', 'to');
     if (from > to) throw new BadInput('from must be on or before to');
     const deps = depsOf(req);
-    res.json({ shop: deps.config.shopInfo.name, ...(await deps.history.taxReport(q, from, to)) });
+    res.json({ shop: (await deps.settings.shop(q)).name, ...(await deps.history.taxReport(q, from, to)) });
   }));
 
   r.get('/api/invoices/:key', admin, validKey, shopRoute('admin', async ({ q }, req, res) => {

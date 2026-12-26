@@ -177,3 +177,23 @@ test('seedLegacy fills the derived columns as the v1 import did', async () => {
   ]);
   expect(got.imports).toEqual([{ ok: 1, tries: 1, invoices: 2, lines: 2, added: 2, changed: 0, gone: 0 }]);
 });
+
+test('006 adds the catalog position to a table that already has rows (they read as position 0)', async () => {
+  const d = await freshDb();
+  try {
+    const shop = await d.shop();
+    // the database as 005 left it, with a catalog row in it
+    await asOwner(d.ownerUrl, "ALTER TABLE parts_catalog DROP COLUMN position; DELETE FROM schema_migrations WHERE name = '006_parts_catalog_position'");
+    await d.db.withShop(shop, (q) =>
+      q.run("INSERT INTO parts_catalog (shop_id, code, description) VALUES (current_setting('app.shop_id')::int, 'ZQ1', 'MADE-UP PART')"),
+    );
+    expect(await migrate(d.ownerUrl)).toEqual(['006_parts_catalog_position']);
+    expect(await d.db.withShop(shop, (q) => q.rows('SELECT code, position FROM parts_catalog'))).toEqual([{ code: 'ZQ1', position: 0 }]);
+    // and a new row must give its own
+    await expect(
+      d.db.withShop(shop, (q) => q.run("INSERT INTO parts_catalog (shop_id, code) VALUES (current_setting('app.shop_id')::int, 'ZQ2')")),
+    ).rejects.toThrow(/position/);
+  } finally {
+    await d.drop();
+  }
+});

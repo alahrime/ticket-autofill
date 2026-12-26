@@ -15,23 +15,80 @@ export type BillAmounts = {
 export type LaborRow = { desc: string; amount: number; note?: string };
 export type PartRow = { desc: string; qty: number; price: number; total: number; note?: string };
 
-const SUPPLIES_CAP = 2000n;
 const cents = (dollars: number): bigint => dec(dollars.toFixed(2));
 
+/** A shop's tax and supplies rule. Rates are basis points (600 = 6%). Parts are always taxed. */
+export type TaxRule = {
+  taxRateBp: number;
+  taxLabor: boolean;
+  taxSupplies: boolean;
+  /** Supplies charge on parts + labor; 0 = no supplies charge. */
+  suppliesBp: number;
+  /** Most the supplies charge can be; null = no cap. */
+  suppliesCapCents: number | null;
+};
+
+/** The rule v1 had built in: 6% on parts + supplies; supplies 5% of parts + labor, at most 20.00. */
+export const SHOP1_RULE: TaxRule = Object.freeze({
+  taxRateBp: 600,
+  taxLabor: false,
+  taxSupplies: true,
+  suppliesBp: 500,
+  suppliesCapCents: 2000,
+});
+
+/** The storage notice v1 printed on every bill; a snapshot without its own notice prints this. */
+export const V1_NOTICE = 'DAILY STORAGE 24HRS AFTER JOB DONE $135.00. BY SIGNING I WILL NOT DISPUTE THE CHARGES.';
+
+const MAX_BP = 2500;
+const MAX_CAP_CENTS = 100000;
+const isFlag = (v: unknown): boolean => typeof v === 'boolean';
+const isInt = (v: unknown, max: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+const RULE_KEYS: Record<keyof TaxRule, [ok: (v: unknown) => boolean, must: string]> = {
+  taxRateBp: [(v) => isInt(v, MAX_BP), `an integer from 0 to ${MAX_BP}`],
+  taxLabor: [isFlag, 'true or false'],
+  taxSupplies: [isFlag, 'true or false'],
+  suppliesBp: [(v) => isInt(v, MAX_BP), `an integer from 0 to ${MAX_BP}`],
+  suppliesCapCents: [(v) => v === null || isInt(v, MAX_CAP_CENTS), `null or an integer from 0 to ${MAX_CAP_CENTS}`],
+};
+
+/** `x` as a rule, or what is wrong with it (naming the key). */
+export function checkRule(x: unknown): TaxRule | string {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return 'the rule must be an object';
+  const given = x as Record<string, unknown>;
+  const extra = Object.keys(given).find((k) => !Object.hasOwn(RULE_KEYS, k));
+  if (extra !== undefined) return `unknown key ${extra}`;
+  for (const [key, [ok, must]] of Object.entries(RULE_KEYS)) {
+    if (!Object.hasOwn(given, key)) return `${key} is missing`;
+    if (!ok(given[key])) return `${key} must be ${must}`;
+  }
+  return { ...(given as TaxRule) };
+}
+
+/** The part of a bill the rule taxes (cents): parts, plus labor and supplies where the rule says so. */
+export function taxedCents(a: { parts: number; labor: number; supplies: number }, rule: TaxRule): number {
+  return a.parts + (rule.taxLabor ? a.labor : 0) + (rule.taxSupplies ? a.supplies : 0);
+}
+
+/** `bp` basis points of `amount` cents, half-up to the cent. */
+const atRate = (amount: bigint, bp: number): bigint => (amount * BigInt(bp) + 5000n) / 10000n;
+
 /**
- * Supplies = min(20.00, 5% of parts + labor); tax = 6% of parts + supplies; each rounded half-up to the cent.
- * No tax-free option and no discount. Balance = total less deposits.
+ * Supplies = the rule's rate on parts + labor, at most its cap; tax = the rule's rate on what it taxes; each
+ * rounded half-up to the cent. No tax-free ticket and no discount. Balance = total less deposits.
  */
-export function billAmounts(t: Pick<Ticket, 'lines' | 'deposits'>): BillAmounts {
+export function billAmounts(t: Pick<Ticket, 'lines' | 'deposits'>, rule: TaxRule = SHOP1_RULE): BillAmounts {
   const s = totals(t);
   const parts = cents(s.parts);
   const labor = cents(s.labor);
   const deposit = cents(s.deposits);
-  const raw = ((parts + labor) * 5n + 50n) / 100n;
-  const supplies = raw > SUPPLIES_CAP ? SUPPLIES_CAP : raw;
-  const tax = ((parts + supplies) * 6n + 50n) / 100n;
-  const total = parts + labor + supplies + tax;
   const n = (c: bigint): number => Number(c);
+  const raw = atRate(parts + labor, rule.suppliesBp);
+  const cap = rule.suppliesCapCents;
+  const supplies = cap !== null && raw > BigInt(cap) ? BigInt(cap) : raw;
+  const taxed = taxedCents({ parts: n(parts), labor: n(labor), supplies: n(supplies) }, rule);
+  const tax = atRate(BigInt(taxed), rule.taxRateBp);
+  const total = parts + labor + supplies + tax;
   return {
     parts: n(parts),
     labor: n(labor),

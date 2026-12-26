@@ -197,6 +197,20 @@ describe('JobMapping', () => {
     expect(puts()[0]?.body).toMatchObject({ job: 'RBP' });
   });
 
+  it('a failed lookup says the parts list could not be looked up', async () => {
+    const user = userEvent.setup();
+    mockFetch((method, url) => {
+      if (url.split('?')[0] === '/api/catalog') return [500, { error: 'boom' }];
+      if (method === 'GET' && url.split('?')[0] === '/api/job-map')
+        return [200, { groups: [PADS], coverage: { lines: 12, mapped_lines: 0, dollars: 1080.5, mapped_dollars: 0 }, page: 1 }];
+      return undefined;
+    });
+    renderWithClient(<JobMapping />);
+    const c = await card(/LABOR — FRONT PADS/);
+    await user.click(within(c).getByRole('button', { name: 'Change' }));
+    expect(await within(c).findByRole('alert')).toHaveTextContent('Could not look up the parts list.');
+  });
+
   it('shows the server refusal and keeps the form open', async () => {
     const user = userEvent.setup();
     putAnswer = [400, { error: 'too many rules' }];

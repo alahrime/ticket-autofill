@@ -5,7 +5,7 @@ import { Invalid, Refused, Stale } from '@shop/domain';
 import { Locked, LoginFailed } from './accounts';
 import type { Config } from './config';
 import { contract } from './http/contract';
-import { AlreadyBilled, BadInput, Gone, NotConfirmed, NotFound } from './errors';
+import { AlreadyBilled, BadInput, Conflict, Gone, NotConfirmed, NotFound, TooBig } from './errors';
 import type { Deps } from './http/deps';
 import { className, requestLog, writeLog } from './http/log';
 import { refuseCrossSite, refuseHugeBody, securityHeaders, sessionOf } from './http/security';
@@ -15,6 +15,7 @@ import { billRoutes } from './routes/bills';
 import { catalogRoutes } from './routes/catalog';
 import { ownBillRoutes } from './routes/ownbills';
 import { jobMapRoutes } from './routes/jobmap';
+import { settingsRoutes } from './routes/settings';
 import { suggestRoutes } from './routes/suggest';
 import { ticketRoutes } from './routes/tickets';
 import { userRoutes } from './routes/users';
@@ -28,12 +29,14 @@ function mapError(e: unknown): Mapped | null {
   if (e instanceof Gone) return 'drop';
   if (e instanceof Invalid) return { status: 400, body: { error: e.message, errors: e.errors } };
   if (e instanceof BadInput) return { status: 400, body: { error: e.message } };
+  if (e instanceof TooBig) return { status: 413, body: { error: e.message } };
   if (e instanceof LoginFailed) return { status: 401, body: { error: e.message } };
   if (e instanceof Locked)
     return { status: 429, body: { error: e.message }, headers: { 'Retry-After': String(e.retryAfter) } };
   if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
   if (e instanceof NotConfirmed) return { status: 428, body: { error: e.message } };
   if (e instanceof AlreadyBilled) return { status: 409, body: { error: e.message, invoice_no: e.invoice_no } };
+  if (e instanceof Conflict) return { status: 409, body: { ...e.body, error: e.message } };
   if (e instanceof Stale || e instanceof Refused) return { status: 409, body: { error: e.message } };
   // body-parser / Express client errors (http-errors: a 4xx status and a type): Python's 400s, never their text
   if (e && typeof e === 'object') {
@@ -93,6 +96,7 @@ export function createApp(deps: Deps): Express {
   app.use(ownBillRoutes());
   app.use(jobMapRoutes());
   app.use(suggestRoutes());
+  app.use(settingsRoutes());
   app.use(appRoutes());
   app.use(async (req, res) => {
     // as shop.py: an /api/ GET or any POST needs a session first; then nothing here is 404

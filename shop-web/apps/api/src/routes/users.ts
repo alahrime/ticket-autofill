@@ -21,8 +21,8 @@ export function userRoutes(): Router {
   r.get(
     '/api/mechanics',
     shopRoute('admin', async ({ q }, req, res) => {
-      const { accounts, config } = depsOf(req);
-      res.json({ mechanics: await technicianChoices(q, accounts, config.technicianNames) }); // accounts, then names-only technicians
+      const { accounts, settings } = depsOf(req);
+      res.json({ mechanics: await technicianChoices(q, accounts, settings) }); // accounts, then names-only technicians
     }),
   );
   r.get(

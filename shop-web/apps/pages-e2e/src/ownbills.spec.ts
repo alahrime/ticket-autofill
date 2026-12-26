@@ -3,7 +3,7 @@
 // shop (made-up shop details, made-up old InvoMax bills 9000001-9000005 in its legacy_invoices) on a spare port and
 // temp root, beside the shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { Db } from '@shop/pg';
 import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
-import { MAIN, REPO } from './global-setup';
+import { V1_NOTICE } from '@shop/domain';
+import { MAIN, REPO, setupShop } from './global-setup';
 import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
@@ -67,7 +68,7 @@ async function startOwnShop(): Promise<void> {
   if (!app || !existsSync(join(app, 'index.html'))) throw new Error('the built admin app is missing (global-setup)');
   cpSync(app, join(root, 'shop-web', 'apps', 'admin-app', 'dist'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
-  for (const f of ['parts.csv', 'vehicles.json']) cpSync(join(REPO, f), join(root, f));
+  cpSync(join(REPO, 'vehicles.json'), join(root, 'vehicles.json'));
   const nos = ['9000001', '9000002', '9000003', '9000004', '9000005'];
   const old = nos.map((no) => ({
     no, date: day(-1), name: 'JOHN DOE', phone: '(555)010-0000', plate: 'TST0001', vehicle: '', parts: 1000, labor: 1000, total: 2000,
@@ -75,8 +76,8 @@ async function startOwnShop(): Promise<void> {
   }));
   // the old bills, in the shop's legacy_invoices: own bills number above them; Bill history and job mapping read them
   await seedShopLegacy(SHOPS.ownBills, old);
-  writeFileSync(join(root, 'shop-settings.json'), JSON.stringify({ shop: SHOP }));
   const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
+  setupShop(SHOPS.ownBills, { shop: SHOP, billNotice: V1_NOTICE }, env);
   const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
   if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -770,7 +771,7 @@ test.describe('own billing on', () => {
   });
 });
 
-test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
+test('a v1 ticket billed in the old system has no Delete bill (nor Reprint or Fix bill)', async ({ page }) => {
   const request = page.context().request;
   await signIn(request, 'admin', ADMIN);
   const made = await createTicket(request, { ...car(), mechanic: 'Al Fixit', lines: [{ desc: 'TEST PART XKS', qty: 1, price: 10, labor: 5 }] });
@@ -780,7 +781,7 @@ test('a v1 ticket filled on the shop PC has no Delete bill (nor Reprint or Fix b
   await expect(page.locator('#title')).toHaveText(`Ticket #${t.id}`);
   await moveTicket(request, t, 'filled'); // marked filled, as v1 did once billed on the shop PC: the page's poll shows it
   await expect(page.locator('#viewTicket .status')).toHaveText('filled', { timeout: 20_000 });
-  await expect(page.locator('#viewTicket')).toContainText('Billed on the shop PC.');
+  await expect(page.locator('#viewTicket')).toContainText('Billed in the old system.');
   for (const name of ['Delete bill', 'Reprint', 'Fix bill']) await expect(page.getByRole('button', { name })).toHaveCount(0);
 });
 

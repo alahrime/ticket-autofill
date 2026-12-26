@@ -27,6 +27,10 @@ const ROWS: Record<string, string> = {
     VALUES ($1, '9000001', 1, 'BRK', 'BRAKE PADS', 'part', 1, 100, 100, '', '', '', '')`,
   legacy_imports: `INSERT INTO legacy_imports (shop_id, started, finished, ok, tries, invoices, lines, added, changed, gone)
     VALUES ($1, '${NOW}', '${NOW}', 1, 1, 0, 0, 0, 0, 0)`,
+  shop_settings: `INSERT INTO shop_settings (shop_id, name, updated) VALUES ($1, 'MADE-UP MOTORS', '${NOW}')`,
+  shop_logos: `INSERT INTO shop_logos (shop_id, type, bytes, updated) VALUES ($1, 'image/png', '\\x89504e47'::bytea, '${NOW}')`,
+  parts_catalog: `INSERT INTO parts_catalog (shop_id, code, description, aliases, sided, part_price, labor_price, position)
+    VALUES ($1, 'BRK', 'BRAKE PADS', '', true, 4999, 8000, 0)`,
   sessions: `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('tok-' || $1::text, $1::int, 1, 'admin', 4e9, 0)`,
 };
 
@@ -141,7 +145,7 @@ test("sessions: a shop never sees, deletes or writes another shop's; with no sho
   expect(await t.db.withShop(a, (q) => find(q, `a-${a}`))).toEqual([{ shop_id: a }]);
 });
 
-/** The app role's privileges as migrations 001-004 grant them: nothing more, nothing less. */
+/** The app role's privileges as migrations 001-005 grant them: nothing more, nothing less. */
 const PLANNED = [
   ...SHOP_TABLES.flatMap((table) => ['DELETE', 'INSERT', 'SELECT', 'UPDATE'].map((p) => `${table} ${p}`)),
   'schema_migrations SELECT',

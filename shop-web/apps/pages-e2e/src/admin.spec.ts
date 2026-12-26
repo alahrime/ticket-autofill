@@ -180,7 +180,7 @@ test('Deleted list on a server without deleting: Not available on this server.',
   await expect(page.locator('#delList')).not.toContainText('No deleted tickets.');
 });
 
-test('a names-only technician from shop-settings.json is on the Technician list and saves on a ticket', async ({ page }) => {
+test('a names-only technician from the shop settings is on the Technician list and saves on a ticket', async ({ page }) => {
   const t = await deskWithTicket(page, false);
   const sel = page.getByLabel('Technician', { exact: true });
   const options = await sel.locator('option').allTextContents();
