@@ -148,19 +148,22 @@ test('append-only tables: no UPDATE or DELETE grant or policy, and a row with no
   }
 });
 
-test("sessions: a shop never sees, deletes or writes another shop's; with no shop set a token is found and deleted, never written", async () => {
+test("sessions: a shop never sees, deletes or writes another shop's; with no shop set a token is found and deleted, never added or changed", async () => {
   const a = await t.shop();
   const b = await t.shop();
   const ins = 'INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, $3, 4e9, 0)';
   await t.db.withShop(a, (q) => q.run(ins, [`a-${a}`, a, 'admin']));
   await t.db.withShop(b, (q) => q.run(ins, [`b-${b}`, b, 'admin']));
   const find = (q: Q, tok: string) => q.rows('SELECT shop_id FROM sessions WHERE token_hash = $1', [tok]);
-  // in A's transaction: B's row is invisible, and can't be deleted, written over or added to
+  const touch = (q: Q, tok: string) => q.run('UPDATE sessions SET last_seen = 1 WHERE token_hash = $1', [tok]);
+  // in A's transaction: B's row is invisible, and can't be deleted, updated or added to
   await t.db.withShop(a, async (q) => {
     expect(await find(q, `b-${b}`)).toEqual([]);
     expect(await find(q, `a-${a}`)).toEqual([{ shop_id: a }]);
     expect(await q.run('DELETE FROM sessions WHERE token_hash = $1', [`b-${b}`])).toBe(0);
     expect(await q.run(`DELETE FROM sessions WHERE shop_id = $1`, [b])).toBe(0);
+    expect(await touch(q, `b-${b}`)).toBe(0);
+    expect(await touch(q, `a-${a}`)).toBe(1); // its own
   });
   await expect(t.db.withShop(a, (q) => q.run(ins, [`x-${b}`, b, 'admin']))).rejects.toThrow(/row-level security/);
   // with no shop set: the token lookup finds either shop's row (that's how a request finds its shop)
@@ -169,6 +172,9 @@ test("sessions: a shop never sees, deletes or writes another shop's; with no sho
     expect(await find(q, `b-${b}`)).toEqual([{ shop_id: b }]);
   });
   await expect(t.db.platform((q) => q.run(ins, [`p-${a}`, a, 'admin']))).rejects.toThrow(/row-level security/);
+  expect(await t.db.platform((q) => touch(q, `b-${b}`))).toBe(0);
+  expect(await t.db.withPerson(1, 'al@example.test', (q) => touch(q, `b-${b}`))).toBe(0);
+  expect(await t.db.withShop(b, (q) => q.rows('SELECT last_seen FROM sessions'))).toEqual([{ last_seen: null }]); // nothing changed it
   expect(await t.db.platform((q) => q.run('DELETE FROM sessions WHERE token_hash = $1', [`b-${b}`]))).toBe(1); // logout
   expect(await t.db.withShop(b, (q) => find(q, `b-${b}`))).toEqual([]);
   expect(await t.db.withShop(a, (q) => find(q, `a-${a}`))).toEqual([{ shop_id: a }]);
