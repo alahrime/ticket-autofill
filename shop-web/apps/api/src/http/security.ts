@@ -14,6 +14,8 @@ import { beforeHeaders } from './hooks';
 export const csp = (signInAt: string): string =>
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
   `connect-src 'self'; form-action 'self' ${signInAt}; frame-ancestors 'none'; base-uri 'none'`;
+/** The brand files (logo, icons, manifest): public, the same for everyone; not named by hash, so kept an hour only. */
+export const BRAND_CACHE = 'public, max-age=3600';
 export const MAX_BODY = 1024 * 1024;
 const TOO_BIG = 'Request too big.';
 

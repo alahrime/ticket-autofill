@@ -1,6 +1,6 @@
 // Ports the HTTP-core cases of tests/test_shop.py: one server per port, bad requests, a stalled body,
 // security headers, 500s that say nothing, cross-site posts, the client address and the request log.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import express from 'express';
@@ -13,9 +13,16 @@ import { crashExit, poolGuard, processGuard } from '../src/http/log';
 import { clientIp, jsonBody } from '../src/http/security';
 import { listen, startServer } from '../src/server';
 import { CAR, makeServer, send, type TestServer } from './helpers';
-import { tempDir } from './tmp';
+import { REPO_ROOT, tempDir } from './tmp';
 
 jest.setTimeout(30_000);
+
+/** An empty SHOP_ROOT but for the sign-in screen's file, so GET / answers. */
+function shopRoot(): { dir: string; done: () => void } {
+  const t = tempDir();
+  cpSync(join(REPO_ROOT, 'web', 'home.html'), join(t.dir, 'web', 'home.html'), { recursive: true });
+  return t;
+}
 
 /** Raw bytes on a socket; resolves with what came back once the server ends the connection. */
 function raw(base: string, head: string, timeoutMs = 10_000): Promise<string> {
@@ -35,7 +42,7 @@ function raw(base: string, head: string, timeoutMs = 10_000): Promise<string> {
 
 describe('one server per port', () => {
   it('a second copy fails with EADDRINUSE', async () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     const t = await freshDb();
     try {
       await t.shop('shop-1');
@@ -55,7 +62,7 @@ describe('one server per port', () => {
   });
 
   it("warns once at start about v1's settings files in SHOP_ROOT, which are no longer read, and still serves", async () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     const t = await freshDb();
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -81,7 +88,7 @@ describe('one server per port', () => {
   });
 
   it('listens with the 20 s stall limits by default', async () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
     const server = await listen(express(), config);
     try {
@@ -94,7 +101,7 @@ describe('one server per port', () => {
   });
 
   it('a server error after listening is logged, and the server keeps serving', async () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0' });
     const server = await listen(express().get('/', (_q, r) => void r.send('hi')), config, { log: config.log });
     try {
@@ -112,7 +119,7 @@ describe('one server per port', () => {
   });
 
   it('the process guard logs the class name only and throws nothing', () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     try {
       const log = join(dir, 'shop.log');
       const guard = processGuard(log);
@@ -128,7 +135,7 @@ describe('one server per port', () => {
   });
 
   it("a dropped database connection is logged with its class and code only, never its message", () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     try {
       const log = join(dir, 'shop.log');
       const guard = poolGuard(log);
@@ -148,7 +155,7 @@ describe('one server per port', () => {
   });
 
   it('an uncaught error is logged (class name only) before the process exits 1 (R13)', () => {
-    const { dir, done } = tempDir();
+    const { dir, done } = shopRoot();
     try {
       const log = join(dir, 'shop.log');
       const codes: number[] = [];

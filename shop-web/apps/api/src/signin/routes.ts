@@ -28,7 +28,7 @@ async function refuse(req: Request, res: Response, reason: Reason, personId?: nu
     audit.write(q, { actor: personId ? `person#${personId}` : 'unknown', action: 'signin.refused', ip: clientIp(req), detail: { reason } }),
   );
   const line = reason === 'no-access' ? NO_ACCESS : reason === 'rate' ? TOO_MANY : REFUSED;
-  sendHtml(res, STATUS[reason], signInPage(true, line), { 'Set-Cookie': pendingCookie(null, 0, config.appOrigin) });
+  sendHtml(res, STATUS[reason], await signInPage(config.web, true, line), { 'Set-Cookie': pendingCookie(null, 0, config.appOrigin) });
 }
 
 /** True (and the 429 page sent) when this client has gone past the limit for `route`; its first refusal is on record. */
@@ -38,7 +38,7 @@ async function limited(req: Request, res: Response, route: 'start' | 'callback')
   if (n <= SIGNIN_LIMIT) return false;
   res.setHeader('Retry-After', String(Math.ceil(SIGNIN_WINDOW - (now() % SIGNIN_WINDOW))));
   if (n === SIGNIN_LIMIT + 1) await refuse(req, res, 'rate');
-  else sendHtml(res, 429, signInPage(true, TOO_MANY));
+  else sendHtml(res, 429, await signInPage(depsOf(req).config.web, true, TOO_MANY));
   return true;
 }
 
@@ -90,21 +90,22 @@ async function shopsOf(req: Request, personId: number, email: string | null): Pr
   return mine.filter((m) => m.active && (m.role === 'admin' || config.techSignIn)).map((m) => ({ id: m.shopId, name: m.shopName }));
 }
 
-const notSetUp = (res: Response): void => sendHtml(res, 503, signInPage(false));
+const notSetUp = async (req: Request, res: Response): Promise<void> =>
+  sendHtml(res, 503, await signInPage(depsOf(req).config.web, false));
 
 export function signInRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
 
   r.get('/auth/google/start', async (req, res) => {
     const { google, pg, now, config } = depsOf(req);
-    if (!google) return notSetUp(res);
+    if (!google) return notSetUp(req, res);
     if (await limited(req, res, 'start')) return;
     let flow: Awaited<ReturnType<typeof google.start>>;
     try {
       flow = await google.start();
     } catch (e) {
       logLine(config.log, `error google ${className(e)}`); // Google's metadata unreachable: try again later
-      return sendHtml(res, 502, signInPage(true, REFUSED));
+      return sendHtml(res, 502, await signInPage(config.web, true, REFUSED));
     }
     const { url, pending } = flow;
     await pg.platform(async (q) => {
@@ -121,7 +122,7 @@ export function signInRoutes(): Router {
 
   r.get('/auth/google/callback', async (req, res) => {
     const { google, pg, people, invites, config, now } = depsOf(req);
-    if (!google) return notSetUp(res);
+    if (!google) return notSetUp(req, res);
     if (await limited(req, res, 'callback')) return;
     const state = typeof req.query['state'] === 'string' ? req.query['state'] : null;
     // the state Google sent back must be this browser's, and still waiting

@@ -1,13 +1,14 @@
 // The React admin app (shop-web/apps/admin-app, built into config.app): its pages /bills, /jobs and the bill
 // print page /bills/<no>/print for a signed-in admin, and its built files under /app/assets/. Nothing outside
-// config.app/assets is ever served, folders are never listed, and an unknown file type is 404.
+// config.app/assets is ever served, folders are never listed, and an unknown file type is 404. Also the public files
+// of web/: /privacy, the logo and icons under /brand/ and /manifest.webmanifest.
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { type Request, type RequestHandler, type Response, Router } from 'express';
 import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
 import { page, redirect, sendHtml } from '../http/pages';
-import { sessionOf } from '../http/security';
+import { BRAND_CACHE, sessionOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import { ENROL_PAGE } from '../signin/passkey-routes';
 
@@ -85,6 +86,35 @@ const asset: RequestHandler = async (req: Request, res: Response) => {
   res.status(200).set({ 'Content-Type': type, 'Cache-Control': cache }).send(body);
 };
 
+const BRAND = '/brand/';
+/** All /brand/ serves: the logo and icons (web/brand/ also holds its README). */
+const BRAND_TYPES: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+/** A file of web/brand/ to anyone, or 404. */
+async function brandFile(req: Request, res: Response, name: string, type: string): Promise<void> {
+  const file = assetPath(join(depsOf(req).config.web, 'brand'), name);
+  if (!file) return notFound(res);
+  let body: Buffer;
+  try {
+    body = await readFile(file);
+  } catch {
+    return notFound(res);
+  }
+  res.status(200).set({ 'Content-Type': type, 'Cache-Control': BRAND_CACHE }).send(body);
+}
+
+const brand: RequestHandler = async (req, res) => {
+  const name = req.path.slice(BRAND.length);
+  const type = BRAND_TYPES[extname(name)];
+  if (!type) return notFound(res);
+  await brandFile(req, res, name, type);
+};
+
+/** The public privacy policy (web/privacy.html, read fresh). */
+const privacy: RequestHandler = async (req, res) => {
+  sendHtml(res, 200, await readFile(join(depsOf(req).config.web, 'privacy.html')));
+};
+
 /**
  * /bills, /jobs, /bills/<no>/print and the rest: the app's index.html, read fresh, to an admin (one with no passkey
  * yet: only /passkey, the others send them there); anyone else goes to /admin (its sign-in).
@@ -126,6 +156,9 @@ const adminOnly: RequestHandler = async (req, res, next) => {
 export function appRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
   r.get('/shop-logo', adminOnly, shopLogo);
+  r.get('/privacy', privacy);
+  r.get('/manifest.webmanifest', (req, res) => brandFile(req, res, 'manifest.webmanifest', 'application/manifest+json; charset=utf-8'));
+  r.get(/^\/brand\/./, brand);
   for (const p of APP_PAGES) r.get(p, appPage);
   r.get(/^\/app\/assets\/./, asset);
   return r;

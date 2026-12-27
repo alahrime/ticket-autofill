@@ -22,7 +22,10 @@ async function signedIn(req: Request, res: Response): Promise<SignedIn | null> {
 }
 
 /** The sign-in screen ("Continue with Google" once Google's values are set). */
-const signInScreen = (req: Request, res: Response): void => sendHtml(res, 200, signInPage(depsOf(req).google !== null));
+const signInScreen = async (req: Request, res: Response): Promise<void> => {
+  const { config, google } = depsOf(req);
+  sendHtml(res, 200, await signInPage(config.web, google !== null));
+};
 
 export function authRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
@@ -30,7 +33,7 @@ export function authRoutes(): Router {
   r.get('/', async (req, res) => {
     const u = (await signedIn(req, res))?.user;
     if (u) return redirect(res, 302, HOME[u.role]);
-    signInScreen(req, res);
+    await signInScreen(req, res);
   });
   r.get('/signin', (_req, res) => redirect(res, 302, '/'));
   r.get('/desk', (_req, res) => redirect(res, 302, '/admin'));
@@ -44,7 +47,7 @@ export function authRoutes(): Router {
         if (role === 'admin' && !found.enrolled) return redirect(res, 302, ENROL_PAGE); // a passkey first
         return sendHtml(res, 200, await webPage(depsOf(req).config.web, file));
       }
-      signInScreen(req, res);
+      await signInScreen(req, res);
     });
   }
   r.get(
