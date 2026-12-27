@@ -15,7 +15,8 @@ const Svg = ({ d }: { d: string[] }) => (
 export const MENU_LINKS = [
   { href: '/estimates', label: 'Saved estimates' },
   { href: '/settings', label: 'Shop settings' },
-  { href: '/admin#users', label: 'Technicians & admins' },
+  { href: '/people', label: 'People' },
+  { href: '/audit', label: 'Audit log' },
   { href: '/admin#deleted', label: 'Deleted' },
 ] as const;
 

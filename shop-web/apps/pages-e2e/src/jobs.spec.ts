@@ -70,8 +70,8 @@ test('Job mapping: accept 2 proposed groups, coverage goes up, no axe violations
   await expect(removes).toHaveCount(1);
 });
 
-test('signed out, /jobs goes to the admin sign-in', async ({ page }) => {
+test('signed out, /jobs goes to the sign-in screen', async ({ page }) => {
   await page.goto('/jobs');
   await expect(page).toHaveURL(/\/admin$/);
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible();
 });

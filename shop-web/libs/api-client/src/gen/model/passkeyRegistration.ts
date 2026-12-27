@@ -5,11 +5,9 @@
  * The JSON API behind web/admin.html (the desk) and web/tech.html (the mechanics' phones).
  * OpenAPI spec version: 1.0.0
  */
+import type { WebAuthnJSON } from './webAuthnJSON.js';
 
-/**
- * Either or both.
- */
-export interface UserChange {
-  secret?: string;
-  active?: boolean;
+export interface PasskeyRegistration {
+  response: WebAuthnJSON;
+  label?: string;
 }

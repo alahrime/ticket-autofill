@@ -9,7 +9,7 @@ import { BadInput, Conflict } from '../src/errors';
 import { checkEdit } from '../src/settings/check';
 import { DEFAULT_SETTINGS, type SettingsEdit, SettingsStore } from '../src/settings/store';
 import type { Q } from '@shop/pg';
-import { CAR, makeServer, type Reply, send, type TestServer } from './helpers';
+import { CAR, makeServer, type Reply, send, signInAs, type TestServer } from './helpers';
 import { tempDir } from './tmp';
 
 jest.setTimeout(60_000);
@@ -297,11 +297,11 @@ describe('shop-setup', () => {
   });
   afterEach(() => folder.done());
 
-  const io = { out: (x: string) => void out.push(x), err: (x: string) => void err.push(x), prompt: () => Promise.reject(new Error('no prompts')) };
+  const io = { out: (x: string) => void out.push(x), err: (x: string) => void err.push(x) };
   const file = (v: unknown): void =>
     writeFileSync(join(folder.dir, 'shop-settings.json'), typeof v === 'string' ? v : JSON.stringify(v));
   const run = (args: string[] = ['--shop', 'shop-1', folder.dir]): Promise<number> =>
-    runShopSetupCommand(['shop-setup', ...args], io, { databaseUrl: s.pgDb.url, shopSlug: 'shop-1' });
+    runShopSetupCommand(['shop-setup', ...args], io, { databaseUrl: s.pgDb.url });
   const now = (): Promise<J> => inShop((q) => settings.get(q));
   const TAX = { taxRatePercent: 6, taxLabor: false, taxSupplies: true, suppliesPercent: 5, suppliesCapDollars: 20 };
 
@@ -544,8 +544,7 @@ describe('the settings routes', () => {
   });
 
   it('two admins saving at once', async () => {
-    await inShop((q) => s.accounts.add(q, 'Second Admin', 'admin', 'made-up-pass-9'));
-    const a2 = await s.signIn('admin', 'Second Admin', 'made-up-pass-9');
+    const a2 = await signInAs(s, 'shop-1', 'admin', 'Second Admin');
     expect((await put(a, { ...EDIT, version: 0 })).status).toBe(200);
     const [r1, r2] = await Promise.all([put(a, { ...EDIT, name: 'FIRST SAVE', version: 1 }), put(a2, { ...EDIT, name: 'SECOND SAVE', version: 1 })]);
     expect([r1.status, r2.status].sort()).toEqual([200, 409]);
@@ -588,9 +587,8 @@ describe('the settings routes', () => {
     expect((await req(a, 'DELETE', '/api/settings/logo')).status).toBe(204);
     expect((await s.call('/shop-logo', undefined, a)).status).toBe(404);
     // shop B uploads one: shop A's /shop-logo stays 404
-    const shopB = await s.pgDb.shop('shop-b');
-    await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Other Admin', 'admin', 'made-up-pass-8'));
-    const b = `sid=${await s.accounts.login(shopB, 'Other Admin', 'made-up-pass-8', 'admin', '127.0.0.1')}`;
+    await s.pgDb.shop('shop-b');
+    const b = await signInAs(s, 'shop-b', 'admin', 'Other Admin');
     expect((await logo(b, PNG, 'image/png')).status).toBe(204);
     expect((await s.call('/shop-logo', undefined, b)).status).toBe(200);
     expect((await s.call('/shop-logo', undefined, a)).status).toBe(404);

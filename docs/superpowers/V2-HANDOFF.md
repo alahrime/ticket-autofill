@@ -1,6 +1,50 @@
-# Myopic v2: handoff after phase 3 (per-shop settings, catalog, tax rule, shop-aware pages)
+# Myopic v2: handoff after phase 4 (Google sign-in, invites, passkeys, audit log, the installable app)
 
-Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forward (below). Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plans: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md`, `plans/2026-12-10-v2-phase2-postgres-shops-rls.md` and `plans/2026-12-24-v2-phase3-shop-settings.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 4 (sign-in: Google sign-in, invites and memberships, passkeys, rate limits in the database, the audit log).
+Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forward (below). Spec: `specs/2026-12-09-hosted-multi-shop-design.md`; plans: `plans/2026-12-09-v2-phase1-strip-to-cloud-core.md`, `plans/2026-12-10-v2-phase2-postgres-shops-rls.md`, `plans/2026-12-24-v2-phase3-shop-settings.md` and `plans/2026-12-26-v2-phase4-google-sign-in.md`. `HANDOFF.md` next to this file is v1's and is unchanged. Next is phase 5 (hosting). The owner's Google setup is `../runbooks/google-sign-in.md`.
+
+## What phase 4 changed, by commit
+
+1. **3c247ef, df3530d and 5692350, the sign-in schema.** Migration `007_sign_in`: `people` (one row per Google `sub`, shared by every shop), `memberships`, `invites` and `passkeys` (walled), `audit_log` (the app role may only insert and read), `signins` (pending sign-ins) and `rate_limits`; `sessions` gains `person_id`, `confirmed_at`, `last_seen` and the passkey challenge. `Db.withPerson(personId, email, fn)` lets a person's own memberships and invites be read before a shop is chosen (read only). The stores are in `apps/api/src/people/`.
+2. **c1ee741 and e67b035, Continue with Google.** `apps/api/src/signin/` (`openid-client`: code flow with PKCE, `state` and `nonce`, the ID token's signature checked). Joining is by invite only (7 days); the person is then known by `sub`. Someone in several shops picks one. `invite --shop <slug> <email> [--role admin|technician]` replaces `admin`. Migration `008_passwords_gone` drops `users` and empties `sessions`. Sign-in start and return are limited to 20 per 5 minutes per client address, counted in Postgres. The fake Google and a software passkey are in `@shop/oidc-testing`.
+3. **019c966, admin passkeys** (`@simplewebauthn`). An admin with no passkey reaches only `/passkey`, `/api/me` and sign-out (403 `enrol`). People changes, shop settings and logo, the parts list, bill fix and delete, and reading the audit log need a confirmation in the last 15 minutes (401 `confirm`; the pages ask and send the request again). A second passkey needs a confirmation too.
+4. **68e0250, People and the Audit log.** `/people` (invite, withdraw, role, remove, passkey reset; the last three end that person's sessions; a shop keeps one active admin) and `/audit`. Every change writes its entry in its own transaction, with ids, numbers and field names only.
+5. **The next commit, the installable app and the public pages.** `web/brand/` (a **placeholder** logo, its icons and the manifest; see its README), `web/home.html` (the sign-in screen), `web/privacy.html` (a draft for a lawyer, with `<company name>`, `<domain>`, `<hosting provider>` and `<privacy contact email>` for the owner to fill in) and the runbook. `/privacy`, `/brand/*` and `/manifest.webmanifest` are public; the last two are cached for an hour. A server's `SHOP_ROOT/web` must now hold `home.html`, `privacy.html` and `brand/`.
+6. **The final-review fixes (the last commit).**
+   - A Google sign-in with no invite and no membership keeps nothing: the callback looks the person up by `sub` first, and someone unknown with no live invite (`Invites.anyLive`, through `withPerson(null, email)`) is refused (`signin.refused`, actor `unknown`) with no `people` row. Someone already a person (removed, say) is refused as before, by `person#<id>`.
+   - Removing a member deletes their passkeys too (`member.remove`'s detail is `{ passkeys: <count> }`), so someone invited back enrols again.
+   - The privacy draft says a refused sign-in is noted with its internet address and no shop, and that nothing else is kept about someone no shop has invited. `/privacy` without `web/privacy.html` is a placeholder page, not a 500.
+   - `OwnBills.confirmFirst` takes a per-shop advisory lock first, so of two confirms at once the second is always `Refused` (409), never `BadInput` (the `ownbills.spec` flake).
+   - `package-lock.json` has its `libc` entries back, and records `@simplewebauthn/server` under `apps/api` (written with npm 11).
+
+**Deliberate changes from v1 in phase 4:**
+
+- Passwords, PINs, setup codes, `setup_code.txt`, the lockouts, `/login/admin`, `/login/tech`, `/setup` and the `admin` command are gone. Sign-in is Google's, by invite only.
+- Technicians don't sign in in v2.0 (`MYOPIC_TECH_SIGNIN` is `off` by default: `/tech` and the technician-only routes answer 404). They are names on tickets. With it `on` they sign in with Google and are never asked for a passkey.
+- `MYOPIC_SHOP` is gone: one server serves every shop, and a session's shop comes from the person's membership.
+- Admin sessions end after 12 hours or 2 hours unused; technicians' after 30 days unused.
+
+## What phase 5 (hosting) and phase 6 (owner console) must know
+
+- **Client address:** the sign-in limit and the audit log take `CF-Connecting-IP` only from a loopback peer (v1's cloudflared rule), IPv6 counted by /64. Phase 5 must set this for its host's proxy (`clientIp`, `apps/api/src/http/security.ts`), or every visitor shares the proxy's one limit and the log records the proxy.
+- **`APP_ORIGIN` must be a host name** (browsers refuse passkeys on an IP address). The server does not check this at start yet. Locally use `http://localhost:<port>`.
+- **Audit times are shown as stored,** in the server's local time: a host in UTC shows UTC. Phase 5 adds a per-shop time zone.
+- **The audit actor is stored as `person#<id>`** (the CLI's is `cli`) and shown by the person's current name. A refused sign-in has no shop, so no app query can read it; the owner console's role will need to.
+- **Node 26 or later** (`engines`): `openid-client` and `jose` are ES modules only, loaded through `require(esm)`.
+- **The privacy draft promises things phases 5 and 6 must make true** (or the draft changes): encryption at rest and in transit, backups at a second provider that age out within 12 months, deletion of a closed shop's records after 30 days, and access by Myopic's staff only when needed. It says audit entries are kept at least 2 years; nothing deletes older ones yet (the app role can't). There is no tool to erase a person's row on request.
+- **The only admin who loses their passkey** can't be reset by anyone until the owner console: the runbook's way is to invite a second admin with the CLI, who resets it. The console's own sign-in (platform-owner list, a passkey every time) is phase 6.
+- **The privacy page's real values** (`<company name>`, `<domain>`, `<hosting provider>`, `<privacy contact email>`) must not be committed: the repo holds no real domain or email. How `web/` is deployed with the real values (a copy filled in at deploy, or a file kept with the host's secrets) is phase 5's hosting decision; the runbook says the values go in the deployed copy.
+- **Before `MYOPIC_TECH_SIGNIN=on` (the technician step):** `mine()` (`apps/api/src/view.ts`) matches a technician's tickets by name (`t.mechanic === s.name`), and a signed-in person's name now comes from Google and is updated at each sign-in. A technician who renames their Google account would lose their tickets. Key tickets by membership id first.
+- **Data exports** (spec §5: audited, and sensitive) don't exist yet; phase 6 adds both with the export.
+
+## Left open from phase 4's reviews (minor)
+
+- `Invites.accept` is not one transaction across shops, and a unique violation in `join` would be a 500. `withPerson` trusts its caller to pass a normalised email. `passkeys.membership_id`, `invites.used_by` and `invited_by` have no foreign keys.
+- `OIDC_ISSUER` is checked by pattern only, and an `http` issuer allows insecure requests. `openapi.yaml`'s security scheme still names the cookie `sid`.
+- A Google account with no name is listed by its email (also as a technician's name). A Technician invite made while technicians' sign-in is off would still be accepted (the CLI and the API refuse to make one).
+- Registration refusals (expired or reused challenge, wrong origin, user not verified) have no tests. A second tab's ceremony replaces the first's challenge.
+- The confirm-passkey and "Are you sure?" dialogs have no focus trap. Removing yourself has no special wording. A logo saved with the same bytes is still audited. `validRequest` is used unevenly on the people routes.
+- Confirming the first invoice number and job-map rules are not audited.
+- The runbook's Google console menu names (**Google Auth Platform**, **Audience**, **Branding**, **Data Access**, **Clients**) were written from Google's documentation and not checked against the live console.
 
 ## What phase 3 changed, by commit
 
@@ -45,11 +89,11 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 - A confirmed first invoice number may be below `firstInvoiceNo`: only the proposal honours the setting. Phase 6 should decide whether confirming checks it too.
 - Wording: "Couldn't reach the server", "Prices changed on another device — check the lines before you bill.", "Billed in the old system.", "Ready to bill" (desk banner and technician tag), "The server had a problem (N).", "Unexpected reply from the server."; the technician-edit note lost "If it's already billed on the shop PC, fix it there too."; the job picker says "Could not look up the parts list."; the first-run setup page says "Type the setup code from setup_code.txt on the server." e2e `wording.spec` checks that no page says "shop PC" or "Sent to billing".
 
-## What phase 4 and phase 6 must know
+## What phase 6 must know (from phase 3)
 
 - **Only the owner sets the rule and the first invoice number.** Today that is `shop-setup`; the owner console (phase 6) should call `SettingsStore.setOwnerFields(q, fields, at)` in the shop's transaction. It takes any subset of `rule`, `firstInvoiceNo` and the admin's fields, and throws `Conflict` if the row changed in between. `PUT /api/settings` refuses `rule`, `firstInvoiceNo` and unknown keys with a 400.
 - **The settings, logo, catalog CSV and Oil Change routes are admin-only.** A technician gets 403. A technician still reads hints (`GET /api/catalog`) and `/api/me`.
-- **`/api/me`'s `shop.slug` and `shop.name`** come from the session's shop. When phase 4 lets one process serve many shops, the pages already take the shop's name from `/api/me` and not from config.
+- **`/api/me`'s `shop.slug` and `shop.name`** come from the session's shop. One process serves every shop (phase 4), and the pages take the shop's name from `/api/me`.
 - **One shop name everywhere:** `SettingsStore.shop(q)` gives `{ slug, name }`, with the settings name trimmed, else `shops.name`. `/api/me` and the tax report's `shop` both use it. The React app refetches `/api/me` after Shop settings saves or reloads after a 409, so its header and tab title follow a rename.
 
 ## Left open from phase 3's reviews (minor)
@@ -103,6 +147,8 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 
 ## The single sign-in shop, until phase 4
 
+*(All three done or replaced in phase 4, above, except that shops are still added by hand: kept as a record.)*
+
 - **The sign-in pages, `/setup` and the `admin` command serve one shop:** `MYOPIC_SHOP` (a slug, default `shop-1`). A session records its shop, and every request after sign-in takes its shop from the session. One server process therefore signs in to one shop. E2E runs several servers on one database, each with its own `MYOPIC_SHOP`.
 - **Sign-in lockouts stay in memory, keyed by name only** (not by shop), as the plan decided. One shop's failed sign-ins can lock the same name at another shop served by the same process, until that process restarts. Phase 4 replaces passwords and PINs with Google sign-in and rate limits in the database.
 - **Shops are added by hand** (`INSERT INTO shops` as the owner; `shop-web/README.md` shows it) until the owner console (phase 6). The setup code (`setup_code.txt`) is one file per server, for its sign-in shop.
@@ -111,12 +157,13 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 
 - *(done in phase 3)* **Settings and the catalog were files, one per server process:** `shop-settings.json`, `parts.csv` and `vehicles.json`. Phase 3 moved the first two into per-shop tables; `vehicles.json` is still one file for every shop.
 - **A new shop table** needs `shop_id` first in its primary and unique keys, `walled(...)` (RLS enabled and forced, grants to the app role) and a place in `SHOP_TABLES`. `apps/api/test/rls.spec.ts` fails until it has a sample row there and its grants are in `PLANNED`, and the isolation suite snapshots every table in `SHOP_TABLES`.
+- **A sensitive route** takes `sensitive()` as its first guard and `SENSITIVE` on its `shopRoute`; every change writes its entry with `ctx.audit` in the same transaction.
 - **A new route** is called by the isolation suite as soon as it is in `openapi.yaml`. A new kind of path parameter fails the suite until `pathValues` in `isolation.spec.ts` gives shop B's values for it; a new query parameter that names a customer or a bill belongs in its `QUERY` list.
 - **Migrations are append-only:** add one to `MIGRATIONS`, never edit a shipped one. Run `migrate` (as the owner) before starting a server on the new code.
 
 ## What phase 7 (loading shop 1) must know
 
-- **Load shop 1's `tickets.db` and `invomax.db` into Postgres** under shop 1's `shop_id`. Ticket ids stay as they are (they are printed and linked). Then set `shop_counters.next_ticket` past the highest ticket id and `next_user` past the highest user id, and `own_bill_counter.next_no` to tickets.db's next number, so nothing is numbered twice.
+- **Load shop 1's `tickets.db` and `invomax.db` into Postgres** under shop 1's `shop_id`. Ticket ids stay as they are (they are printed and linked). Then set `shop_counters.next_ticket` past the highest ticket id, and `own_bill_counter.next_no` to tickets.db's next number, so nothing is numbered twice. There is no `users` table now: each v1 account with a Google email becomes an invite (`Invites.create`), and `shop_counters.next_user` numbers the memberships.
 - **`job_map.id` is assigned by the app (`max + 1` per shop)** while the column is still `GENERATED BY DEFAULT AS IDENTITY`. A load must set every id explicitly (from tickets.db) and must not rely on the column default: the identity sequence is never advanced by the app, so a default id would collide with the app's numbering.
 - **`own_bill_deletions.seq` is `GENERATED ALWAYS`:** insert the deletions in tickets.db's rowid order so `seq` keeps their order.
 - **jsonb can't hold NUL or unpaired surrogates**, which SQLite stored. The loader must find such tickets and decide what to do with them (the API now refuses them with a 400).
@@ -126,14 +173,14 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 
 - Bill history's count and page are two statements in one READ COMMITTED transaction, so a commit between them can make `total` disagree with the rows for that request.
 - The job index cache is unbounded per shop, and two cold requests for one shop both build it.
-- The own-password re-sign-in skips the client lockout. A session made that way (`sessionFor`) doesn't prune expired sessions; logins do.
+- *(done in phase 4: passwords, the lockout and `sessionFor` are gone; every sign-in prunes)* The own-password re-sign-in skips the client lockout. A session made that way (`sessionFor`) doesn't prune expired sessions; logins do.
 - A test database leaks if `makeServer` throws after `freshDb()`; `prepareTemplate` doesn't update an existing `myopic_app` role.
 - An `onCommit` callback that throws leaves the held reply unsent, so the request hangs. Today's only callback can't throw; wrap callbacks in try/catch and log them before phase 3 adds more.
-- The expired-session prune in `login` is unguarded, so a lock or connection error there fails the sign-in. Wrap it in try/catch and log it in phase 4. It still covers all shops in one no-shop transaction.
+- *(done in phase 4: `signInTo` in `signin/routes.ts` catches and logs it; it still covers all shops in one no-shop transaction)* The expired-session prune in `login` is unguarded, so a lock or connection error there fails the sign-in. Wrap it in try/catch and log it in phase 4. It still covers all shops in one no-shop transaction.
 - `isolation.spec`'s bare 4-digit cent markers could flag a 4-digit run in shop A's replies as a leak. Tighten them if that ever happens.
 - `rls.spec` checks table grants but not schema-level `CREATE` for the app role or PUBLIC. Add that check when hosting is hardened (phase 5).
 - Parallel test runs against one Postgres server drop each other's `myopic_template`; a per-run template name would fix it.
-- The ticket create-token, the job index and sign-in lockouts are per process. Revisit all three before running more than one app instance (phase 5).
+- The ticket create-token, the job index and sign-in lockouts are per process. Revisit all three before running more than one app instance (phase 5). *(Phase 4: the lockouts are gone and the sign-in limit is counted in Postgres. The create-token and the job index are still per process.)*
 - `OwnBills.estimates()` reads the open estimates twice (`tickets.list`, then raw jsonb). A row billed in between is just skipped; one query could feed both.
 - `day()` refuses years before 1000, while the tax report page allows 1990-2099; the server only blocks absurd years.
 

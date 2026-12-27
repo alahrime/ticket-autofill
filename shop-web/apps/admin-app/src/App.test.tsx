@@ -33,7 +33,8 @@ describe('App', () => {
     expect(links).toEqual([
       ['Saved estimates', '/estimates'],
       ['Shop settings', '/settings'],
-      ['Technicians & admins', '/admin#users'],
+      ['People', '/people'],
+      ['Audit log', '/audit'],
       ['Deleted', '/admin#deleted'],
     ]);
     expect(within(panel).getByRole('button', { name: 'Sign out' }).closest('form')).toHaveAttribute('action', '/logout');
@@ -79,6 +80,20 @@ describe('App', () => {
     expect(document.title).toBe('Shop settings - Shop admin');
     await user.click(screen.getByRole('button', { name: 'Menu' }));
     expect(screen.getByRole('link', { name: 'Shop settings' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('routes /people and /audit to their pages, marked in the menu', async () => {
+    const user = userEvent.setup();
+    mockFetch(() => undefined);
+    for (const [path, title] of [['/people', 'People'], ['/audit', 'Audit log']]) {
+      window.history.replaceState(null, '', path);
+      const { unmount } = renderWithClient(<App />);
+      expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+      expect(document.title).toBe(`${title} - Shop admin`);
+      await user.click(screen.getByRole('button', { name: 'Menu' }));
+      expect(screen.getByRole('link', { name: title })).toHaveAttribute('aria-current', 'page');
+      unmount();
+    }
   });
 
   it('anything else says so', () => {

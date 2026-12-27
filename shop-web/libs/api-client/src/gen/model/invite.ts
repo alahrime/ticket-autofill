@@ -7,10 +7,10 @@
  */
 import type { Role } from './role.js';
 
-export interface NewUser {
-  /** Cut to its first 80 characters, not refused. */
-  name: string;
+export interface Invite {
+  id: number;
+  email: string;
   role: Role;
-  /** Admin: a password, 10 or more characters. Mechanic: a PIN of digits. */
-  secret: string;
+  /** Local time, YYYY-MM-DDTHH:MM:SS. */
+  expires: string;
 }

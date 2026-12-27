@@ -18,6 +18,7 @@ import {
   useRemoveLogo,
   useSaveSettings,
 } from '@shop/api-client';
+import { confirmedFetch } from '../lib/confirm';
 import { errorText, money } from '../lib/format';
 
 /** As the server's limits (settings/check.ts). */
@@ -144,7 +145,7 @@ function Text(props: { label: string; value: string; max: number; onChange(v: st
 
 /** A file sent as it is (PUT, its own Content-Type) -> the reply's JSON (undefined for a 204), else ApiError. */
 async function sendFile(url: string, file: File, type: string): Promise<unknown> {
-  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': type }, body: file, credentials: 'same-origin' });
+  const res = await confirmedFetch(url, { method: 'PUT', headers: { 'Content-Type': type }, body: file, credentials: 'same-origin' });
   const text = res.status === 204 ? '' : await res.text();
   let data: unknown;
   try {

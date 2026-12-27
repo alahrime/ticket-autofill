@@ -16,6 +16,9 @@
       "path": "../../libs/pg-testing"
     },
     {
+      "path": "../../libs/oidc-testing"
+    },
+    {
       "path": "../../libs/domain"
     }
   ]

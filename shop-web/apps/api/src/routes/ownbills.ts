@@ -12,7 +12,7 @@ import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { shopRoute } from '../http/shop-route';
-import { asJson, queryValues, signedIn } from '../view';
+import { asJson, queryValues, sensitive, SENSITIVE, signedIn } from '../view';
 import { mechanicNamed, technicianChoices } from './tickets';
 
 type Body = Record<string, unknown>;
@@ -93,10 +93,13 @@ export function ownBillRoutes(): Router {
     validId,
     jsonBody,
     validRequest,
-    shopRoute('admin', async ({ q, user }, req, res) => {
+    shopRoute('admin', async ({ q, user, audit }, req, res) => {
       const v = version((req.body as Body)['version']);
+      const id = Number(req.params['id']);
       try {
-        res.status(201).json(inDollars(await depsOf(req).ownBills.approve(q, Number(req.params['id']), v, byOf(user), new Date())));
+        const bill = await depsOf(req).ownBills.approve(q, id, v, byOf(user), new Date());
+        await audit('bill.approve', `bill#${bill.invoice_no}`, { ticket: id });
+        res.status(201).json(inDollars(bill));
       } catch (e) {
         staleReply(res, e);
       }
@@ -162,13 +165,13 @@ export function ownBillRoutes(): Router {
 
   r.post(
     '/api/own-bills/:no/fix',
-    admin,
+    sensitive(),
     validNo,
     jsonBody,
     validRequest,
-    shopRoute('admin', async ({ q, user }, req, res) => {
-      const { ownBills, store, accounts, settings } = depsOf(req);
-      const choices = await technicianChoices(q, accounts, settings);
+    shopRoute('admin', async ({ q, user, audit }, req, res) => {
+      const { ownBills, store, memberships, settings } = depsOf(req);
+      const choices = await technicianChoices(q, memberships, settings);
       const no = String(req.params['no']);
       const d = req.body as Body;
       const v = version(d['version']);
@@ -183,32 +186,36 @@ export function ownBillRoutes(): Router {
         f['mechanic'] = mechanicNamed(choices, f['mechanic'], t?.mechanic ?? ''); // as the edit route
       }
       try {
-        res.json(inDollars(await ownBills.fix(q, no, f, v, byOf(user), new Date())));
+        const bill = await ownBills.fix(q, no, f, v, byOf(user), new Date());
+        await audit('bill.fix', `bill#${no}`, { ticket: got.ticket_id, revision: bill.revision }); // never the fields' values
+        res.json(inDollars(bill));
       } catch (e) {
         staleReply(res, e);
       }
-    }),
+    }, SENSITIVE),
   );
 
   // delete our bill: the ticket goes back to approved; the number is skipped and noted
   r.delete(
     '/api/own-bills/:no',
-    admin,
+    sensitive(),
     validNo,
     jsonBody,
     validRequest,
-    shopRoute('admin', async ({ q, user }, req, res) => {
+    shopRoute('admin', async ({ q, user, audit }, req, res) => {
       const d = req.body as Body;
       const v = version(d['version']);
       const reason = d['reason'] ?? '';
       if (typeof reason !== 'string') throw new BadInput('reason must be text');
+      const no = String(req.params['no']);
       try {
-        const t = await depsOf(req).ownBills.remove(q, String(req.params['no']), v, reason, byOf(user), new Date());
+        const t = await depsOf(req).ownBills.remove(q, no, v, reason, byOf(user), new Date());
+        await audit('bill.delete', `bill#${no}`, { ticket: t.id }); // never the reason
         res.json({ ticket: asJson(t, 'admin') });
       } catch (e) {
         staleReply(res, e);
       }
-    }),
+    }, SENSITIVE),
   );
   return r;
 }

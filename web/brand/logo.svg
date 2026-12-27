@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <!-- Placeholder mark until Myopic's own logo comes (see README.md). -->
+  <circle cx="32" cy="32" r="30" fill="#4c8dff"/>
+  <path d="M10 32c6-10 14-15 22-15s16 5 22 15c-6 10-14 15-22 15s-16-5-22-15z" fill="#0f1419"/>
+  <circle cx="32" cy="32" r="8" fill="#e6edf3"/>
+</svg>

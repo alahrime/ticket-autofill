@@ -28,6 +28,7 @@ beforeEach(async () => {
     'assets/index-abc123.css': 'body{margin:0}',
     'assets/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
     'assets/sub/deep.js': 'export {};',
+    'assets/passkey.js': 'export { r as confirmWithPasskey } from "./passkey-abc123.js";',
     'secret.txt': 'not an asset',
   });
   writeFileSync(join(s.config.root, 'outside.txt'), 'outside');
@@ -112,6 +113,11 @@ describe('/app/assets', () => {
       expect(r.headers['cache-control']).toBe('public, max-age=31536000, immutable');
       expect(r.headers['x-content-type-options']).toBe('nosniff');
     }
+  });
+
+  it("the desk's passkey module, the one name with no hash, is asked for afresh each time", async () => {
+    const r = await s.call('/app/assets/passkey.js');
+    expect([r.status, r.headers['content-type'], r.headers['cache-control']]).toEqual([200, 'text/javascript; charset=utf-8', 'no-cache']);
   });
 
   it('refuses anything outside the assets folder', async () => {

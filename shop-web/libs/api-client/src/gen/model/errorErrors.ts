@@ -7,6 +7,6 @@
  */
 
 /**
- * Field -> message, from the ticket or account rules.
+ * Field -> message, from the ticket rules.
  */
 export type ErrorErrors = {[key: string]: string};

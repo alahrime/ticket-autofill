@@ -1,7 +1,7 @@
 // The Shop settings page end to end, on its own shop (made-up details, own server on a spare port and temp root):
 // a new bill header prints on the next bill while an older bill's reprint keeps the header it was made with, and
 // the desk's Oil Change button follows the shop's Oil Change lines (none: no button). window.print is stubbed.
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { V1_NOTICE } from '@shop/domain';
-import { MAIN, REPO, SHOP1_OIL_CHANGE, setupShop } from './global-setup';
-import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
+import { invite, MAIN, REPO, SHOP1_OIL_CHANGE, setupShop } from './global-setup';
+import { ADMIN, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = { name: 'FIRST NAME MOTORS', address: ['1 MADE-UP RD', 'NOWHERE, ST 00000'], phone: '(555)010-0077', hours: 'MON-FRI 9-5' };
 
@@ -41,10 +41,10 @@ async function startShop(): Promise<void> {
   cpSync(app, join(root, 'shop-web', 'apps', 'admin-app', 'dist'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
   cpSync(join(REPO, 'vehicles.json'), join(root, 'vehicles.json'));
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.settings };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), APP_ORIGIN: base };
   setupShop(SHOPS.settings, { shop: SHOP, billNotice: V1_NOTICE, oilChange: SHOP1_OIL_CHANGE }, env);
-  const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
-  if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
+  invite(SHOPS.settings, ADMIN, 'admin', env); // its own people
+  invite(SHOPS.settings, 'Al Fixit', 'technician', env);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server = child;
   let output = '';
@@ -68,7 +68,7 @@ async function adminContext(browser: Browser): Promise<BrowserContext> {
       (window as unknown as { printed: number }).printed += 1;
     };
   });
-  await signIn(context.request, 'admin', ADMIN);
+  await signIn(context.request, 'admin', ADMIN, SHOPS.settings);
   return context;
 }
 
@@ -108,9 +108,10 @@ test.describe('Shop settings', () => {
 
   test.beforeAll(async ({ browser }) => {
     await startShop();
+    const tech = await browser.newContext({ baseURL: base });
+    await signIn(tech.request, 'mechanic', 'Al Fixit', SHOPS.settings); // accepts the invite: a technician member
+    await tech.close();
     const context = await adminContext(browser);
-    const u = await context.request.post('/api/users', { data: { name: 'Al Fixit', role: 'mechanic', secret: PINS['Al Fixit'] } });
-    expect(u.status(), await u.text()).toBeLessThan(300);
     // the first number confirmed up front: Approve & print goes straight to the print tab
     const first = await context.request.post('/api/own-bills/first-number', { data: { invoice_no: '1000000' } });
     expect(first.status(), await first.text()).toBe(204);

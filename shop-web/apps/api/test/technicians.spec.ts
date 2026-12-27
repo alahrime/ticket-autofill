@@ -1,5 +1,5 @@
-// Names-only technicians (the shop settings' `technicianNames`): on the desk's list after the accounts, once each,
-// and accepted as a ticket's technician; they still can't sign in. Made-up names only.
+// Names-only technicians (the shop settings' `technicianNames`): on the desk's list after the technician members,
+// once each, and accepted as a ticket's technician; they aren't members. Made-up names only.
 import { CAR, makeServer, type TestServer } from './helpers';
 
 jest.setTimeout(60_000);
@@ -23,7 +23,7 @@ async function call(path: string, data?: unknown, cookie?: string): Promise<[num
 }
 
 describe('names-only technicians', () => {
-  it('GET /api/mechanics: the accounts, then the settings names no account has (case and spaces ignored)', async () => {
+  it('GET /api/mechanics: the members, then the settings names no member has (case and spaces ignored)', async () => {
     const a = await s.admin();
     expect((await call('/api/mechanics', undefined, a))[1]).toEqual({ mechanics: ['Al Fixit', 'Bo Wrench'] });
     await names(['TEST TECH ONE', 'al  FIXIT', 'TEST TECH TWO']);
@@ -50,12 +50,10 @@ describe('names-only technicians', () => {
     expect([bad, r.errors]).toEqual([400, { mechanic: 'pick a technician from the list' }]);
   });
 
-  it('is not an account: not in the users list, and cannot sign in', async () => {
+  it('is not a member: not in the users list', async () => {
     await names(['TEST TECH ONE']);
     const a = await s.admin();
     const [, u] = await call('/api/users', undefined, a);
     expect(u.users.map((x: J) => x.name)).not.toContain('TEST TECH ONE');
-    const r = await s.call('/login/tech', { name: 'TEST TECH ONE', secret: '123456' });
-    expect(r.status).not.toBe(303);
   });
 });

@@ -8,7 +8,7 @@
 import type { Error } from './error.js';
 
 /**
- * Bad input. Field-level problems from the ticket rules or the account rules carry `errors`
+ * Bad input. Field-level problems from the ticket rules carry `errors`
  * (field -> message), which the pages show next to each field.
  */
 export type BadRequestResponse = Error;

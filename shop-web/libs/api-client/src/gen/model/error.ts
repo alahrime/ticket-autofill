@@ -9,6 +9,6 @@ import type { ErrorErrors } from './errorErrors.js';
 
 export interface Error {
   error: string;
-  /** Field -> message, from the ticket or account rules. */
+  /** Field -> message, from the ticket rules. */
   errors?: ErrorErrors;
 }

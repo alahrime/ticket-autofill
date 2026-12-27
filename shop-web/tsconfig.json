@@ -23,6 +23,9 @@
     },
     {
       "path": "./libs/pg"
+    },
+    {
+      "path": "./libs/oidc-testing"
     }
   ],
   "compilerOptions": {}

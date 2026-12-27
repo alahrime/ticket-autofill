@@ -2,7 +2,7 @@
 // 9000001 (linked there to a filled XKS-4827 ticket) and 9000002, and a second filled XKS-4827 ticket with no bill.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { scrollsSideways, signIn } from './shop';
+import { pickAccount, scrollsSideways, signIn } from './shop';
 
 async function noViolations(page: Page): Promise<void> {
   const result = await new AxeBuilder({ page }).analyze();
@@ -65,10 +65,13 @@ test('the detail sits beside the table at desktop width', async ({ page }) => {
   expect(detailBox && tableBox && detailBox.x >= tableBox.x + tableBox.width).toBe(true);
 });
 
-test('signed out, /bills goes to the admin sign-in', async ({ page }) => {
+test('signed out, /bills goes to the sign-in screen; Continue with Google signs the admin in', async ({ page }) => {
   await page.goto('/bills');
   await expect(page).toHaveURL(/\/admin$/);
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await pickAccount(page, 'Owner Test');
+  await page.getByRole('link', { name: 'Continue with Google' }).click(); // to the fake Google and straight back
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.locator('#linkBills')).toBeVisible(); // the desk, signed in
 });
 
 test('Bill history sorts by date both ways, and the choice stays in the URL', async ({ page }) => {

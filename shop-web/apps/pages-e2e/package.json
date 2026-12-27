@@ -7,7 +7,8 @@
     "implicitDependencies": [
       "api",
       "admin-app",
-      "pg-testing"
+      "pg-testing",
+      "oidc-testing"
     ],
     "targets": {
       "e2e": {
@@ -16,7 +17,8 @@
           {
             "projects": [
               "api",
-              "pg-testing"
+              "pg-testing",
+              "oidc-testing"
             ],
             "target": "build"
           }

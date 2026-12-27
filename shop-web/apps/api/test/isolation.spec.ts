@@ -4,14 +4,19 @@
 // Made-up data only: B's customer QUENTIN XYLOPHONE, (555)013-7777, ZQX-9071, bills 6600417+ and 7300100+.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SHOP_TABLES } from '@shop/pg';
+import { APPEND_ONLY, SHOP_TABLES } from '@shop/pg';
 import { freshDb, seedLegacy } from '@shop/pg-testing';
 import pg from 'pg';
 import { parse } from 'yaml';
 import { parseParts } from '../src/catalog/csv';
 import { loadConfig } from '../src/config';
+import { Audit } from '../src/people/audit';
+import { Invites } from '../src/people/invites';
+import { Memberships } from '../src/people/memberships';
+import { Passkeys } from '../src/people/passkeys';
+import { People } from '../src/people/people';
 import { startServer } from '../src/server';
-import { CAR, makeServer, PINS, send, type Reply, type TestServer } from './helpers';
+import { CAR, makeServer, send, signInAs, type Reply, type TestServer } from './helpers';
 import { tempDir } from './tmp';
 
 jest.setTimeout(180_000);
@@ -32,12 +37,11 @@ const operations = (): Array<[string, string, J]> =>
 const paramsOf = (op: J): J[] =>
   (op.parameters ?? []).map((p: J) => (p.$ref ? SPEC.components.parameters[String(p.$ref).replace('#/components/parameters/', '')] : p));
 
-/** What one shop holds, all made up. Names differ between the shops (sign-in lockouts are keyed by name alone). */
+/** What one shop holds, all made up. Names differ between the shops. */
 type ShopData = {
   car: Record<string, string>;
   admin: string;
   tech: string;
-  techPin: string;
   /** Its one old InvoMax bill (in legacy_invoices), a v1 typed final's number and its first own number. */
   oldBill: string;
   typed: string;
@@ -55,7 +59,6 @@ const A: ShopData = {
   car: { ...CAR, vin: '', notes: 'customer will call' },
   admin: 'Owner Test', // makeServer's admin of shop-1
   tech: 'Al Fixit',
-  techPin: PINS['Al Fixit'] as string,
   oldBill: '9000001',
   typed: '9000050',
   firstNo: '9100000',
@@ -84,7 +87,6 @@ const B: ShopData = {
   },
   admin: 'Quillon Bexley',
   tech: 'Zebulon Quarrel',
-  techPin: '975310',
   oldBill: '6600417',
   typed: '6600999',
   firstNo: '7300100',
@@ -115,7 +117,24 @@ const B_MARKERS = [
   'grizzlethorp', 'vorpalnotice', 'ottoline', 'mumblefroth', 'snorkelwig',
   // its parts catalog: a code and a description of its own
   'qxvorn', 'flibberwock',
+  // its people: a member, an invite, a passkey and an audit entry
+  'thistlewood', 'brindlemoor', 'pellucidkey', 'marrowgate',
 ];
+
+/** B's member, invite, passkey and audit entry (made up), written by the sign-in stores. */
+async function stockPeople(shopId: number): Promise<void> {
+  const person = await s.pg.platform((q) =>
+    new People().upsertBySub(q, { sub: 'sub-b', email: 'thistlewood@example.test', name: 'Thistlewood Made-Up' }),
+  );
+  await s.pg.withShop(shopId, async (q) => {
+    const member = await new Memberships().create(q, person.id, 'admin');
+    await new Invites().create(q, 'brindlemoor@example.test', 'admin', member.id);
+    await new Passkeys().add(q, {
+      membershipId: member.id, credentialId: 'pellucidkey', publicKey: Buffer.from([1]), counter: 0, transports: [], label: 'PELLUCIDKEY',
+    });
+    await new Audit().write(q, { actor: `member#${member.id}`, action: 'signin.ok', target: 'marrowgate' });
+  });
+}
 
 /** B's shop settings (made up), set as the owner would before B's bills are made. */
 const B_SETTINGS = {
@@ -135,10 +154,6 @@ const B_LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!-- snorkel
 let s: TestServer;
 let shopB: number;
 
-/** A signed-in cookie for `name` of `shopId`, made by accounts.login directly (the sign-in pages serve shop-1 only). */
-async function cookieFor(shopId: number, name: string, secret: string, role: 'admin' | 'mechanic'): Promise<string> {
-  return `sid=${await s.accounts.login(shopId, name, secret, role, '127.0.0.1')}`;
-}
 
 /** method path [body] with `cookie`; a JSON body always (DELETE too, with its length, as Node sends it only then). */
 function call(cookie: string, method: string, path: string, body?: unknown): Promise<Reply> {
@@ -223,7 +238,7 @@ async function stock(shopId: number, d: ShopData, admin: string): Promise<Stocke
 function snapshotB(): Promise<Record<string, string[]>> {
   return s.pg.withShop(shopB, async (q) => {
     const out: Record<string, string[]> = {};
-    for (const table of [...SHOP_TABLES, 'sessions']) {
+    for (const table of [...SHOP_TABLES, ...APPEND_ONLY, 'sessions']) {
       const rows = await q.rows<{ r: string }>(
         `SELECT to_jsonb(t)::text AS r FROM ${table} t${table === 'sessions' ? ' WHERE shop_id = $1' : ''}`,
         table === 'sessions' ? [shopB] : [],
@@ -245,15 +260,23 @@ describe('one shop never sees or changes another', () => {
     s = await makeServer(); // shop-1 is A, with its admin and two technicians
     shopB = await s.pgDb.shop('shop-b');
     await s.pg.withShop(shopB, async (q) => {
-      await s.accounts.add(q, B.admin, 'admin', 'made-up-pass-2');
-      await s.accounts.add(q, B.tech, 'mechanic', B.techPin);
       await s.deps.settings.setOwnerFields(q, B_SETTINGS, '2026-12-24T09:00:00');
       await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
       await s.deps.catalog.replace(q, parseParts(B_CATALOG));
     });
-    aAdmin = await cookieFor(s.shopId, A.admin, 'made-up-pass-1', 'admin');
-    aTech = await cookieFor(s.shopId, A.tech, A.techPin, 'mechanic');
-    bAdmin = await cookieFor(shopB, B.admin, 'made-up-pass-2', 'admin');
+    // B's member ids start at 100, so no B id is also one of A's: A's people routes with B's ids find nothing of A's
+    // own to change, and the sweep's identities stay signed in
+    await s.pg.withShop(shopB, (q) =>
+      q.run(
+        `INSERT INTO shop_counters (shop_id, next_user) VALUES (current_setting('app.shop_id')::int, 100)
+         ON CONFLICT (shop_id) DO UPDATE SET next_user = 100`,
+      ),
+    );
+    bAdmin = await signInAs(s, 'shop-b', 'admin', B.admin);
+    await signInAs(s, 'shop-b', 'mechanic', B.tech); // B's technician, a member there
+    await stockPeople(shopB);
+    aAdmin = await signInAs(s, 'shop-1', 'admin', A.admin);
+    aTech = await signInAs(s, 'shop-1', 'mechanic', A.tech);
     // B first and with more tickets: B's highest ticket ids are not A's, its lower ones are A's too
     b = await stock(shopB, B, bAdmin);
     b.tickets.push((await ok(bAdmin, 'post', '/api/tickets', { ...B.car, mechanic: B.tech })).id);
@@ -291,10 +314,12 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/oil-change', 'mumblefroth');
     await seen('/api/catalog/csv', 'qxvorn', 'flibberwock');
     await seen('/api/catalog?q=gasket', 'qxvorn', 'flibberwock');
+    await seen('/api/people', 'thistlewood', 'brindlemoor', 'bexley', 'quarrel');
+    await seen('/api/audit?limit=200', 'marrowgate', 'bexley');
   });
 
   it("A's /shop-logo and A's pages never give B's settings or logo", async () => {
-    for (const path of ['/shop-logo', '/api/settings', '/api/oil-change', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin']) {
+    for (const path of ['/shop-logo', '/api/settings', '/api/oil-change', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin', '/api/people', '/api/audit?limit=200']) {
       const text = (await call(aAdmin, 'get', path)).text.toLowerCase();
       expect([path, B_MARKERS.filter((m) => text.includes(m))]).toEqual([path, []]);
     }
@@ -308,8 +333,12 @@ describe('one shop never sees or changes another', () => {
       q.rows<{ ticket_id: number; invoice_no: string | null }>('SELECT ticket_id, invoice_no FROM invoice_finals'),
     );
     const bNos = [...b.ownBills, B.oldBill, B.typed];
+    const bInvites = (await s.pg.withShop(shopB, (q) => q.rows<{ id: number }>('SELECT id FROM invites'))).map((r) => String(r.id));
+    expect(bInvites).toHaveLength(1);
+    expect(b.users.every((id) => id >= 100)).toBe(true);
     const pathValues = (path: string, name: string): string[] => {
-      if (name === 'id') return path.startsWith('/api/users/') ? b.users.map(String) : bTicketIds;
+      if (name === 'id' && path.startsWith('/api/people/invites/')) return bInvites;
+      if (name === 'id') return path.startsWith('/api/people/') ? b.users.map(String) : bTicketIds;
       if (name === 'key') return [`im${B.oldBill}`, `im${B.typed}`, ...bTicketIds.map((id) => `t${id}`)];
       if (name === 'phone') return ['5550137777', '(555)013-7777'];
       if (name === 'no') return bNos;
@@ -336,6 +365,12 @@ describe('one shop never sees or changes another', () => {
     };
 
     const before = await snapshotB();
+    // B's admin and technician, and stockPeople's member; its invite and passkey (and the passkey signInAs gave B's
+    // admin); its audit entries: stockPeople's and those of B's changes above
+    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 2]] as const)
+      expect([table, before[table]?.length]).toEqual([table, n]);
+    expect(before['audit_log']?.filter((r) => r.includes('marrowgate'))).toHaveLength(1);
+    expect(before['audit_log']?.length).toBeGreaterThan(20);
     const exercised = new Set<string>();
     const problems: string[] = [];
     let answered = 0;
@@ -357,7 +392,7 @@ describe('one shop never sees or changes another', () => {
       if (name === undefined) urls.push({ url: path });
       else
         for (const v of pathValues(path, name)) {
-          const ticketId = name === 'no' ? ticketOfNo(v) : name === 'id' && !path.startsWith('/api/users/') ? Number(v) : undefined;
+          const ticketId = name === 'no' ? ticketOfNo(v) : name === 'id' && !path.startsWith('/api/people/') ? Number(v) : undefined;
           urls.push({ url: path.replace(`{${name}}`, encodeURIComponent(v)), ticketId });
         }
       // the spec's examples for the query, then each naming parameter alone with B's value
@@ -431,26 +466,20 @@ test('the server refuses to start when a migration is missing', async () => {
   }
 });
 
-test('a fresh database with no shops: sign-in pages answer and say setup is needed, nothing crashes', async () => {
+test('a fresh database with no shops: the sign-in screen answers, nothing crashes', async () => {
   const { dir, done } = tempDir();
   const t = await freshDb(); // no shops at all
   try {
     const config = loadConfig({ SHOP_ROOT: join(__dirname, '..', '..', '..', '..'), SHOP_PORT: '0', DATABASE_URL: t.url });
-    const server = await startServer({ ...config, setup: join(dir, 'setup_code.txt'), log: join(dir, 'shop.log') });
+    const server = await startServer({ ...config, log: join(dir, 'shop.log') });
     try {
       const base = `http://127.0.0.1:${server.port}`;
-      const NOT_SET_UP = 'This shop isn&#x27;t set up yet.'; // as the page escapes it
-      expect((await send(base, 'GET', '/')).status).toBe(200);
-      for (const page of ['/admin', '/tech']) {
+      const NOT_SET_UP = 'Sign-in isn&#x27;t set up yet.'; // as the page escapes it
+      for (const page of ['/', '/admin']) {
         const r = await send(base, 'GET', page);
         expect([page, r.status, r.text.includes(NOT_SET_UP)]).toEqual([page, 200, true]);
       }
-      for (const page of ['/login/admin', '/login/tech']) {
-        const form = Buffer.from(new URLSearchParams({ name: 'Nobody Yet', secret: 'whatever-1' }).toString());
-        const r = await send(base, 'POST', page, form, { 'Content-Type': 'application/x-www-form-urlencoded' });
-        expect([page, r.status, r.text.includes(NOT_SET_UP)]).toEqual([page, 401, true]);
-      }
-      expect((await send(base, 'GET', '/setup')).status).toBe(404);
+      expect((await send(base, 'GET', '/tech')).status).toBe(404); // technicians don't sign in yet
       expect((await send(base, 'GET', '/api/me')).status).toBe(401);
       expect((await send(base, 'GET', '/admin')).status).toBe(200); // still serving
     } finally {

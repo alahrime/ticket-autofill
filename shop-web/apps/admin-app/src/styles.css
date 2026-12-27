@@ -676,6 +676,27 @@ button.danger {
 .confirm .actions {
   margin-top: 10px;
 }
+/* the passkey confirmation a sensitive action asks for: over the page, whatever page it is */
+.passkey-confirm {
+  position: fixed;
+  inset: 20vh 16px auto;
+  z-index: 10;
+  max-width: 460px;
+  margin: 0 auto;
+  border-color: var(--accent);
+  box-shadow: 0 8px 32px #000a;
+}
+.passkey-confirm h2 {
+  margin: 0 0 10px;
+  font-size: 19px;
+}
+.passkeys {
+  padding-left: 20px;
+}
+.passkeys li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
 /* the deleted bills' notes, under the bills */
 .deleted-bills {
   margin-top: 16px;
@@ -982,4 +1003,46 @@ select {
   padding: 8px;
   background: #fff;
   border-radius: 8px;
+}
+
+/* People: the invite form on one line where it fits, each member's changes side by side */
+.people {
+  max-width: 1100px;
+}
+.people h2 {
+  margin: 24px 0 10px;
+  font-size: 18px;
+}
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.invite .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.invite input[type='email'] {
+  min-width: min(320px, 80vw);
+}
+.people .hint {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.people .you {
+  color: var(--muted);
+}
+.people .confirm {
+  margin: 12px 0;
+  max-width: 640px;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }

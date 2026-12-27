@@ -27,6 +27,7 @@ export function cents(text: string): number | null {
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 409) return `${e.message}. Showing what is there now.`;
+    if (e.status === 401 && e.data?.error === 'confirm') return 'Not saved: this change needs your passkey.';
     if (e.status === 401) return 'Signed out: sign in again on the tickets page.';
     return e.message;
   }

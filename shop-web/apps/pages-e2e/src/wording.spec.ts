@@ -1,6 +1,6 @@
-// No page names the old billing program: every string a person can read (the text and labels of web/admin.html
-// and web/tech.html, the strings of their scripts, the strings and JSX text of apps/admin-app/src, and the server's
-// own sign-in and setup pages, apps/api/src/http/pages.ts) is free of
+// No page names the old billing program: every string a person can read (the text and labels of web/admin.html,
+// web/tech.html and the public web/home.html and web/privacy.html, the strings of their scripts, the strings and JSX text of apps/admin-app/src, and the server's
+// own sign-in pages, apps/api/src/http/pages.ts) is free of
 // "InvoMax". Identifiers, settings keys, API paths, imports and comments may keep the name: they are skipped, so
 // is a string that is a bare key ('invomax', as in `source === 'invomax'`).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -51,14 +51,16 @@ const sources = (dir: string): string[] =>
     return /\.tsx?$/.test(f) && !/\.(test|spec)\.tsx?$/.test(f) && f !== 'test-utils.tsx' && f !== 'test-setup.ts' ? [p] : [];
   });
 
+const PAGES = ['admin.html', 'tech.html', 'home.html', 'privacy.html'];
+
 /** "file: the string" for every readable string matching `word` (src/print/ left out when `skipPrint`). */
 function offenders(word: RegExp = OLD, skipPrint = false): string[] {
   const found: string[] = [];
-  for (const page of ['admin.html', 'tech.html']) {
+  for (const page of PAGES) {
     const p = join(REPO, 'web', page);
     for (const s of pageStrings(readFileSync(p, 'utf8'), page)) if (word.test(s)) found.push(`${page}: ${s.trim().slice(0, 120)}`);
   }
-  // the server's own pages (sign-in, first-run setup): their HTML is in pages.ts's strings
+  // the server's own pages (sign-in, choose a shop): their HTML is in pages.ts's strings
   const served = join(REPO, 'shop-web', 'apps', 'api', 'src', 'http', 'pages.ts');
   for (const s of scriptStrings(readFileSync(served, 'utf8'), served)) if (word.test(s)) found.push(`api/src/http/pages.ts: ${s.trim().slice(0, 120)}`);
   const src = join(REPO, 'shop-web', 'apps', 'admin-app', 'src');
@@ -78,6 +80,13 @@ test('the scan sees what it should: a string, a label and JSX text are caught; k
   expect(pageStrings(html, 't').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['To InvoMax', 'InvoMax', 'Send to InvoMax']);
   const tsx = "import x from '../legacy/invomax';\n// InvoMax\nconst a = k === 'invomax' ? `InvoMax bill #${n}` : '';\nconst b = <p>No InvoMax bill</p>;";
   expect(scriptStrings(tsx, 't.tsx').filter((s) => OLD.test(s)).map((s) => s.trim())).toEqual(['InvoMax bill #', 'No InvoMax bill']);
+});
+
+test('the public pages are scanned, and run no script', () => {
+  for (const page of ['home.html', 'privacy.html']) {
+    expect(PAGES).toContain(page);
+    expect(readFileSync(join(REPO, 'web', page), 'utf8')).not.toMatch(/<script/i);
+  }
 });
 
 // The people who do the work are technicians on every page: no "Mechanic" anyone reads (the `mechanic` field, the

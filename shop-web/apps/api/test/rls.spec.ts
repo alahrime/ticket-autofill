@@ -1,9 +1,11 @@
 // Row-level security: every table with a shop_id is walled off by it, forced, and the app role can't get round it
 // (no grants beyond the planned ones, no views or SECURITY DEFINER functions that would run as the owner). sessions
 // is walled too, but with no shop set its rows can be read and deleted: a request finds its shop from its token.
+// The audit log is walled and append-only. memberships and invites have a no-shop read for the person signing in
+// (people.spec.ts).
 import { freshDb } from '@shop/pg-testing';
 import { Db, type Q } from '../src/pg/db';
-import { SHOP_TABLES } from '../src/pg/migrations';
+import { APPEND_ONLY, SHOP_TABLES } from '../src/pg/migrations';
 
 jest.setTimeout(30_000);
 
@@ -11,7 +13,6 @@ const NOW = '2026-12-10T09:00:00';
 
 /** One made-up row per shop table, for shop $1. */
 const ROWS: Record<string, string> = {
-  users: `INSERT INTO users (shop_id, id, name, role, hash, created) VALUES ($1, 1, 'Al Fixit', 'mechanic', 'x', '${NOW}')`,
   tickets: `INSERT INTO tickets (shop_id, id, status, data, updated) VALUES ($1, 1, 'open', '{"a": 1}', '${NOW}')`,
   shop_counters: 'INSERT INTO shop_counters (shop_id) VALUES ($1)',
   invoice_finals: `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by) VALUES ($1, 1, '9000001', 'typed', '${NOW}', 'admin#1')`,
@@ -31,7 +32,15 @@ const ROWS: Record<string, string> = {
   shop_logos: `INSERT INTO shop_logos (shop_id, type, bytes, updated) VALUES ($1, 'image/png', '\\x89504e47'::bytea, '${NOW}')`,
   parts_catalog: `INSERT INTO parts_catalog (shop_id, code, description, aliases, sided, part_price, labor_price, position)
     VALUES ($1, 'BRK', 'BRAKE PADS', '', true, 4999, 8000, 0)`,
-  sessions: `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('tok-' || $1::text, $1::int, 1, 'admin', 4e9, 0)`,
+  memberships: `WITH p AS (INSERT INTO people (sub, email, name, created)
+      VALUES (gen_random_uuid()::text, 'al@example.test', 'Al Fixit', '${NOW}') RETURNING id)
+    INSERT INTO memberships (shop_id, id, person_id, role, created) SELECT $1, 1, id, 'admin', '${NOW}' FROM p`,
+  invites: `INSERT INTO invites (shop_id, email_norm, role, created, expires) VALUES ($1, 'bo@example.test', 'admin', '${NOW}', '${NOW}')`,
+  passkeys: `INSERT INTO passkeys (shop_id, membership_id, credential_id, public_key, counter, label, created)
+    VALUES ($1, 1, 'cred-1', '\\x0102'::bytea, 0, 'Phone', '${NOW}')`,
+  audit_log: `INSERT INTO audit_log (shop_id, at, actor, action) VALUES ($1, '${NOW}', 'member#1', 'signin.ok')`,
+  sessions: `INSERT INTO sessions (token_hash, shop_id, user_id, person_id, role, expires, created, last_seen)
+    VALUES ('tok-' || $1::text, $1::int, 1, 1, 'admin', 4e9, 0, 0)`,
 };
 
 let t: Awaited<ReturnType<typeof freshDb>>;
@@ -100,7 +109,9 @@ test("a shop sees none of another shop's rows in any shop table", async () => {
   for (const table of shopTables) expect([table, await t.db.withShop(b, (q) => count(q, table))]).toEqual([table, 0]);
   for (const table of shopTables) {
     await expect(t.db.withShop(b, (q) => q.run(ROWS[table] as string, [a]))).rejects.toThrow(/row-level security/);
-    expect([table, await t.db.withShop(b, (q) => q.run(`DELETE FROM ${table}`))]).toEqual([table, 0]);
+    const del = t.db.withShop(b, (q) => q.run(`DELETE FROM ${table}`));
+    if ((APPEND_ONLY as readonly string[]).includes(table)) await expect(del).rejects.toThrow(/permission denied/);
+    else expect([table, await del]).toEqual([table, 0]);
   }
   // nothing B tried was kept
   for (const table of shopTables) expect([table, await t.db.withShop(a, (q) => count(q, table))]).toEqual([table, 1]);
@@ -116,22 +127,44 @@ test('with no shop set, shop tables read as empty (sessions aside: below)', asyn
     await one.close();
   }
   for (const table of SHOP_TABLES) expect([table, await t.db.platform((q) => count(q, table))]).toEqual([table, 0]);
-  expect(shopTables.filter((n) => !(SHOP_TABLES as readonly string[]).includes(n))).toEqual(['sessions']);
+  expect(shopTables.filter((n) => !(SHOP_TABLES as readonly string[]).includes(n))).toEqual([...APPEND_ONLY, 'sessions']);
 });
 
-test("sessions: a shop never sees, deletes or writes another shop's; with no shop set a token is found and deleted, never written", async () => {
+test('append-only tables: no UPDATE or DELETE grant or policy, and a row with no shop is invisible in a shop', async () => {
+  const a = await t.shop();
+  expect(APPEND_ONLY).toEqual(['audit_log']);
+  for (const table of APPEND_ONLY) {
+    const got = await t.db.platform(async (q) => ({
+      grants: await q.rows(
+        `SELECT p FROM unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) p WHERE has_table_privilege(current_user, $1, p)`,
+        [table],
+      ),
+      policies: await q.rows('SELECT cmd FROM pg_policies WHERE tablename = $1 ORDER BY cmd', [table]),
+    }));
+    expect(got).toEqual({ grants: [], policies: [{ cmd: 'INSERT' }, { cmd: 'SELECT' }] });
+    await t.db.platform((q) => q.run(`INSERT INTO ${table} (shop_id, at, actor, action) VALUES (NULL, '${NOW}', 'x', 'signin.refused')`));
+    expect(await t.db.withShop(a, (q) => count(q, table))).toBe(0);
+    expect(await t.db.platform((q) => count(q, table))).toBe(0);
+  }
+});
+
+test("sessions: a shop never sees, deletes or writes another shop's; with no shop set a token is found and deleted, never added or changed", async () => {
   const a = await t.shop();
   const b = await t.shop();
-  const ins = 'INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, $3, 4e9, 0)';
+  const ins =
+    'INSERT INTO sessions (token_hash, shop_id, user_id, person_id, role, expires, created, last_seen) VALUES ($1, $2, 1, 1, $3, 4e9, 0, 0)';
   await t.db.withShop(a, (q) => q.run(ins, [`a-${a}`, a, 'admin']));
   await t.db.withShop(b, (q) => q.run(ins, [`b-${b}`, b, 'admin']));
   const find = (q: Q, tok: string) => q.rows('SELECT shop_id FROM sessions WHERE token_hash = $1', [tok]);
-  // in A's transaction: B's row is invisible, and can't be deleted, written over or added to
+  const touch = (q: Q, tok: string) => q.run('UPDATE sessions SET last_seen = 1 WHERE token_hash = $1', [tok]);
+  // in A's transaction: B's row is invisible, and can't be deleted, updated or added to
   await t.db.withShop(a, async (q) => {
     expect(await find(q, `b-${b}`)).toEqual([]);
     expect(await find(q, `a-${a}`)).toEqual([{ shop_id: a }]);
     expect(await q.run('DELETE FROM sessions WHERE token_hash = $1', [`b-${b}`])).toBe(0);
     expect(await q.run(`DELETE FROM sessions WHERE shop_id = $1`, [b])).toBe(0);
+    expect(await touch(q, `b-${b}`)).toBe(0);
+    expect(await touch(q, `a-${a}`)).toBe(1); // its own
   });
   await expect(t.db.withShop(a, (q) => q.run(ins, [`x-${b}`, b, 'admin']))).rejects.toThrow(/row-level security/);
   // with no shop set: the token lookup finds either shop's row (that's how a request finds its shop)
@@ -140,18 +173,28 @@ test("sessions: a shop never sees, deletes or writes another shop's; with no sho
     expect(await find(q, `b-${b}`)).toEqual([{ shop_id: b }]);
   });
   await expect(t.db.platform((q) => q.run(ins, [`p-${a}`, a, 'admin']))).rejects.toThrow(/row-level security/);
+  expect(await t.db.platform((q) => touch(q, `b-${b}`))).toBe(0);
+  expect(await t.db.withPerson(1, 'al@example.test', (q) => touch(q, `b-${b}`))).toBe(0);
+  expect(await t.db.withShop(b, (q) => q.rows('SELECT last_seen FROM sessions'))).toEqual([{ last_seen: 0 }]); // nothing changed it
   expect(await t.db.platform((q) => q.run('DELETE FROM sessions WHERE token_hash = $1', [`b-${b}`]))).toBe(1); // logout
   expect(await t.db.withShop(b, (q) => find(q, `b-${b}`))).toEqual([]);
   expect(await t.db.withShop(a, (q) => find(q, `a-${a}`))).toEqual([{ shop_id: a }]);
 });
 
-/** The app role's privileges as migrations 001-005 grant them: nothing more, nothing less. */
+/** The app role's privileges as migrations 001-008 grant them (008 dropped users): nothing more, nothing less. */
 const PLANNED = [
   ...SHOP_TABLES.flatMap((table) => ['DELETE', 'INSERT', 'SELECT', 'UPDATE'].map((p) => `${table} ${p}`)),
+  ...['rate_limits', 'signins'].flatMap((table) => ['DELETE', 'INSERT', 'SELECT', 'UPDATE'].map((p) => `${table} ${p}`)),
+  'audit_log INSERT',
+  'audit_log SELECT',
+  'people INSERT',
+  'people SELECT',
+  'people UPDATE',
   'schema_migrations SELECT',
   'sessions DELETE',
   'sessions INSERT',
   'sessions SELECT',
+  'sessions UPDATE',
   'shops SELECT',
 ].sort();
 

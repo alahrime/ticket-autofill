@@ -26,6 +26,7 @@ import type {
 
 import type {
   AlreadyBilled,
+  AuditPage,
   BadRequestResponse,
   Bill,
   BillDelete,
@@ -50,8 +51,10 @@ import type {
   GetTaxReportParams,
   GoneResponse,
   Hint,
+  Invite,
   JobRuleIn,
   JobRuleKey,
+  ListAuditParams,
   ListInvoices200,
   ListInvoicesParams,
   ListJobMap200,
@@ -63,17 +66,24 @@ import type {
   ListUsers200,
   Me,
   Move,
+  NewInvite,
   NewTicket,
   NewTicketFields,
-  NewUser,
   NotAllowedResponse,
   NotFoundResponse,
   OwnBill,
   OwnBillDeletions,
+  PasskeyAssertion,
+  PasskeyList,
+  PasskeyRegistration,
+  PeopleList,
   PutJobRule200,
+  RegisterPasskey201,
+  RoleChange,
   SettingsConflict,
   SettingsEdit,
   ShopSettings,
+  SignInOrConfirmResponse,
   SignInResponse,
   SuggestPrices200,
   SuggestPricesParams,
@@ -81,10 +91,9 @@ import type {
   Ticket,
   TicketOwnBill,
   UploadCatalog200,
-  User,
-  UserChange,
   Vehicles,
-  Versioned
+  Versioned,
+  WebAuthnJSON
 } from './model';
 
 import { shopFetch } from '../fetcher.js';
@@ -227,6 +236,573 @@ export function useGetMe<TData = Awaited<ReturnType<typeof getMe>>, TError = Err
 
 
 
+
+export type listPasskeysResponse200 = {
+  data: PasskeyList
+  status: 200
+}
+
+export type listPasskeysResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type listPasskeysResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type listPasskeysResponseSuccess = (listPasskeysResponse200) & {
+  headers: Headers;
+};
+export type listPasskeysResponseError = (listPasskeysResponse401 | listPasskeysResponse403) & {
+  headers: Headers;
+};
+
+export type listPasskeysResponse = (listPasskeysResponseSuccess | listPasskeysResponseError)
+
+export const getListPasskeysUrl = () => {
+
+
+
+
+  return `/api/passkeys`
+}
+
+/**
+ * @summary This admin's own passkeys (admin; also before they have one)
+ */
+export const listPasskeys = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listPasskeysResponse> => {
+
+  return shopFetch<listPasskeysResponse>(getListPasskeysUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPasskeysQueryKey = () => {
+    return [
+    `/api/passkeys`
+    ] as const;
+    }
+
+
+export const getListPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPasskeysQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPasskeys>>> = ({ signal }) => listPasskeys({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListPasskeysQueryResult = NonNullable<Awaited<ReturnType<typeof listPasskeys>>>
+export type ListPasskeysQueryError = ErrorType<SignInResponse | NotAllowedResponse>
+
+
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPasskeys>>,
+          TError,
+          Awaited<ReturnType<typeof listPasskeys>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPasskeys>>,
+          TError,
+          Awaited<ReturnType<typeof listPasskeys>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary This admin's own passkeys (admin; also before they have one)
+ */
+
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListPasskeysQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type passkeyRegisterOptionsResponse200 = {
+  data: WebAuthnJSON
+  status: 200
+}
+
+export type passkeyRegisterOptionsResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type passkeyRegisterOptionsResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type passkeyRegisterOptionsResponseSuccess = (passkeyRegisterOptionsResponse200) & {
+  headers: Headers;
+};
+export type passkeyRegisterOptionsResponseError = (passkeyRegisterOptionsResponse401 | passkeyRegisterOptionsResponse403) & {
+  headers: Headers;
+};
+
+export type passkeyRegisterOptionsResponse = (passkeyRegisterOptionsResponseSuccess | passkeyRegisterOptionsResponseError)
+
+export const getPasskeyRegisterOptionsUrl = () => {
+
+
+
+
+  return `/api/passkeys/register/options`
+}
+
+/**
+ * The options for the browser's `navigator.credentials.create()`. The challenge is kept on the session for 5
+ * minutes and used once. An admin who has a passkey adds another only within 15 minutes of a confirmation
+ * (else 401 `confirm`).
+ * @summary Options for adding a passkey (admin; also before they have one)
+ */
+export const passkeyRegisterOptions = async ( options?: Parameters<typeof shopFetch>[1]): Promise<passkeyRegisterOptionsResponse> => {
+
+  return shopFetch<passkeyRegisterOptionsResponse>(getPasskeyRegisterOptionsUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPasskeyRegisterOptionsMutationKey = () => ['passkeyRegisterOptions'] as const;
+
+export const getPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext> => {
+
+const mutationKey = getPasskeyRegisterOptionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof passkeyRegisterOptions>>, void> = () => {
+
+
+          return  passkeyRegisterOptions(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PasskeyRegisterOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyRegisterOptions>>>
+
+    export type PasskeyRegisterOptionsMutationError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>
+
+
+    /**
+ * @summary Options for adding a passkey (admin; also before they have one)
+ */
+export const usePasskeyRegisterOptions = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof passkeyRegisterOptions>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPasskeyRegisterOptionsMutationOptions(options), queryClient);
+    }
+
+export type registerPasskeyResponse201 = {
+  data: RegisterPasskey201
+  status: 201
+}
+
+export type registerPasskeyResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type registerPasskeyResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type registerPasskeyResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type registerPasskeyResponseSuccess = (registerPasskeyResponse201) & {
+  headers: Headers;
+};
+export type registerPasskeyResponseError = (registerPasskeyResponse400 | registerPasskeyResponse401 | registerPasskeyResponse403) & {
+  headers: Headers;
+};
+
+export type registerPasskeyResponse = (registerPasskeyResponseSuccess | registerPasskeyResponseError)
+
+export const getRegisterPasskeyUrl = () => {
+
+
+
+
+  return `/api/passkeys/register`
+}
+
+/**
+ * `response` is the browser's registration response; `label` names the passkey (trimmed, at most 40
+ * characters; "This device" when left out or blank). A response that doesn't check out against the
+ * session's challenge is 400 "That passkey didn't work. Try again." (audited as passkey.refused).
+ * @summary Add the passkey the browser made (admin; also before they have one)
+ */
+export const registerPasskey = async (passkeyRegistration: PasskeyRegistration, options?: Parameters<typeof shopFetch>[1]): Promise<registerPasskeyResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return shopFetch<registerPasskeyResponse>(getRegisterPasskeyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(passkeyRegistration)
+  }
+);}
+
+
+
+
+
+export const getRegisterPasskeyMutationKey = () => ['registerPasskey'] as const;
+
+export const getRegisterPasskeyMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerPasskey>>, TError,RegisterPasskeyMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof registerPasskey>>, TError,RegisterPasskeyMutationVariables, TContext> => {
+
+const mutationKey = getRegisterPasskeyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof registerPasskey>>, RegisterPasskeyMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  registerPasskey(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RegisterPasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof registerPasskey>>>
+    export type RegisterPasskeyMutationBody = BodyType<PasskeyRegistration>
+    export type RegisterPasskeyMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>
+    export type RegisterPasskeyMutationVariables = {data: BodyType<PasskeyRegistration>}
+
+    /**
+ * @summary Add the passkey the browser made (admin; also before they have one)
+ */
+export const useRegisterPasskey = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerPasskey>>, TError,RegisterPasskeyMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof registerPasskey>>,
+        TError,
+        RegisterPasskeyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRegisterPasskeyMutationOptions(options), queryClient);
+    }
+
+export type passkeyConfirmOptionsResponse200 = {
+  data: WebAuthnJSON
+  status: 200
+}
+
+export type passkeyConfirmOptionsResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type passkeyConfirmOptionsResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type passkeyConfirmOptionsResponseSuccess = (passkeyConfirmOptionsResponse200) & {
+  headers: Headers;
+};
+export type passkeyConfirmOptionsResponseError = (passkeyConfirmOptionsResponse401 | passkeyConfirmOptionsResponse403) & {
+  headers: Headers;
+};
+
+export type passkeyConfirmOptionsResponse = (passkeyConfirmOptionsResponseSuccess | passkeyConfirmOptionsResponseError)
+
+export const getPasskeyConfirmOptionsUrl = () => {
+
+
+
+
+  return `/api/passkeys/confirm/options`
+}
+
+/**
+ * The options for the browser's `navigator.credentials.get()`, listing this admin's passkeys. The challenge
+ * is kept on the session for 5 minutes and used once.
+ * @summary Options for confirming with a passkey (admin)
+ */
+export const passkeyConfirmOptions = async ( options?: Parameters<typeof shopFetch>[1]): Promise<passkeyConfirmOptionsResponse> => {
+
+  return shopFetch<passkeyConfirmOptionsResponse>(getPasskeyConfirmOptionsUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPasskeyConfirmOptionsMutationKey = () => ['passkeyConfirmOptions'] as const;
+
+export const getPasskeyConfirmOptionsMutationOptions = <TError = ErrorType<SignInResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyConfirmOptions>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof passkeyConfirmOptions>>, TError,void, TContext> => {
+
+const mutationKey = getPasskeyConfirmOptionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof passkeyConfirmOptions>>, void> = () => {
+
+
+          return  passkeyConfirmOptions(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PasskeyConfirmOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyConfirmOptions>>>
+
+    export type PasskeyConfirmOptionsMutationError = ErrorType<SignInResponse | NotAllowedResponse>
+
+
+    /**
+ * @summary Options for confirming with a passkey (admin)
+ */
+export const usePasskeyConfirmOptions = <TError = ErrorType<SignInResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyConfirmOptions>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof passkeyConfirmOptions>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPasskeyConfirmOptionsMutationOptions(options), queryClient);
+    }
+
+export type confirmPasskeyResponse204 = {
+  data: void
+  status: 204
+}
+
+export type confirmPasskeyResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type confirmPasskeyResponse401 = {
+  data: SignInResponse
+  status: 401
+}
+
+export type confirmPasskeyResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type confirmPasskeyResponseSuccess = (confirmPasskeyResponse204) & {
+  headers: Headers;
+};
+export type confirmPasskeyResponseError = (confirmPasskeyResponse400 | confirmPasskeyResponse401 | confirmPasskeyResponse403) & {
+  headers: Headers;
+};
+
+export type confirmPasskeyResponse = (confirmPasskeyResponseSuccess | confirmPasskeyResponseError)
+
+export const getConfirmPasskeyUrl = () => {
+
+
+
+
+  return `/api/passkeys/confirm`
+}
+
+/**
+ * `response` is the browser's assertion. It must answer the session's challenge (at most 5 minutes old,
+ * used once), with one of this admin's own passkeys in this shop, user verified, its counter higher than
+ * last time. Else 400 "That passkey didn't work. Try again." (audited as passkey.refused with the reason),
+ * and the session's last confirmation stays as it was.
+ * @summary Confirm it's this admin, for the sensitive actions of the next 15 minutes (admin)
+ */
+export const confirmPasskey = async (passkeyAssertion: PasskeyAssertion, options?: Parameters<typeof shopFetch>[1]): Promise<confirmPasskeyResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return shopFetch<confirmPasskeyResponse>(getConfirmPasskeyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(passkeyAssertion)
+  }
+);}
+
+
+
+
+
+export const getConfirmPasskeyMutationKey = () => ['confirmPasskey'] as const;
+
+export const getConfirmPasskeyMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmPasskey>>, TError,ConfirmPasskeyMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmPasskey>>, TError,ConfirmPasskeyMutationVariables, TContext> => {
+
+const mutationKey = getConfirmPasskeyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmPasskey>>, ConfirmPasskeyMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  confirmPasskey(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmPasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof confirmPasskey>>>
+    export type ConfirmPasskeyMutationBody = BodyType<PasskeyAssertion>
+    export type ConfirmPasskeyMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>
+    export type ConfirmPasskeyMutationVariables = {data: BodyType<PasskeyAssertion>}
+
+    /**
+ * @summary Confirm it's this admin, for the sensitive actions of the next 15 minutes (admin)
+ */
+export const useConfirmPasskey = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmPasskey>>, TError,ConfirmPasskeyMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof confirmPasskey>>,
+        TError,
+        ConfirmPasskeyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getConfirmPasskeyMutationOptions(options), queryClient);
+    }
 
 export type listTicketsResponse200 = {
   data: ListTickets200
@@ -1572,7 +2148,7 @@ export type uploadCatalogResponse400 = {
 }
 
 export type uploadCatalogResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -1609,7 +2185,7 @@ export const getUploadCatalogUrl = () => {
  * code replacing the earlier one. At most 5000 rows and 1 MiB; codes 1 to 20 characters; `sided` yes or no;
  * prices from 0 to 99999.99 with at most 2 decimals. A bad file is a 400 naming the missing column or the
  * first bad row (the header is row 1).
- * @summary Replace the shop's parts catalog with a CSV file (admin)
+ * @summary Replace the shop's parts catalog with a CSV file (admin; sensitive)
  */
 export const uploadCatalog = async (uploadCatalogBody: string, options?: Parameters<typeof shopFetch>[1]): Promise<uploadCatalogResponse> => {
 
@@ -1642,7 +2218,7 @@ return shopFetch<uploadCatalogResponse>(getUploadCatalogUrl(),
 
 export const getUploadCatalogMutationKey = () => ['uploadCatalog'] as const;
 
-export const getUploadCatalogMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+export const getUploadCatalogMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext> => {
 
@@ -1671,13 +2247,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UploadCatalogMutationResult = NonNullable<Awaited<ReturnType<typeof uploadCatalog>>>
     export type UploadCatalogMutationBody = BodyType<string>
-    export type UploadCatalogMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>
+    export type UploadCatalogMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>
     export type UploadCatalogMutationVariables = {data: BodyType<string>}
 
     /**
- * @summary Replace the shop's parts catalog with a CSV file (admin)
+ * @summary Replace the shop's parts catalog with a CSV file (admin; sensitive)
  */
-export const useUploadCatalog = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+export const useUploadCatalog = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadCatalog>>, TError,UploadCatalogMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof uploadCatalog>>,
@@ -1827,7 +2403,7 @@ export type saveSettingsResponse400 = {
 }
 
 export type saveSettingsResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -1862,7 +2438,7 @@ export const getSaveSettingsUrl = () => {
  * Every field the admin may change, with the `version` read. The rule and the first invoice number are not
  * taken: a body holding either (or any other key) is a 400. A bad field is a 400 naming it. Someone else saved
  * since `version`: 409 with the settings stored now (`current`), nothing changed.
- * @summary Save the shop's settings (admin)
+ * @summary Save the shop's settings (admin; sensitive)
  */
 export const saveSettings = async (settingsEdit: SettingsEdit, options?: Parameters<typeof shopFetch>[1]): Promise<saveSettingsResponse> => {
 
@@ -1895,7 +2471,7 @@ return shopFetch<saveSettingsResponse>(getSaveSettingsUrl(),
 
 export const getSaveSettingsMutationKey = () => ['saveSettings'] as const;
 
-export const getSaveSettingsMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | SettingsConflict>,
+export const getSaveSettingsMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | SettingsConflict>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveSettings>>, TError,SaveSettingsMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof saveSettings>>, TError,SaveSettingsMutationVariables, TContext> => {
 
@@ -1924,13 +2500,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SaveSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof saveSettings>>>
     export type SaveSettingsMutationBody = BodyType<SettingsEdit>
-    export type SaveSettingsMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | SettingsConflict>
+    export type SaveSettingsMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | SettingsConflict>
     export type SaveSettingsMutationVariables = {data: BodyType<SettingsEdit>}
 
     /**
- * @summary Save the shop's settings (admin)
+ * @summary Save the shop's settings (admin; sensitive)
  */
-export const useSaveSettings = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | SettingsConflict>,
+export const useSaveSettings = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | SettingsConflict>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveSettings>>, TError,SaveSettingsMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveSettings>>,
@@ -1952,7 +2528,7 @@ export type uploadLogoResponse400 = {
 }
 
 export type uploadLogoResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -1987,7 +2563,7 @@ export const getUploadLogoUrl = () => {
  * The image itself as the body, PNG, JPEG or SVG, at most 256 KiB. Another type, or a file that is not the
  * image its type says, is a 400; a bigger one is a 413 (refused before more of it is read). GET /shop-logo
  * serves it (an SVG never runs script there).
- * @summary Set the shop's logo, printed on its bills (admin)
+ * @summary Set the shop's logo, printed on its bills (admin; sensitive)
  */
 export const uploadLogo = async (uploadLogoBody: Blob, options?: Parameters<typeof shopFetch>[1]): Promise<uploadLogoResponse> => {
 
@@ -2020,7 +2596,7 @@ return shopFetch<uploadLogoResponse>(getUploadLogoUrl(),
 
 export const getUploadLogoMutationKey = () => ['uploadLogo'] as const;
 
-export const getUploadLogoMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+export const getUploadLogoMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,UploadLogoMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,UploadLogoMutationVariables, TContext> => {
 
@@ -2049,13 +2625,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UploadLogoMutationResult = NonNullable<Awaited<ReturnType<typeof uploadLogo>>>
     export type UploadLogoMutationBody = BodyType<Blob>
-    export type UploadLogoMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>
+    export type UploadLogoMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>
     export type UploadLogoMutationVariables = {data: BodyType<Blob>}
 
     /**
- * @summary Set the shop's logo, printed on its bills (admin)
+ * @summary Set the shop's logo, printed on its bills (admin; sensitive)
  */
-export const useUploadLogo = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | Error>,
+export const useUploadLogo = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | Error>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,UploadLogoMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof uploadLogo>>,
@@ -2072,7 +2648,7 @@ export type removeLogoResponse204 = {
 }
 
 export type removeLogoResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -2099,7 +2675,7 @@ export const getRemoveLogoUrl = () => {
 }
 
 /**
- * @summary Remove the shop's logo (admin)
+ * @summary Remove the shop's logo (admin; sensitive)
  */
 export const removeLogo = async ( options?: Parameters<typeof shopFetch>[1]): Promise<removeLogoResponse> => {
 
@@ -2118,7 +2694,7 @@ export const removeLogo = async ( options?: Parameters<typeof shopFetch>[1]): Pr
 
 export const getRemoveLogoMutationKey = () => ['removeLogo'] as const;
 
-export const getRemoveLogoMutationOptions = <TError = ErrorType<SignInResponse | NotAllowedResponse>,
+export const getRemoveLogoMutationOptions = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeLogo>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof removeLogo>>, TError,void, TContext> => {
 
@@ -2147,13 +2723,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveLogoMutationResult = NonNullable<Awaited<ReturnType<typeof removeLogo>>>
 
-    export type RemoveLogoMutationError = ErrorType<SignInResponse | NotAllowedResponse>
+    export type RemoveLogoMutationError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>
 
 
     /**
- * @summary Remove the shop's logo (admin)
+ * @summary Remove the shop's logo (admin; sensitive)
  */
-export const useRemoveLogo = <TError = ErrorType<SignInResponse | NotAllowedResponse>,
+export const useRemoveLogo = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeLogo>>, TError,void, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeLogo>>,
@@ -2324,7 +2900,7 @@ export const getListMechanicsUrl = () => {
 }
 
 /**
- * @summary Active mechanics' names (admin)
+ * @summary The technicians the desk can pick (admin)
  */
 export const listMechanics = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listMechanicsResponse> => {
 
@@ -2395,7 +2971,7 @@ export function useListMechanics<TData = Awaited<ReturnType<typeof listMechanics
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Active mechanics' names (admin)
+ * @summary The technicians the desk can pick (admin)
  */
 
 export function useListMechanics<TData = Awaited<ReturnType<typeof listMechanics>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
@@ -2449,7 +3025,7 @@ export const getListUsersUrl = () => {
 }
 
 /**
- * @summary Every account (admin)
+ * @summary The shop's members (admin)
  */
 export const listUsers = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listUsersResponse> => {
 
@@ -2520,7 +3096,7 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Every account (admin)
+ * @summary The shop's members (admin)
  */
 
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
@@ -2541,47 +3117,178 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
 
 
 
-export type addUserResponse200 = {
-  data: User
+export type listPeopleResponse200 = {
+  data: PeopleList
   status: 200
 }
 
-export type addUserResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type addUserResponse401 = {
+export type listPeopleResponse401 = {
   data: SignInResponse
   status: 401
 }
 
-export type addUserResponse403 = {
+export type listPeopleResponse403 = {
   data: NotAllowedResponse
   status: 403
 }
 
-export type addUserResponseSuccess = (addUserResponse200) & {
+export type listPeopleResponseSuccess = (listPeopleResponse200) & {
   headers: Headers;
 };
-export type addUserResponseError = (addUserResponse400 | addUserResponse401 | addUserResponse403) & {
+export type listPeopleResponseError = (listPeopleResponse401 | listPeopleResponse403) & {
   headers: Headers;
 };
 
-export type addUserResponse = (addUserResponseSuccess | addUserResponseError)
+export type listPeopleResponse = (listPeopleResponseSuccess | listPeopleResponseError)
 
-export const getAddUserUrl = () => {
-
-
+export const getListPeopleUrl = () => {
 
 
-  return `/api/users`
+
+
+  return `/api/people`
 }
 
 /**
- * @summary A new account (admin)
+ * Members by id, removed ones included (`active` false), with how many passkeys each has; the invites that can
+ * still be accepted, oldest first. The emails are the shop's staff's (Google accounts), shown to its admins only.
+ * `techSignIn`: whether technicians can sign in now (while not, the page can't invite one).
+ * @summary The shop's members and live invites (admin)
  */
-export const addUser = async (newUser: NewUser, options?: Parameters<typeof shopFetch>[1]): Promise<addUserResponse> => {
+export const listPeople = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listPeopleResponse> => {
+
+  return shopFetch<listPeopleResponse>(getListPeopleUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPeopleQueryKey = () => {
+    return [
+    `/api/people`
+    ] as const;
+    }
+
+
+export const getListPeopleQueryOptions = <TData = Awaited<ReturnType<typeof listPeople>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPeopleQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPeople>>> = ({ signal }) => listPeople({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListPeopleQueryResult = NonNullable<Awaited<ReturnType<typeof listPeople>>>
+export type ListPeopleQueryError = ErrorType<SignInResponse | NotAllowedResponse>
+
+
+export function useListPeople<TData = Awaited<ReturnType<typeof listPeople>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPeople>>,
+          TError,
+          Awaited<ReturnType<typeof listPeople>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListPeople<TData = Awaited<ReturnType<typeof listPeople>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPeople>>,
+          TError,
+          Awaited<ReturnType<typeof listPeople>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListPeople<TData = Awaited<ReturnType<typeof listPeople>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The shop's members and live invites (admin)
+ */
+
+export function useListPeople<TData = Awaited<ReturnType<typeof listPeople>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPeople>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListPeopleQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type invitePersonResponse201 = {
+  data: Invite
+  status: 201
+}
+
+export type invitePersonResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type invitePersonResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type invitePersonResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type invitePersonResponseSuccess = (invitePersonResponse201) & {
+  headers: Headers;
+};
+export type invitePersonResponseError = (invitePersonResponse400 | invitePersonResponse401 | invitePersonResponse403) & {
+  headers: Headers;
+};
+
+export type invitePersonResponse = (invitePersonResponseSuccess | invitePersonResponseError)
+
+export const getInvitePersonUrl = () => {
+
+
+
+
+  return `/api/people/invites`
+}
+
+/**
+ * The invite lasts 7 days; the first Continue with Google with that address (any case, spaces trimmed) accepts
+ * it. A bad address, an address already invited or already a member's, or a Technician while technicians can't
+ * sign in ("Technicians don't sign in yet.") is a 400.
+ * @summary Invite someone by their Google email (admin; sensitive)
+ */
+export const invitePerson = async (newInvite: NewInvite, options?: Parameters<typeof shopFetch>[1]): Promise<invitePersonResponse> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2597,12 +3304,12 @@ export const addUser = async (newUser: NewUser, options?: Parameters<typeof shop
     }
     return headers;
   };
-return shopFetch<addUserResponse>(getAddUserUrl(),
+return shopFetch<invitePersonResponse>(getInvitePersonUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(newUser)
+    body: JSON.stringify(newInvite)
   }
 );}
 
@@ -2610,13 +3317,13 @@ return shopFetch<addUserResponse>(getAddUserUrl(),
 
 
 
-export const getAddUserMutationKey = () => ['addUser'] as const;
+export const getInvitePersonMutationKey = () => ['invitePerson'] as const;
 
-export const getAddUserMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext> => {
+export const getInvitePersonMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof invitePerson>>, TError,InvitePersonMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof invitePerson>>, TError,InvitePersonMutationVariables, TContext> => {
 
-const mutationKey = getAddUserMutationKey();
+const mutationKey = getInvitePersonMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -2626,10 +3333,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addUser>>, AddUserMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof invitePerson>>, InvitePersonMutationVariables> = (props) => {
           const {data} = props ?? {};
 
-          return  addUser(data,requestOptions)
+          return  invitePerson(data,requestOptions)
         }
 
 
@@ -2639,75 +3346,178 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type AddUserMutationResult = NonNullable<Awaited<ReturnType<typeof addUser>>>
-    export type AddUserMutationBody = BodyType<NewUser>
-    export type AddUserMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>
-    export type AddUserMutationVariables = {data: BodyType<NewUser>}
+    export type InvitePersonMutationResult = NonNullable<Awaited<ReturnType<typeof invitePerson>>>
+    export type InvitePersonMutationBody = BodyType<NewInvite>
+    export type InvitePersonMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>
+    export type InvitePersonMutationVariables = {data: BodyType<NewInvite>}
 
     /**
- * @summary A new account (admin)
+ * @summary Invite someone by their Google email (admin; sensitive)
  */
-export const useAddUser = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+export const useInvitePerson = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof invitePerson>>, TError,InvitePersonMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof addUser>>,
+        Awaited<ReturnType<typeof invitePerson>>,
         TError,
-        AddUserMutationVariables,
+        InvitePersonMutationVariables,
         TContext
       > => {
-      return useMutation(getAddUserMutationOptions(options), queryClient);
+      return useMutation(getInvitePersonMutationOptions(options), queryClient);
     }
 
-export type changeUserResponse200 = {
-  data: User
-  status: 200
+export type withdrawInviteResponse204 = {
+  data: void
+  status: 204
 }
 
-export type changeUserResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type changeUserResponse401 = {
-  data: SignInResponse
+export type withdrawInviteResponse401 = {
+  data: SignInOrConfirmResponse
   status: 401
 }
 
-export type changeUserResponse403 = {
+export type withdrawInviteResponse403 = {
   data: NotAllowedResponse
   status: 403
 }
 
-export type changeUserResponse404 = {
+export type withdrawInviteResponse404 = {
   data: NotFoundResponse
   status: 404
 }
 
-export type changeUserResponseSuccess = (changeUserResponse200) & {
+export type withdrawInviteResponseSuccess = (withdrawInviteResponse204) & {
   headers: Headers;
 };
-export type changeUserResponseError = (changeUserResponse400 | changeUserResponse401 | changeUserResponse403 | changeUserResponse404) & {
+export type withdrawInviteResponseError = (withdrawInviteResponse401 | withdrawInviteResponse403 | withdrawInviteResponse404) & {
   headers: Headers;
 };
 
-export type changeUserResponse = (changeUserResponseSuccess | changeUserResponseError)
+export type withdrawInviteResponse = (withdrawInviteResponseSuccess | withdrawInviteResponseError)
 
-export const getChangeUserUrl = (id: number,) => {
-
-
+export const getWithdrawInviteUrl = (id: number,) => {
 
 
-  return `/api/users/${id}`
+
+
+  return `/api/people/invites/${id}`
 }
 
 /**
- * All or nothing: everything is checked before anything is written. A new secret or turning an account
- * off signs it out everywhere; the last active admin stays on. Changing your own password signs this
- * device back in (a new Set-Cookie).
- * @summary Reset a PIN / password, or turn an account on or off (admin)
+ * @summary Withdraw an invite (admin; sensitive)
  */
-export const changeUser = async (id: number,
-    userChange: UserChange, options?: Parameters<typeof shopFetch>[1]): Promise<changeUserResponse> => {
+export const withdrawInvite = async (id: number, options?: Parameters<typeof shopFetch>[1]): Promise<withdrawInviteResponse> => {
+
+  return shopFetch<withdrawInviteResponse>(getWithdrawInviteUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getWithdrawInviteMutationKey = () => ['withdrawInvite'] as const;
+
+export const getWithdrawInviteMutationOptions = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof withdrawInvite>>, TError,WithdrawInviteMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof withdrawInvite>>, TError,WithdrawInviteMutationVariables, TContext> => {
+
+const mutationKey = getWithdrawInviteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof withdrawInvite>>, WithdrawInviteMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  withdrawInvite(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type WithdrawInviteMutationResult = NonNullable<Awaited<ReturnType<typeof withdrawInvite>>>
+
+    export type WithdrawInviteMutationError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>
+    export type WithdrawInviteMutationVariables = {id: number}
+
+    /**
+ * @summary Withdraw an invite (admin; sensitive)
+ */
+export const useWithdrawInvite = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof withdrawInvite>>, TError,WithdrawInviteMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof withdrawInvite>>,
+        TError,
+        WithdrawInviteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getWithdrawInviteMutationOptions(options), queryClient);
+    }
+
+export type setPersonRoleResponse204 = {
+  data: void
+  status: 204
+}
+
+export type setPersonRoleResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type setPersonRoleResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type setPersonRoleResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type setPersonRoleResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type setPersonRoleResponseSuccess = (setPersonRoleResponse204) & {
+  headers: Headers;
+};
+export type setPersonRoleResponseError = (setPersonRoleResponse400 | setPersonRoleResponse401 | setPersonRoleResponse403 | setPersonRoleResponse404) & {
+  headers: Headers;
+};
+
+export type setPersonRoleResponse = (setPersonRoleResponseSuccess | setPersonRoleResponseError)
+
+export const getSetPersonRoleUrl = (id: number,) => {
+
+
+
+
+  return `/api/people/${id}/role`
+}
+
+/**
+ * Their sessions end at once (they sign in again in the new role); the same role again changes nothing. The
+ * shop's last active admin can't be made a Technician (400 "A shop needs at least one admin."), nor can anyone
+ * while technicians can't sign in (400 "Technicians don't sign in yet.").
+ * @summary Change someone's role (admin; sensitive)
+ */
+export const setPersonRole = async (id: number,
+    roleChange: RoleChange, options?: Parameters<typeof shopFetch>[1]): Promise<setPersonRoleResponse> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -2723,12 +3533,12 @@ export const changeUser = async (id: number,
     }
     return headers;
   };
-return shopFetch<changeUserResponse>(getChangeUserUrl(id),
+return shopFetch<setPersonRoleResponse>(getSetPersonRoleUrl(id),
   {
     ...options,
-    method: 'POST',
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(userChange)
+    body: JSON.stringify(roleChange)
   }
 );}
 
@@ -2736,13 +3546,13 @@ return shopFetch<changeUserResponse>(getChangeUserUrl(id),
 
 
 
-export const getChangeUserMutationKey = () => ['changeUser'] as const;
+export const getSetPersonRoleMutationKey = () => ['setPersonRole'] as const;
 
-export const getChangeUserMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext> => {
+export const getSetPersonRoleMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setPersonRole>>, TError,SetPersonRoleMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setPersonRole>>, TError,SetPersonRoleMutationVariables, TContext> => {
 
-const mutationKey = getChangeUserMutationKey();
+const mutationKey = getSetPersonRoleMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -2752,10 +3562,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeUser>>, ChangeUserMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setPersonRole>>, SetPersonRoleMutationVariables> = (props) => {
           const {id,data} = props ?? {};
 
-          return  changeUser(id,data,requestOptions)
+          return  setPersonRole(id,data,requestOptions)
         }
 
 
@@ -2765,24 +3575,379 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type ChangeUserMutationResult = NonNullable<Awaited<ReturnType<typeof changeUser>>>
-    export type ChangeUserMutationBody = BodyType<UserChange>
-    export type ChangeUserMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>
-    export type ChangeUserMutationVariables = {id: number;data: BodyType<UserChange>}
+    export type SetPersonRoleMutationResult = NonNullable<Awaited<ReturnType<typeof setPersonRole>>>
+    export type SetPersonRoleMutationBody = BodyType<RoleChange>
+    export type SetPersonRoleMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>
+    export type SetPersonRoleMutationVariables = {id: number;data: BodyType<RoleChange>}
 
     /**
- * @summary Reset a PIN / password, or turn an account on or off (admin)
+ * @summary Change someone's role (admin; sensitive)
  */
-export const useChangeUser = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+export const useSetPersonRole = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setPersonRole>>, TError,SetPersonRoleMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof changeUser>>,
+        Awaited<ReturnType<typeof setPersonRole>>,
         TError,
-        ChangeUserMutationVariables,
+        SetPersonRoleMutationVariables,
         TContext
       > => {
-      return useMutation(getChangeUserMutationOptions(options), queryClient);
+      return useMutation(getSetPersonRoleMutationOptions(options), queryClient);
     }
+
+export type resetPasskeysResponse204 = {
+  data: void
+  status: 204
+}
+
+export type resetPasskeysResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type resetPasskeysResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type resetPasskeysResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type resetPasskeysResponseSuccess = (resetPasskeysResponse204) & {
+  headers: Headers;
+};
+export type resetPasskeysResponseError = (resetPasskeysResponse401 | resetPasskeysResponse403 | resetPasskeysResponse404) & {
+  headers: Headers;
+};
+
+export type resetPasskeysResponse = (resetPasskeysResponseSuccess | resetPasskeysResponseError)
+
+export const getResetPasskeysUrl = (id: number,) => {
+
+
+
+
+  return `/api/people/${id}/passkeys`
+}
+
+/**
+ * Their sessions end at once; at their next sign-in they set up a passkey again.
+ * @summary Remove all of someone's passkeys (admin; sensitive)
+ */
+export const resetPasskeys = async (id: number, options?: Parameters<typeof shopFetch>[1]): Promise<resetPasskeysResponse> => {
+
+  return shopFetch<resetPasskeysResponse>(getResetPasskeysUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getResetPasskeysMutationKey = () => ['resetPasskeys'] as const;
+
+export const getResetPasskeysMutationOptions = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetPasskeys>>, TError,ResetPasskeysMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetPasskeys>>, TError,ResetPasskeysMutationVariables, TContext> => {
+
+const mutationKey = getResetPasskeysMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetPasskeys>>, ResetPasskeysMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  resetPasskeys(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResetPasskeysMutationResult = NonNullable<Awaited<ReturnType<typeof resetPasskeys>>>
+
+    export type ResetPasskeysMutationError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>
+    export type ResetPasskeysMutationVariables = {id: number}
+
+    /**
+ * @summary Remove all of someone's passkeys (admin; sensitive)
+ */
+export const useResetPasskeys = <TError = ErrorType<SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetPasskeys>>, TError,ResetPasskeysMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resetPasskeys>>,
+        TError,
+        ResetPasskeysMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResetPasskeysMutationOptions(options), queryClient);
+    }
+
+export type removePersonResponse204 = {
+  data: void
+  status: 204
+}
+
+export type removePersonResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type removePersonResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type removePersonResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type removePersonResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type removePersonResponseSuccess = (removePersonResponse204) & {
+  headers: Headers;
+};
+export type removePersonResponseError = (removePersonResponse400 | removePersonResponse401 | removePersonResponse403 | removePersonResponse404) & {
+  headers: Headers;
+};
+
+export type removePersonResponse = (removePersonResponseSuccess | removePersonResponseError)
+
+export const getRemovePersonUrl = (id: number,) => {
+
+
+
+
+  return `/api/people/${id}`
+}
+
+/**
+ * Their sessions end and their passkeys are deleted at once; signing in again they get "You don't have access…"
+ * until invited again, and then set up a passkey again. The shop's last active admin can't be removed (400 "A shop
+ * needs at least one admin.").
+ * @summary Remove someone from the shop (admin; sensitive)
+ */
+export const removePerson = async (id: number, options?: Parameters<typeof shopFetch>[1]): Promise<removePersonResponse> => {
+
+  return shopFetch<removePersonResponse>(getRemovePersonUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemovePersonMutationKey = () => ['removePerson'] as const;
+
+export const getRemovePersonMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePerson>>, TError,RemovePersonMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removePerson>>, TError,RemovePersonMutationVariables, TContext> => {
+
+const mutationKey = getRemovePersonMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removePerson>>, RemovePersonMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  removePerson(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemovePersonMutationResult = NonNullable<Awaited<ReturnType<typeof removePerson>>>
+
+    export type RemovePersonMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>
+    export type RemovePersonMutationVariables = {id: number}
+
+    /**
+ * @summary Remove someone from the shop (admin; sensitive)
+ */
+export const useRemovePerson = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePerson>>, TError,RemovePersonMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removePerson>>,
+        TError,
+        RemovePersonMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemovePersonMutationOptions(options), queryClient);
+    }
+
+export type listAuditResponse200 = {
+  data: AuditPage
+  status: 200
+}
+
+export type listAuditResponse400 = {
+  data: BadRequestResponse
+  status: 400
+}
+
+export type listAuditResponse401 = {
+  data: SignInOrConfirmResponse
+  status: 401
+}
+
+export type listAuditResponse403 = {
+  data: NotAllowedResponse
+  status: 403
+}
+
+export type listAuditResponseSuccess = (listAuditResponse200) & {
+  headers: Headers;
+};
+export type listAuditResponseError = (listAuditResponse400 | listAuditResponse401 | listAuditResponse403) & {
+  headers: Headers;
+};
+
+export type listAuditResponse = (listAuditResponseSuccess | listAuditResponseError)
+
+export const getListAuditUrl = (params?: ListAuditParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/audit?${stringifiedParams}` : `/api/audit`
+}
+
+/**
+ * Every sign-in, sign-out and change, as written in the change's own transaction. `actor` is the member's name,
+ * or `cli` for the server's command line. `detail` holds ids, numbers and field names only: never what was
+ * typed, a customer's details or an email.
+ * @summary The shop's audit log, newest first (admin; sensitive)
+ */
+export const listAudit = async (params?: ListAuditParams, options?: Parameters<typeof shopFetch>[1]): Promise<listAuditResponse> => {
+
+  return shopFetch<listAuditResponse>(getListAuditUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAuditQueryKey = (params?: ListAuditParams,) => {
+    return [
+    `/api/audit`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAuditQueryOptions = <TData = Awaited<ReturnType<typeof listAudit>>, TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>>(params?: ListAuditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAuditQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAudit>>> = ({ signal }) => listAudit(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAuditQueryResult = NonNullable<Awaited<ReturnType<typeof listAudit>>>
+export type ListAuditQueryError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>
+
+
+export function useListAudit<TData = Awaited<ReturnType<typeof listAudit>>, TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>>(
+ params: undefined |  ListAuditParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAudit>>,
+          TError,
+          Awaited<ReturnType<typeof listAudit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAudit<TData = Awaited<ReturnType<typeof listAudit>>, TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>>(
+ params?: ListAuditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAudit>>,
+          TError,
+          Awaited<ReturnType<typeof listAudit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAudit<TData = Awaited<ReturnType<typeof listAudit>>, TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>>(
+ params?: ListAuditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The shop's audit log, newest first (admin; sensitive)
+ */
+
+export function useListAudit<TData = Awaited<ReturnType<typeof listAudit>>, TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse>>(
+ params?: ListAuditParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAudit>>, TError, TData>>, request?: SecondParameter<typeof shopFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAuditQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export type listInvoicesResponse200 = {
   data: ListInvoices200
@@ -5036,7 +6201,7 @@ export type deleteOwnBillResponse400 = {
 }
 
 export type deleteOwnBillResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -5078,7 +6243,7 @@ export const getDeleteOwnBillUrl = (no: string,) => {
  * with its lines and deposits, removes the bill and all its revisions, and keeps a note (GET
  * /api/own-bills/deleted). The number is never issued again. Another version: 409 with the stored ticket.
  * `reason`: optional, at most 200 characters once trimmed, no control characters (else 400).
- * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+ * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin; sensitive)
  */
 export const deleteOwnBill = async (no: string,
     billDelete: BillDelete, options?: Parameters<typeof shopFetch>[1]): Promise<deleteOwnBillResponse> => {
@@ -5112,7 +6277,7 @@ return shopFetch<deleteOwnBillResponse>(getDeleteOwnBillUrl(no),
 
 export const getDeleteOwnBillMutationKey = () => ['deleteOwnBill'] as const;
 
-export const getDeleteOwnBillMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+export const getDeleteOwnBillMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext> => {
 
@@ -5141,13 +6306,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeleteOwnBillMutationResult = NonNullable<Awaited<ReturnType<typeof deleteOwnBill>>>
     export type DeleteOwnBillMutationBody = BodyType<BillDelete>
-    export type DeleteOwnBillMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>
+    export type DeleteOwnBillMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>
     export type DeleteOwnBillMutationVariables = {no: string;data: BodyType<BillDelete>}
 
     /**
- * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+ * @summary Delete our bill - its ticket goes back to approved; the number is skipped (admin; sensitive)
  */
-export const useDeleteOwnBill = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+export const useDeleteOwnBill = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteOwnBill>>, TError,DeleteOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteOwnBill>>,
@@ -5321,7 +6486,7 @@ export type fixOwnBillResponse400 = {
 }
 
 export type fixOwnBillResponse401 = {
-  data: SignInResponse
+  data: SignInOrConfirmResponse
   status: 401
 }
 
@@ -5362,7 +6527,7 @@ export const getFixOwnBillUrl = (no: string,) => {
  * rules; the filled ticket may change; it keeps a mechanic and a line); `version` is the ticket's. The new
  * revision keeps revision 1's date and time; earlier revisions are never changed. Another version: 409
  * with the stored ticket.
- * @summary Fix our bill - edit its ticket and store a new revision under the same number (admin)
+ * @summary Fix our bill - edit its ticket and store a new revision under the same number (admin; sensitive)
  */
 export const fixOwnBill = async (no: string,
     billFix: BillFix, options?: Parameters<typeof shopFetch>[1]): Promise<fixOwnBillResponse> => {
@@ -5396,7 +6561,7 @@ return shopFetch<fixOwnBillResponse>(getFixOwnBillUrl(no),
 
 export const getFixOwnBillMutationKey = () => ['fixOwnBill'] as const;
 
-export const getFixOwnBillMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+export const getFixOwnBillMutationOptions = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fixOwnBill>>, TError,FixOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof fixOwnBill>>, TError,FixOwnBillMutationVariables, TContext> => {
 
@@ -5425,13 +6590,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type FixOwnBillMutationResult = NonNullable<Awaited<ReturnType<typeof fixOwnBill>>>
     export type FixOwnBillMutationBody = BodyType<BillFix>
-    export type FixOwnBillMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>
+    export type FixOwnBillMutationError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>
     export type FixOwnBillMutationVariables = {no: string;data: BodyType<BillFix>}
 
     /**
- * @summary Fix our bill - edit its ticket and store a new revision under the same number (admin)
+ * @summary Fix our bill - edit its ticket and store a new revision under the same number (admin; sensitive)
  */
-export const useFixOwnBill = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
+export const useFixOwnBill = <TError = ErrorType<BadRequestResponse | SignInOrConfirmResponse | NotAllowedResponse | NotFoundResponse | ConflictResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fixOwnBill>>, TError,FixOwnBillMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof fixOwnBill>>,

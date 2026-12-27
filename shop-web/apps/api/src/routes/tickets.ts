@@ -21,13 +21,14 @@ import {
   STATUSES,
   type Ticket,
 } from '@shop/domain';
-import { type Accounts, asSession, casefold, type Session } from '../accounts';
+import { asSession, casefold, type Session } from '../accounts';
 import { BadInput } from '../errors';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { type ShopCtx, shopRoute } from '../http/shop-route';
+import type { Memberships } from '../people/memberships';
 import type { Q } from '../pg/db';
 import type { SettingsStore } from '../settings/store';
 import { asJson, mine, queryValues, reach, sees, signedIn } from '../view';
@@ -59,11 +60,14 @@ const same = (a: unknown, b: unknown): boolean =>
   casefold(squash(a)) === casefold(squash(b));
 
 /**
- * The technicians the desk can pick: the active mechanic accounts' names, then the shop's names-only technicians
- * (its settings' `technicianNames`) that no account already has (case and spaces ignored).
+ * The technicians the desk can pick: the active technician members' names (by name), then the shop's names-only
+ * technicians (its settings' `technicianNames`) that no member already has (case and spaces ignored).
  */
-export async function technicianChoices(q: Q, accounts: Accounts, settings: SettingsStore): Promise<string[]> {
-  const names = (await accounts.list(q, 'mechanic', true)).map((u) => u.name);
+export async function technicianChoices(q: Q, memberships: Memberships, settings: SettingsStore): Promise<string[]> {
+  const names = (await memberships.list(q))
+    .filter((m) => m.active && m.role === 'mechanic')
+    .map((m) => m.name)
+    .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0));
   for (const n of (await settings.get(q)).technicianNames) if (!names.some((m) => same(m, n))) names.push(n);
   return names;
 }
@@ -120,6 +124,35 @@ const idOf = (req: Request): number => Number(req.params['id']);
 /** What a change of one ticket does. */
 type Change = 'edit' | 'move' | 'delete' | 'restore';
 
+/** Kept by the save itself, or by the desk's having it open: not a change anyone made. Deposits are audited apart. */
+const UNAUDITED = new Set(['version', 'updated', 'created', 'mech_edit', 'deposits']);
+
+/**
+ * The audit entries for ticket `after` (`before`: as it was, null for a new one): the names of the fields that changed
+ * (ticket.change, for an edit or a move), and deposits added (deposit.add) or changed or taken off (deposit.change),
+ * counted. Never a value.
+ */
+async function auditTicket(ctx: ShopCtx, before: Ticket | null, after: Ticket, change: Change | 'create'): Promise<void> {
+  const target = `ticket#${after.id}`;
+  if (change === 'create') await ctx.audit('ticket.create', target);
+  else if (change === 'delete' || change === 'restore') await ctx.audit(`ticket.${change}`, target);
+  else {
+    const was = before as unknown as Record<string, unknown>;
+    const now = after as unknown as Record<string, unknown>;
+    const fields = [...new Set([...Object.keys(was), ...Object.keys(now)])]
+      .filter((k) => !UNAUDITED.has(k) && JSON.stringify(was[k]) !== JSON.stringify(now[k]))
+      .sort();
+    if (fields.length) await ctx.audit('ticket.change', target, { fields: fields.join(',') });
+  }
+  const old = new Map((before?.deposits ?? []).map((d) => [d.id, JSON.stringify(d)]));
+  const added = after.deposits.filter((d) => !old.has(d.id)).length;
+  const kept = new Set(after.deposits.map((d) => d.id));
+  const changed =
+    after.deposits.filter((d) => old.has(d.id) && old.get(d.id) !== JSON.stringify(d)).length + [...old.keys()].filter((id) => !kept.has(id)).length;
+  if (added) await ctx.audit('deposit.add', target, { count: added });
+  if (changed) await ctx.audit('deposit.change', target, { count: changed });
+}
+
 /** 404 or 410 for a ticket this caller may not open (reach), with `missing` as the 404's message; true if sent. */
 function unreachable(res: Response, s: Session, t: Ticket | null, missing: string): boolean {
   const r = t ? reach(s, t) : 'hidden';
@@ -135,13 +168,14 @@ function unreachable(res: Response, s: Session, t: Ticket | null, missing: strin
  * A mechanic deletes any ticket they may open; edits and moves only their own (or accepts a waiting one).
  */
 async function changeTicket(
-  { q, user }: ShopCtx,
+  ctx: ShopCtx,
   req: Request,
   res: Response,
   change: Change,
 ): Promise<void> {
-  const { store, ownBills, accounts, settings } = depsOf(req);
-  const choices = await technicianChoices(q, accounts, settings);
+  const { q, user } = ctx;
+  const { store, ownBills, memberships, settings } = depsOf(req);
+  const choices = await technicianChoices(q, memberships, settings);
   const id = idOf(req);
   const s = asSession(user);
   const role = s.role as keyof typeof WHO;
@@ -162,6 +196,7 @@ async function changeTicket(
     return void res.status(403).json({ error: 'not allowed' }); // someone else's job (or waiting: only accepting it)
   if (s.role === 'admin' && change === 'edit' && !deleted && Object.hasOwn(d, 'mechanic'))
     d['mechanic'] = mechanicNamed(choices, d['mechanic'], t.mechanic); // an active account, or left as it is
+  const before = structuredClone(t);
   try {
     if (deleted && (change === 'edit' || change === 'move'))
       throw new Refused("can't change a deleted ticket"); // restore it first
@@ -177,7 +212,9 @@ async function changeTicket(
     else restore(t);
     // R12: only the desk's edit that sent deposits (validated by edit above) replaces a stored value it can't read
     const depositsSent = change === 'edit' && s.role === 'admin' && Object.hasOwn(d, 'deposits');
-    res.json(asJson(await store.save(q, t, version, { depositsSent }), role));
+    const saved = await store.save(q, t, version, { depositsSent });
+    await auditTicket(ctx, before, saved, change); // in this transaction: a save that fails leaves none
+    res.json(asJson(saved, role));
   } catch (e) {
     if (!(e instanceof Stale || e instanceof Refused)) throw e;
     const now = e instanceof Stale ? e.ticket : await store.get(q, t.id); // the stored one, unedited
@@ -240,9 +277,10 @@ export function ticketRoutes(): Router {
   );
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
-  r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user, onCommit }, req, res) => {
-    const { store, accounts, settings } = depsOf(req);
-    const choices = await technicianChoices(q, accounts, settings);
+  r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async (ctx, req, res) => {
+    const { q, shopId, user, onCommit } = ctx;
+    const { store, memberships, settings } = depsOf(req);
+    const choices = await technicianChoices(q, memberships, settings);
     const s = asSession(user);
     const body = req.body as Body;
     const estimate = s.role === 'admin' && body['estimate'] === true;
@@ -278,6 +316,7 @@ export function ticketRoutes(): Router {
     if (t && unreachable(res, s, t, 'not found')) return;
     if (!t) {
       const fresh = await store.create(q, d, estimate ? ESTIMATE : 'waiting');
+      await auditTicket(ctx, null, fresh, 'create');
       t = fresh;
       // remembered only once kept: a rolled-back create's id is given out again, and must not answer this token
       if (key !== null)

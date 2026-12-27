@@ -106,8 +106,7 @@ test('no kiosk', async ({ page }) => {
   await signIn(page.context().request, 'admin', 'Owner Test');
   await page.goto('/admin');
   await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('button', { name: 'Technicians & admins' }).click();
-  await expect(page.locator('#viewUsers')).toBeVisible();
+  await expect(page.locator('#menuPanel')).toBeVisible();
   await expect(page.locator('body')).not.toContainText('Check-in iPad');
   await expect(page.locator('#btnKiosk, #btnRevoke')).toHaveCount(0);
   expect(await page.content()).not.toContain('/api/kiosk');

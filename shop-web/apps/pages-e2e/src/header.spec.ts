@@ -1,5 +1,5 @@
 // The header on the desk and the admin app: New ticket and Bill history big and first, everything else in the ☰
-// menu (opens and closes with its button, Escape or a click outside); /admin#new, #users, #deleted open that screen.
+// menu (opens and closes with its button, Escape or a click outside); /admin#new and #deleted open that screen.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { SHOP_NAME, signIn } from './shop';
@@ -17,14 +17,17 @@ test('desk: New ticket and Bill history are big and visible; the rest is in the 
   const header = page.getByRole('banner');
   await expect(header.getByRole('button', { name: 'New ticket' })).toBeVisible();
   await expect(header.getByRole('link', { name: 'Bill history' })).toBeVisible();
-  for (const name of ['Technicians & admins', 'Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeHidden();
+  for (const name of ['Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeHidden();
   const big = await header.getByRole('button', { name: 'New ticket' }).boundingBox();
   expect(big?.height).toBeGreaterThanOrEqual(52);
 
   await menuButton(page).click();
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
-  for (const name of ['Technicians & admins', 'Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeVisible();
+  for (const name of ['Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeVisible();
+  await expect(header.getByRole('link', { name: 'People' })).toHaveAttribute('href', '/people');
+  await expect(header.getByRole('link', { name: 'Audit log' })).toHaveAttribute('href', '/audit');
   await expect(header.getByRole('link', { name: 'Job mapping' })).toHaveCount(0);
+  await expect(header.getByText('Technicians & admins')).toHaveCount(0); // passwords are gone: so is their screen
   await expect(header.getByText('Signed in as Owner Test')).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.keyboard.press('Escape');
@@ -36,12 +39,12 @@ test('desk: New ticket and Bill history are big and visible; the rest is in the 
   await expect(header.getByRole('button', { name: 'Deleted' })).toBeHidden();
 
   await menuButton(page).click();
-  await header.getByRole('button', { name: 'Technicians & admins' }).click();
-  await expect(page.locator('#title')).toHaveText('Technicians & admins');
+  await header.getByRole('button', { name: 'Deleted' }).click();
+  await expect(page.locator('#title')).toHaveText('Deleted');
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false'); // picking closes it
 });
 
-test('desk: #new, #users and #deleted open that screen, once', async ({ page }) => {
+test('desk: #new and #deleted open that screen, once', async ({ page }) => {
   await desk(page, '#new');
   await expect(page.locator('#title')).toHaveText('New ticket');
   await expect(page).toHaveURL(/\/admin$/);
@@ -53,8 +56,6 @@ test('desk: #new, #users and #deleted open that screen, once', async ({ page }) 
   await page.locator('#d-note').pressSequentially('paid at desk');
   await expect(page.locator('#d-note')).toHaveValue('PAID AT DESK');
   page.on('dialog', (d) => void d.accept());
-  await page.goto('/admin#users');
-  await expect(page.locator('#title')).toHaveText('Technicians & admins');
   await page.goto('/admin#deleted');
   await expect(page.locator('#title')).toHaveText('Deleted');
 });

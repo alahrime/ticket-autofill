@@ -9,8 +9,10 @@ import {
   vinWarning,
 } from '@shop/domain';
 import { asSession, type Session } from './accounts';
+import { depsOf } from './http/deps';
 import { noteActor } from './http/log';
 import { sessionOf, type SignedIn } from './http/security';
+import { confirmedRecently } from './signin/sessions';
 
 // tickets.Ticket / Line / Deposit fields in dataclass order: asdict() shows these and nothing else
 const TICKET_FIELDS = [
@@ -108,11 +110,20 @@ export const sessionIn = (res: Response): Session =>
 /** The shop of the session signedIn found. */
 export const shopIn = (res: Response): number => res.locals['shopId'] as number;
 
+/** What a route asks of an admin beyond their role (a technician is never asked for a passkey). */
+export type Gate = {
+  /** Needs a passkey confirmation in the last 15 minutes: 401 {error: 'confirm'} without one. */
+  sensitive?: boolean;
+  /** Works before the admin has a passkey (enrolment, /api/me); every other route answers 403 {error: 'enrol'}. */
+  unenrolled?: boolean;
+};
+
 /**
- * The caller's live session, noted for the log line; null once it has answered 401 (no live session) or 403 (its
- * role isn't one of `roles`; none given: any signed-in role).
+ * The caller's live session, noted for the log line; null once it has answered 401 (no live session), 403 (its
+ * role isn't one of `roles`, none given: any signed-in role), 403 `enrol` (an admin with no passkey, unless
+ * `gate.unenrolled`) or 401 `confirm` (`gate.sensitive`, and no confirmation in the last 15 minutes).
  */
-export async function admit(req: Request, res: Response, roles: readonly string[]): Promise<SignedIn | null> {
+export async function admit(req: Request, res: Response, roles: readonly string[], gate: Gate = {}): Promise<SignedIn | null> {
   const found = await sessionOf(req, res);
   noteActor(res, found?.user ?? null);
   if (!found) {
@@ -123,19 +134,38 @@ export async function admit(req: Request, res: Response, roles: readonly string[
     res.status(403).json({ error: 'not allowed' });
     return null;
   }
+  if (found.user.role === 'admin') {
+    if (!found.enrolled && !gate.unenrolled) {
+      res.status(403).json({ error: 'enrol' });
+      return null;
+    }
+    if (gate.sensitive && !confirmedRecently(found, depsOf(req).now())) {
+      res.status(401).json({ error: 'confirm' });
+      return null;
+    }
+  }
   return found;
 }
 
-/** admit() as a guard: the session and its shop go on res.locals for the route. */
-export const signedIn =
-  (...roles: string[]): RequestHandler =>
+/** admit() as a guard, with an admin's passkey `gate`: the session and its shop go on res.locals for the route. */
+export const guard =
+  (roles: readonly string[], gate: Gate): RequestHandler =>
   async (req, res, next) => {
-    const found = await admit(req, res, roles);
+    const found = await admit(req, res, roles, gate);
     if (!found) return;
     res.locals['session'] = asSession(found.user);
     res.locals['shopId'] = found.shopId;
     next();
   };
+
+/** shopRoute's gate for a sensitive action. */
+export const SENSITIVE: Gate = { sensitive: true };
+
+/** A sensitive action's guard, before its body is read (its shopRoute checks the same again): admins only. */
+export const sensitive = (): RequestHandler => guard(['admin'], SENSITIVE);
+
+/** admit() as a guard (an admin needs a passkey): the session and its shop go on res.locals for the route. */
+export const signedIn = (...roles: string[]): RequestHandler => guard(roles, {});
 
 /** A query parameter's non-blank values, in order (Python's parse_qs drops blank ones). */
 export function queryValues(url: string, name: string): string[] {

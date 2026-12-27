@@ -1,74 +1,99 @@
-// `admin <name> [--shop <slug>]`: makes or resets a shop's admin from the command line (shop.py main()). The shop
-// is MYOPIC_SHOP's (config.shopSlug) unless --shop names another. `migrate`: applies the migrations the database
-// lacks, as its owner (DATABASE_OWNER_URL). `shop-setup --shop <slug> <folder>`: the owner sets a shop's settings,
-// logo and parts catalog from files in v1's formats (settings/setup.ts), as the app role in that shop, in one
+// The server's commands. `invite --shop <slug> <email> [--role admin|technician]`: the owner invites a shop's
+// first admin (until the owner console). `migrate`: applies the migrations the database lacks, as its owner
+// (DATABASE_OWNER_URL). `shop-setup --shop <slug> <folder>`: the owner sets a shop's settings, logo and parts catalog
+// from files in v1's formats (settings/setup.ts). Both shop commands run as the app role in that shop, in one
 // transaction.
-import { createInterface } from 'node:readline';
-import { Invalid, nowIso } from '@shop/domain';
-import { Accounts, makeAdmin, shopIdBySlug } from './accounts';
+import { nowIso } from '@shop/domain';
+import type { Role } from './accounts';
 import { CatalogStore } from './catalog/store';
-import { NO_DATABASE, NO_OWNER_DATABASE } from './config';
+import { NO_DATABASE, NO_OWNER_DATABASE, techSignIn } from './config';
+import { BadInput } from './errors';
+import { Audit } from './people/audit';
+import { checkInviteRole, INVITE_DAYS, Invites } from './people/invites';
 import { Db } from './pg/db';
 import { migrate } from './pg/migrate';
 import { readSetupFolder, type SetupKey } from './settings/setup';
 import { SettingsStore, type ShopSettings } from './settings/store';
 
 export type CliIo = {
-  prompt(q: string, hidden: boolean): Promise<string>;
   out(s: string): void;
   /** Warnings (stderr); console.error when not given. */
   err?(s: string): void;
 };
 
-/** The Postgres database (DATABASE_URL) and the shop when no --shop is given (MYOPIC_SHOP): loadConfig() has both. */
-export type CliWhere = { databaseUrl: string; shopSlug: string };
+/** The Postgres database (DATABASE_URL), as the app role. */
+export type CliWhere = { databaseUrl: string };
 
-/** `args` without `--shop <slug>` -> [the rest, the slug or undefined]; null when --shop has no slug. */
-function shopArg(args: string[]): [string[], string | undefined] | null {
-  const at = args.indexOf('--shop');
+/** What to type to invite someone (any other command, and v1's `admin`, gets this). */
+export const USAGE = 'Use: invite --shop <slug> <email>';
+
+/** `args` without `--<flag> <value>` -> [the rest, the value or undefined]; null when the flag has no value. */
+function flagArg(args: string[], flag: string): [string[], string | undefined] | null {
+  const at = args.indexOf(flag);
   if (at < 0) return [args, undefined];
-  const slug = args[at + 1];
-  return slug === undefined ? null : [[...args.slice(0, at), ...args.slice(at + 2)], slug];
+  const value = args[at + 1];
+  return value === undefined ? null : [[...args.slice(0, at), ...args.slice(at + 2)], value];
 }
 
-/** Runs `admin <name> [--shop <slug>]` on the database in `where` -> exit code. Never echoes the password. */
-export async function runAdminCommand(
-  args: string[],
-  io: CliIo,
-  where: CliWhere,
-): Promise<number> {
-  const parsed = shopArg(args);
-  if (!parsed || parsed[0].length !== 2 || parsed[0][0] !== 'admin') {
-    io.out('usage: node shop-web/apps/api/dist/main.js admin <name>');
-    return 1;
+const shopArg = (args: string[]): [string[], string | undefined] | null => flagArg(args, '--shop');
+
+/** The shop with this slug, or null. */
+async function shopIdBySlug(db: Db, slug: string): Promise<number | null> {
+  const row = await db.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [slug]));
+  return row?.id ?? null;
+}
+
+/** The command in `args` (from the process's `env`) -> its exit code; null for none: serve. */
+export async function runCommand(args: string[], io: CliIo, env: NodeJS.ProcessEnv): Promise<number | null> {
+  if (!args.length) return null;
+  // none of these needs the shop folder (web/): just the database
+  if (args.length === 1 && args[0] === 'migrate') return runMigrateCommand(io, env['DATABASE_OWNER_URL'] ?? '');
+  const databaseUrl = env['DATABASE_URL'] ?? '';
+  if (args[0] === 'shop-setup') return runShopSetupCommand(args, io, { databaseUrl });
+  if (args[0] === 'invite') return runInviteCommand(args, io, { databaseUrl, techSignIn: techSignIn(env['MYOPIC_TECH_SIGNIN']) });
+  io.out(USAGE);
+  return 2;
+}
+
+const ROLE_WORDS: Record<string, Role> = { admin: 'admin', technician: 'mechanic' };
+
+/**
+ * Runs `invite --shop <slug> <email> [--role admin|technician]` -> exit code: an invite for 7 days and its audit
+ * entry (actor cli). A Technician only while technicians' sign-in is on.
+ */
+export async function runInviteCommand(args: string[], io: CliIo, where: CliWhere & { techSignIn: boolean }): Promise<number> {
+  const byShop = shopArg(args);
+  const byRole = byShop && flagArg(byShop[0], '--role');
+  const role = ROLE_WORDS[byRole?.[1] ?? 'admin'];
+  if (!byShop?.[1] || !byRole || byRole[0].length !== 2 || byRole[0][0] !== 'invite' || !role) {
+    io.out(USAGE);
+    return 2;
   }
-  const [[, who], slug = where.shopSlug] = parsed;
+  const slug = byShop[1];
+  const email = byRole[0][1] as string;
   if (!where.databaseUrl) throw new Error(NO_DATABASE);
   const db = Db.open(where.databaseUrl, { max: 1 });
-  let name: string;
   try {
+    checkInviteRole(role, where.techSignIn);
     const shop = await shopIdBySlug(db, slug);
     if (shop === null) {
       io.out(`No shop ${slug}; nothing changed.`);
       return 1;
     }
-    const password = await io.prompt('New password (10+ characters): ', true);
-    if (password !== (await io.prompt('Same password again: ', true))) {
-      io.out("The passwords don't match; nothing changed.");
-      return 1;
-    }
-    name = (await db.withShop(shop, (q) => makeAdmin(q, new Accounts(db), who, password))).name;
+    const invite = await db.withShop(shop, async (q) => {
+      const made = await new Invites().create(q, email, role, null);
+      await new Audit().write(q, { actor: 'cli', action: 'invite.create', target: `invite#${made.id}`, detail: { role } });
+      return made;
+    });
+    io.out(`Invited ${invite.email} to ${slug} as ${role === 'admin' ? 'Admin' : 'Technician'}; it lasts ${INVITE_DAYS} days.`);
+    return 0;
   } catch (e) {
-    if (!(e instanceof Invalid)) throw e;
-    io.out(Object.values(e.errors).join('; '));
+    if (!(e instanceof BadInput)) throw e;
+    io.out(e.message);
     return 1;
   } finally {
     await db.close();
   }
-  io.out(
-    `Admin ${name} is ready; sign in at /admin. A running server keeps its lockout until the server is restarted.`,
-  );
-  return 0;
 }
 
 type FieldKey = Exclude<SetupKey, 'logo' | 'parts'>;
@@ -160,67 +185,7 @@ export async function runMigrateCommand(io: CliIo, ownerUrl: string): Promise<nu
   return 0;
 }
 
-/** Prompts on the terminal; a hidden prompt shows nothing of what is typed (like Python's getpass). */
+/** The terminal: lines to stdout, warnings to stderr. */
 export function terminalIo(): CliIo {
-  // Piped input (not a terminal): one reader for every prompt, so lines that arrive together aren't lost.
-  const lines: string[] = [];
-  const waiting: Array<(line: string) => void> = [];
-  let ended = false;
-  let rl: ReturnType<typeof createInterface> | undefined;
-  const nextLine = (): Promise<string> => {
-    if (!rl) {
-      rl = createInterface({ input: process.stdin, terminal: false });
-      rl.on('line', (line) => {
-        const wake = waiting.shift();
-        if (wake) wake(line);
-        else lines.push(line);
-      });
-      rl.on('close', () => {
-        ended = true;
-        for (const wake of waiting.splice(0)) wake('');
-      });
-    }
-    const line = lines.shift();
-    if (line !== undefined || ended) return Promise.resolve(line ?? '');
-    return new Promise((ok) => waiting.push(ok));
-  };
-  return {
-    out: (s) => console.log(s),
-    err: (s) => console.error(s),
-    prompt: async (q, hidden) => {
-      const stdin = process.stdin;
-      if (!hidden || !stdin.isTTY) {
-        if (hidden) process.stderr.write('Warning: password input may be shown.\n'); // as Python's GetPassWarning
-        process.stdout.write(q);
-        return nextLine(); // the caller exits the process when done (stdin stays open)
-      }
-      process.stdout.write(q);
-      return new Promise((ok, fail) => {
-        let typed = '';
-        stdin.setRawMode(true);
-        stdin.setEncoding('utf8');
-        stdin.resume();
-        const done = (): void => {
-          stdin.off('data', onData);
-          stdin.setRawMode(false);
-          stdin.pause();
-          process.stdout.write('\n');
-        };
-        const onData = (chunk: string): void => {
-          for (const c of chunk) {
-            if (c === '\r' || c === '\n' || c === '\u0003') {
-              done();
-              if (c === '\u0003') fail(new Error('cancelled'));
-              else ok(typed);
-              return;
-            }
-            if (c === '\u007f' || c === '\b')
-              typed = [...typed].slice(0, -1).join('');
-            else if (c >= ' ') typed += c;
-          }
-        };
-        stdin.on('data', onData);
-      });
-    },
-  };
+  return { out: (s) => console.log(s), err: (s) => console.error(s) };
 }

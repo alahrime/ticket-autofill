@@ -1,17 +1,20 @@
-// Starts the built shop server (apps/api/dist/main.js) on a fresh Postgres database (from TEST_DATABASE_URL, as the api
-// tests do; DATABASE_URL then points every server this run starts at it, each serving its own shop: SHOPS) and a
-// fresh temp SHOP_ROOT: a copy of web/ and vehicles.json, the admin app built into the temp root
-// (shop-web/apps/admin-app/dist there, where config.app looks), the admin made with the server's own `admin <name>`
-// command, two mechanics added through the API, and Bill history's made-up data (two old InvoMax bills seeded into the
-// main shop's legacy_invoices, and two filled XKS-4827 tickets, one linked), and the main shop's settings and parts
-// catalog (the repo's parts.csv) loaded with the server's `shop-setup` command. Returns the teardown.
+// Starts the fake Google (@shop/oidc-testing) with every made-up person of every shop, and the built shop server
+// (apps/api/dist/main.js) on a fresh Postgres database (from TEST_DATABASE_URL, as the api tests do; DATABASE_URL then
+// points every server this run starts at it, and OIDC_ISSUER and the made-up Google client at the fake, technicians'
+// sign-in on) and a fresh temp SHOP_ROOT: a copy of web/ and vehicles.json, the admin app built into the temp root
+// (shop-web/apps/admin-app/dist there, where config.app looks), the admin and two technicians invited with the
+// server's own `invite` command and signed in through the Google flow, Bill history's made-up data (two old InvoMax
+// bills seeded into the main shop's legacy_invoices, and two filled XKS-4827 tickets, one linked), and the main shop's
+// settings and parts catalog (the repo's parts.csv) loaded with the server's `shop-setup` command. Returns the teardown.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { type APIRequestContext, request } from '@playwright/test';
 import { V1_NOTICE } from '@shop/domain';
+import { startFakeGoogle } from '@shop/oidc-testing';
 import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
-import { ADMIN, BASE, PASSWORD, PINS, PORT, SHOP_NAME, SHOPS } from './shop';
+import { account, ADMIN, BASE, NEWCOMER, PORT, SHOP_NAME, SHOPS, type ShopSlug, signIn, TECHS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
@@ -65,6 +68,15 @@ export function setupShop(
   }
 }
 
+/**
+ * Invites `name` (account(shop, name)'s email) to shop `slug` with the server's own `invite` command, on the run's
+ * database (env's DATABASE_URL).
+ */
+export function invite(slug: ShopSlug, name: string, role: 'admin' | 'technician', env: NodeJS.ProcessEnv = process.env): void {
+  const r = spawnSync(process.execPath, [MAIN, 'invite', '--shop', slug, account(slug, name).email, '--role', role], { env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`invite failed: ${r.stdout} ${r.stderr}`);
+}
+
 /** Where config.app looks for the built admin app under a shop root. */
 export const appDist = (root: string): string => join(root, 'shop-web', 'apps', 'admin-app', 'dist');
 
@@ -79,6 +91,13 @@ function buildAdminApp(root: string): void {
 }
 
 type Api = (path: string, body?: unknown) => Promise<unknown>;
+
+/** A request context on the main shop signed in as `name`. */
+async function signedIn(role: 'admin' | 'mechanic', name: string): Promise<APIRequestContext> {
+  const ctx = await request.newContext({ baseURL: BASE });
+  await signIn(ctx, role, name);
+  return ctx;
+}
 
 /** A filled ticket for Jane Testcase's XKS-4827 (BRAKE PADS: $100 parts, $50 labor) -> its id. */
 async function filledTicket(api: Api, request: string): Promise<number> {
@@ -137,13 +156,24 @@ async function shopsDb(): Promise<{ pg: TestDb; main: number }> {
 export default async function globalSetup(): Promise<() => Promise<void>> {
   if (!existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npx nx run api:build`);
   const { pg, main } = await shopsDb();
-  process.env['DATABASE_URL'] = pg.url; // the workers see it too: every server this run starts uses this database
+  const google = await startFakeGoogle().catch(async (e: unknown) => {
+    await pg.drop();
+    throw e;
+  });
+  for (const shop of Object.values(SHOPS)) for (const name of [ADMIN, ...TECHS, NEWCOMER]) google.addAccount(account(shop, name));
+  // the workers see these too: every server this run starts uses this database and signs in through the fake Google
+  process.env['DATABASE_URL'] = pg.url;
+  process.env['OIDC_ISSUER'] = google.issuer;
+  process.env['GOOGLE_CLIENT_ID'] = 'made-up-client-id';
+  process.env['GOOGLE_CLIENT_SECRET'] = 'made-up-client-secret';
+  process.env['MYOPIC_TECH_SIGNIN'] = 'on'; // so the technician pages stay tested
   const root = mkdtempSync(join(tmpdir(), 'shop-pages-e2e-'));
   try {
     buildAdminApp(root);
   } catch (e) {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     await pg.drop();
+    await google.stop();
     throw e;
   }
   process.env['PAGES_E2E_APP'] = appDist(root); // the workers see it: a spec's own shop copies the built app
@@ -163,7 +193,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       { code: 'LABOR', desc: 'REPLACE FRONT PADS', kind: 'labor', qty: 1, unit: 9000 },
     ] },
   ]);
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), MYOPIC_SHOP: SHOPS.main };
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(PORT), APP_ORIGIN: BASE };
   // The main shop's settings, as its owner loads them: a made-up header, two names-only technicians (one new, one an
   // account already has: listed once), v1's notice and shop 1's Oil Change lines; and the repo's parts.csv as its
   // catalog (the hints and the suggestions' catalog prices).
@@ -174,12 +204,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     oilChange: SHOP1_OIL_CHANGE,
   }, env, readFileSync(join(REPO, 'parts.csv'), 'utf8'));
 
-  const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], {
-    env,
-    input: `${PASSWORD}\n${PASSWORD}\n`,
-    encoding: 'utf8',
-  });
-  if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
+  invite(SHOPS.main, ADMIN, 'admin', env);
+  for (const name of TECHS) invite(SHOPS.main, name, 'technician', env);
 
   const server = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
@@ -188,29 +214,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const exited = new Promise<void>((ok) => server.once('exit', () => ok()));
   try {
     await waitUp(server, () => output);
-    // the mechanics, through the admin's own API
-    const login = await fetch(BASE + '/login/admin', {
-      method: 'POST',
-      body: new URLSearchParams({ name: ADMIN, secret: PASSWORD }),
-      redirect: 'manual',
-    });
-    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-    if (login.status !== 303 || !cookie) throw new Error(`admin sign-in failed: ${login.status}`);
-    for (const [name, secret] of Object.entries(PINS)) {
-      const r = await fetch(BASE + '/api/users', {
-        method: 'POST',
-        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, role: 'mechanic', secret }),
-      });
-      if (!r.ok) throw new Error(`adding ${name} failed: ${r.status} ${await r.text()}`);
-    }
+    // each first sign-in accepts its invite: the technicians are members (and on the desk's list) from here on
+    for (const name of TECHS) await (await signedIn('mechanic', name)).dispose();
+    const admin = await signedIn('admin', ADMIN);
     const api: Api = async (path, body) => {
-      const r = await fetch(BASE + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: { Cookie: cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+      const r = body === undefined ? await admin.get(path) : await admin.post(path, { data: body });
+      if (!r.ok()) throw new Error(`${path}: ${r.status()} ${await r.text()}`);
       return r.json();
     };
     // Bill history: one XKS-4827 ticket linked to bill 9000001 (a v1 link, written straight into Postgres: nothing
@@ -218,11 +227,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const linked = await filledTicket(api, 'brakes squeak (linked)');
     await linkOldBill(pg, main, linked, '9000001');
     await filledTicket(api, 'brakes squeak (no bill)');
+    await admin.dispose();
   } catch (e) {
     server.kill();
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     await pg.drop();
+    await google.stop();
     throw e;
   }
 
@@ -231,5 +242,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await exited;
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     await pg.drop();
+    await google.stop();
   };
 }
