@@ -14,7 +14,7 @@ import type { Q } from '../pg/db';
 import { checkEdit } from '../settings/check';
 import { LOGO_TYPES } from '../settings/logo';
 import type { ShopSettings, SettingsStore } from '../settings/store';
-import { signedIn } from '../view';
+import { sensitive, SENSITIVE, signedIn } from '../view';
 
 /** The largest logo an upload may send (as shop_logos allows). */
 export const MAX_LOGO = 256 * 1024;
@@ -41,7 +41,7 @@ export function settingsRoutes(): Router {
     const store = depsOf(req).settings;
     res.json(await withLogo(store, q, await store.get(q)));
   }));
-  r.put('/api/settings', signedIn('admin'), jsonBody, validRequest, shopRoute('admin', async ({ q }, req, res) => {
+  r.put('/api/settings', sensitive(), jsonBody, validRequest, shopRoute('admin', async ({ q }, req, res) => {
     const store = depsOf(req).settings;
     const edit = checkEdit(req.body);
     let saved: ShopSettings;
@@ -52,15 +52,15 @@ export function settingsRoutes(): Router {
       throw new Conflict(e.message, { current: await withLogo(store, q, e.body['current'] as ShopSettings) });
     }
     res.json(await withLogo(store, q, saved));
-  }));
-  r.put('/api/settings/logo', signedIn('admin'), logoBody, validRequest, shopRoute('admin', async ({ q }, req, res) => {
+  }, SENSITIVE));
+  r.put('/api/settings/logo', sensitive(), logoBody, validRequest, shopRoute('admin', async ({ q }, req, res) => {
     await depsOf(req).settings.setLogo(q, res.locals['logo'] as { type: string; bytes: Buffer }, nowIso());
     res.status(204).end();
-  }));
-  r.delete('/api/settings/logo', signedIn('admin'), shopRoute('admin', async ({ q }, req, res) => {
+  }, SENSITIVE));
+  r.delete('/api/settings/logo', sensitive(), shopRoute('admin', async ({ q }, req, res) => {
     await depsOf(req).settings.setLogo(q, null, nowIso());
     res.status(204).end();
-  }));
+  }, SENSITIVE));
   r.get('/api/oil-change', signedIn('admin'), shopRoute('admin', async ({ q }, req, res) => {
     const { oilChange, rule } = await depsOf(req).settings.get(q);
     res.json({ lines: oilChange, rule }); // the rule: the desk words what a bill adds from it

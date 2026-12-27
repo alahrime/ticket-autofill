@@ -13,12 +13,20 @@ export const LIFETIME: Record<Role, { life: number | null; idle: number }> = {
   admin: { life: 12 * HOUR, idle: 2 * HOUR },
   mechanic: { life: null, idle: 30 * 24 * HOUR },
 };
+/** A passkey confirmation counts for a sensitive action this long (seconds). */
+export const CONFIRMED_FOR = 15 * 60;
 /** last_seen is written at most this often (seconds). */
 const TOUCH = 60;
 const SHOP = "current_setting('app.shop_id')::int";
 
-/** A live session: who, their shop (the only place a request's shop comes from) and their last passkey confirmation. */
-export type SignedIn = { user: User; shopId: number; confirmedAt: number | null };
+/**
+ * A live session: who, their shop (the only place a request's shop comes from), when they last confirmed with a
+ * passkey, and whether their membership has a passkey at all.
+ */
+export type SignedIn = { user: User; shopId: number; confirmedAt: number | null; enrolled: boolean };
+
+/** A passkey challenge on a session: what it is for, the challenge, and when it was made (seconds). */
+export type Challenge = { kind: 'register' | 'confirm'; challenge: string; at: number };
 
 type Row = {
   shop_id: number;
@@ -29,6 +37,9 @@ type Row = {
   last_seen: number;
   confirmed_at: number | null;
 };
+
+/** The session confirmed with a passkey in the last CONFIRMED_FOR seconds (at `now`). */
+export const confirmedRecently = (s: SignedIn, now: number): boolean => s.confirmedAt !== null && now - s.confirmedAt <= CONFIRMED_FOR;
 
 export const tokenHash = (token: string): string => createHash('sha256').update(token, 'utf8').digest('hex');
 
@@ -82,8 +93,9 @@ export class Sessions {
       return null;
     }
     return this.db.withShop(row.shop_id, async (q) => {
-      const who = await q.one<{ name: string; email: string }>(
-        `SELECT p.name, p.email FROM memberships m
+      const who = await q.one<{ name: string; email: string; enrolled: boolean }>(
+        `SELECT p.name, p.email, EXISTS (SELECT 1 FROM passkeys k WHERE k.membership_id = m.id) AS enrolled
+         FROM memberships m
          JOIN people p ON p.id = m.person_id
          JOIN shops s ON s.id = m.shop_id AND s.status = 'active'
          WHERE m.id = $1 AND m.person_id = $2 AND m.role = $3 AND m.active`,
@@ -96,13 +108,43 @@ export class Sessions {
       if (t - row.last_seen >= TOUCH)
         await q.run('UPDATE sessions SET last_seen = $2, expires = $3 WHERE token_hash = $1', [th, t, ends(row.role, row.created, t)]);
       const user: User = { id: row.user_id, personId: row.person_id, name: who.name, email: who.email, role: row.role };
-      return { user, shopId: row.shop_id, confirmedAt: row.confirmed_at };
+      return { user, shopId: row.shop_id, confirmedAt: row.confirmed_at, enrolled: who.enrolled };
     });
   }
 
   /** Ends the session with this token (sign-out). */
   async end(token: unknown): Promise<void> {
     if (utf8(token)) await this.db.platform((q) => q.run('DELETE FROM sessions WHERE token_hash = $1', [tokenHash(token)]));
+  }
+
+  /** Records a passkey confirmation now on the session with this token (of q's shop). */
+  async confirm(q: Q, token: string): Promise<void> {
+    await q.run('UPDATE sessions SET confirmed_at = $2 WHERE token_hash = $1', [tokenHash(token), this.now()]);
+  }
+
+  /** Puts a new passkey challenge on the session with this token (of q's shop), in place of any before it. */
+  async setChallenge(q: Q, token: string, kind: Challenge['kind'], challenge: string): Promise<void> {
+    await q.run('UPDATE sessions SET challenge = $2, challenge_at = $3 WHERE token_hash = $1', [
+      tokenHash(token),
+      `${kind}:${challenge}`,
+      this.now(),
+    ]);
+  }
+
+  /**
+   * The session's passkey challenge, taken off it: each is used once, whatever the answer (null: there was none).
+   * Two takes at once: the second waits for the first's row lock and finds none.
+   */
+  async takeChallenge(q: Q, token: string): Promise<Challenge | null> {
+    const row = await q.one<{ challenge: string | null; challenge_at: number | null }>(
+      `WITH old AS (SELECT token_hash, challenge, challenge_at FROM sessions WHERE token_hash = $1 FOR UPDATE)
+       UPDATE sessions s SET challenge = NULL, challenge_at = NULL FROM old
+       WHERE s.token_hash = old.token_hash RETURNING old.challenge, old.challenge_at`,
+      [tokenHash(token)],
+    );
+    const m = /^(register|confirm):(.+)$/.exec(row?.challenge ?? '');
+    if (!m || row?.challenge_at == null) return null;
+    return { kind: m[1] as Challenge['kind'], challenge: m[2] as string, at: row.challenge_at };
   }
 
   /** Ends every session of a membership of q's shop. */

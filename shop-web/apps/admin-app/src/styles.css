@@ -676,6 +676,27 @@ button.danger {
 .confirm .actions {
   margin-top: 10px;
 }
+/* the passkey confirmation a sensitive action asks for: over the page, whatever page it is */
+.passkey-confirm {
+  position: fixed;
+  inset: 20vh 16px auto;
+  z-index: 10;
+  max-width: 460px;
+  margin: 0 auto;
+  border-color: var(--accent);
+  box-shadow: 0 8px 32px #000a;
+}
+.passkey-confirm h2 {
+  margin: 0 0 10px;
+  font-size: 19px;
+}
+.passkeys {
+  padding-left: 20px;
+}
+.passkeys li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
 /* the deleted bills' notes, under the bills */
 .deleted-bills {
   margin-top: 16px;

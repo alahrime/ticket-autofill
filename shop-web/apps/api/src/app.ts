@@ -15,6 +15,7 @@ import { catalogRoutes } from './routes/catalog';
 import { ownBillRoutes } from './routes/ownbills';
 import { jobMapRoutes } from './routes/jobmap';
 import { settingsRoutes } from './routes/settings';
+import { passkeyRoutes } from './signin/passkey-routes';
 import { signInRoutes } from './signin/routes';
 import { suggestRoutes } from './routes/suggest';
 import { ticketRoutes } from './routes/tickets';
@@ -87,6 +88,7 @@ export function createApp(deps: Deps): Express {
   app.use(refuseHugeBody);
   app.use(authRoutes());
   app.use(signInRoutes());
+  app.use(passkeyRoutes());
   app.use(ticketRoutes());
   app.use(catalogRoutes());
   app.use(userRoutes());

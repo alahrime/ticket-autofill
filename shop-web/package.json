@@ -18,6 +18,8 @@
     "@nx/vitest": "24.0.0",
     "@nx/webpack": "24.0.0",
     "@playwright/test": "1.64.1",
+    "@simplewebauthn/browser": "13.3.0",
+    "@simplewebauthn/server": "13.3.3",
     "@swc-node/register": "1.11.1",
     "@swc/core": "1.15.8",
     "@swc/helpers": "0.5.18",

@@ -2,4 +2,4 @@
 // apps/api/openapi.yaml (src/gen, never edited by hand: npx nx run api-client:generate), and the fetch they use.
 export * from './gen/shop.js';
 export * from './gen/model/index.js';
-export { ApiError, type ErrorBody, shopFetch } from './fetcher.js';
+export { ApiError, type ErrorBody, sendThrough, shopFetch } from './fetcher.js';

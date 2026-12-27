@@ -59,6 +59,8 @@ const EXPECT: Record<string, number> = {
   'POST /api/tickets/{id}/bill': 201, // a new bill
   'PUT /api/settings/logo': 204, // saved: nothing to say
   'DELETE /api/settings/logo': 204,
+  'POST /api/passkeys/register': 400, // the example is no real authenticator's: "That passkey didn't work."
+  'POST /api/passkeys/confirm': 400,
 };
 
 /** Ticket 2 filled on 2026-11-20 with Jane Testcase's phone, and InvoMax bill 9000001 of the same day. */
@@ -150,7 +152,7 @@ describe('the OpenAPI contract', () => {
       }
       const raw = file ? Buffer.from(String(file[1].example)) : body === undefined ? undefined : Buffer.from(JSON.stringify(body));
       const r =
-        !file && (method === 'get' || method === 'post')
+        !file && (method === 'get' || (method === 'post' && body !== undefined))
           ? await s.call(url, body, a)
           : await send(s.base, method.toUpperCase(), url, raw, {
               Cookie: a,

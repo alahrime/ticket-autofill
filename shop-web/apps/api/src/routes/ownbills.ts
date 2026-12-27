@@ -12,7 +12,7 @@ import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { shopRoute } from '../http/shop-route';
-import { asJson, queryValues, signedIn } from '../view';
+import { asJson, queryValues, sensitive, SENSITIVE, signedIn } from '../view';
 import { mechanicNamed, technicianChoices } from './tickets';
 
 type Body = Record<string, unknown>;
@@ -162,7 +162,7 @@ export function ownBillRoutes(): Router {
 
   r.post(
     '/api/own-bills/:no/fix',
-    admin,
+    sensitive(),
     validNo,
     jsonBody,
     validRequest,
@@ -187,13 +187,13 @@ export function ownBillRoutes(): Router {
       } catch (e) {
         staleReply(res, e);
       }
-    }),
+    }, SENSITIVE),
   );
 
   // delete our bill: the ticket goes back to approved; the number is skipped and noted
   r.delete(
     '/api/own-bills/:no',
-    admin,
+    sensitive(),
     validNo,
     jsonBody,
     validRequest,
@@ -208,7 +208,7 @@ export function ownBillRoutes(): Router {
       } catch (e) {
         staleReply(res, e);
       }
-    }),
+    }, SENSITIVE),
   );
   return r;
 }

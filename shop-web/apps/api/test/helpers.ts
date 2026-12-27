@@ -167,14 +167,37 @@ async function member(deps: Deps, shopId: number, role: Role, label: string): Pr
 
 /**
  * Signs `label` (a made-up person, made on first use with their Google sub and email from the name) in to shop
- * `shopSlug` as `role` through the stores: a person, an active membership and a session -> its cookie.
+ * `shopSlug` as `role` through the stores: a person, an active membership and a session -> its cookie. An admin is
+ * enrolled (a made-up passkey row, unless they have one) and the session confirmed just now, so a sensitive action
+ * goes through; `enrolled: false` leaves a new admin with no passkey and the session unconfirmed.
  */
-export async function signInAs(s: Pick<TestServer, 'deps'>, shopSlug: string, role: Role, label: string): Promise<Agent> {
+export async function signInAs(
+  s: Pick<TestServer, 'deps'>,
+  shopSlug: string,
+  role: Role,
+  label: string,
+  opts: { enrolled?: boolean } = {},
+): Promise<Agent> {
   const { deps } = s;
   const shop = await deps.pg.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [shopSlug]));
   if (!shop) throw new Error(`no shop ${shopSlug}`);
   const m = await member(deps, shop.id, role, label);
-  const token = await deps.pg.withShop(shop.id, (q) => deps.sessions.create(q, { id: m.id, role }, { id: m.personId }));
+  const token = await deps.pg.withShop(shop.id, async (q) => {
+    const t = await deps.sessions.create(q, { id: m.id, role }, { id: m.personId });
+    if (role === 'admin' && opts.enrolled !== false) {
+      if (!(await deps.passkeys.list(q, m.id)).length)
+        await deps.passkeys.add(q, {
+          membershipId: m.id,
+          credentialId: `made-up-credential-${m.id}`,
+          publicKey: Buffer.from('made-up-public-key'),
+          counter: 0,
+          transports: [],
+          label: 'Made-up passkey',
+        });
+      await deps.sessions.confirm(q, t);
+    }
+    return t;
+  });
   return `${sessionName(deps.config.appOrigin)}=${token}`;
 }
 

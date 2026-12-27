@@ -10,7 +10,7 @@ import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { MAX_BODY, readBody } from '../http/security';
 import { shopRoute } from '../http/shop-route';
-import { queryValues, signedIn } from '../view';
+import { queryValues, sensitive, SENSITIVE, signedIn } from '../view';
 
 export type { Hint, Part } from '../catalog/csv';
 
@@ -85,11 +85,11 @@ export function catalogRoutes(): Router {
     res.send(toCsv(await depsOf(req).catalog.all(q)));
   }));
   // the file is read and checked before the shop's transaction starts; the replace is all or nothing
-  r.put('/api/catalog/csv', signedIn('admin'), csvBody, validRequest, async (req, res, next) => {
+  r.put('/api/catalog/csv', sensitive(), csvBody, validRequest, async (req, res, next) => {
     res.locals['parts'] = parseParts(req.body as string);
     next();
   }, shopRoute('admin', async ({ q }, req, res) => {
     res.json({ count: await depsOf(req).catalog.replace(q, res.locals['parts'] as Part[]) });
-  }));
+  }, SENSITIVE));
   return r;
 }

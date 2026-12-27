@@ -3,8 +3,11 @@
 #
 # Every /api/ route needs a session (the session cookie a Continue with Google sign-in sets): without one the
 # reply is 401 {"error": "sign in"}; with the wrong role, 403 {"error": "not allowed"}. Both come before any
-# body is read. A POST body must be a JSON object sent as `Content-Type: application/json`, at most 1 MB and
-# nested at most 64 deep; else 400 {"error"}. A POST from another site is 403. Errors never echo the input.
+# body is read. An admin with no passkey yet gets 403 {"error": "enrol"} on every route but /api/me and the
+# passkey enrolment routes; a sensitive action (its summary says "sensitive") answers 401 {"error": "confirm"}
+# unless the session confirmed with a passkey in the last 15 minutes. Technicians are never asked. A POST body
+# must be a JSON object sent as `Content-Type: application/json`, at most 1 MB and nested at most 64 deep; else
+# 400 {"error"}. A POST from another site is 403. Errors never echo the input.
 #
 # Request validation (src/http/contract.ts) runs after the sign-in and role gates and the body rules. A schema
 # marked `x-checked-in: domain` or `x-checked-in: route` documents what to send, but the ticket rules
@@ -29,6 +32,7 @@ tags:
   - name: bills
   - name: jobs
   - name: settings
+  - name: passkeys
 
 paths:
   /api/me:
@@ -43,6 +47,106 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/SignIn' }
+
+  /api/passkeys:
+    get:
+      operationId: listPasskeys
+      tags: [passkeys]
+      summary: This admin's own passkeys (admin; also before they have one)
+      responses:
+        '200':
+          description: Their passkeys, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyList' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/passkeys/register/options:
+    post:
+      operationId: passkeyRegisterOptions
+      tags: [passkeys]
+      summary: Options for adding a passkey (admin; also before they have one)
+      description: |
+        The options for the browser's `navigator.credentials.create()`. The challenge is kept on the session for 5
+        minutes and used once. An admin who has a passkey adds another only within 15 minutes of a confirmation
+        (else 401 `confirm`).
+      responses:
+        '200':
+          description: The options, as WebAuthn's JSON.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnJSON' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/passkeys/register:
+    post:
+      operationId: registerPasskey
+      tags: [passkeys]
+      summary: Add the passkey the browser made (admin; also before they have one)
+      description: |
+        `response` is the browser's registration response; `label` names the passkey (trimmed, at most 40
+        characters; "This device" when left out or blank). A response that doesn't check out against the
+        session's challenge is 400 "That passkey didn't work. Try again." (audited as passkey.refused).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyRegistration' }
+            example: { response: { id: made-up-credential, type: public-key }, label: This device }
+      responses:
+        '201':
+          description: Added (audited as passkey.add).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [label]
+                properties:
+                  label: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/passkeys/confirm/options:
+    post:
+      operationId: passkeyConfirmOptions
+      tags: [passkeys]
+      summary: Options for confirming with a passkey (admin)
+      description: |
+        The options for the browser's `navigator.credentials.get()`, listing this admin's passkeys. The challenge
+        is kept on the session for 5 minutes and used once.
+      responses:
+        '200':
+          description: The options, as WebAuthn's JSON.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebAuthnJSON' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/passkeys/confirm:
+    post:
+      operationId: confirmPasskey
+      tags: [passkeys]
+      summary: Confirm it's this admin, for the sensitive actions of the next 15 minutes (admin)
+      description: |
+        `response` is the browser's assertion. It must answer the session's challenge (at most 5 minutes old,
+        used once), with one of this admin's own passkeys in this shop, user verified, its counter higher than
+        last time. Else 400 "That passkey didn't work. Try again." (audited as passkey.refused with the reason),
+        and the session's last confirmation stays as it was.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyAssertion' }
+            example: { response: { id: made-up-credential, type: public-key } }
+      responses:
+        '204': { description: Confirmed (audited as passkey.confirm). }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
 
   /api/tickets:
     get:
@@ -335,7 +439,7 @@ paths:
     put:
       operationId: uploadCatalog
       tags: [catalog]
-      summary: Replace the shop's parts catalog with a CSV file (admin)
+      summary: Replace the shop's parts catalog with a CSV file (admin; sensitive)
       description: |
         The whole catalog becomes the file's parts, or nothing changes. The file is v1's parts.csv: the six columns
         (any order; other columns are ignored), a BOM and CRLF / LF / CR line ends accepted, a later row with the same
@@ -362,7 +466,7 @@ paths:
                 properties:
                   count: { type: integer, minimum: 0, maximum: 5000 }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '413':
           description: The file is over 1 MiB.
@@ -390,7 +494,7 @@ paths:
     put:
       operationId: saveSettings
       tags: [settings]
-      summary: Save the shop's settings (admin)
+      summary: Save the shop's settings (admin; sensitive)
       description: |
         Every field the admin may change, with the `version` read. The rule and the first invoice number are not
         taken: a body holding either (or any other key) is a 400. A bad field is a 400 naming it. Someone else saved
@@ -416,7 +520,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ShopSettings' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '409':
           description: Someone else saved first; `current` is what is stored now.
@@ -428,7 +532,7 @@ paths:
     put:
       operationId: uploadLogo
       tags: [settings]
-      summary: Set the shop's logo, printed on its bills (admin)
+      summary: Set the shop's logo, printed on its bills (admin; sensitive)
       description: |
         The image itself as the body, PNG, JPEG or SVG, at most 256 KiB. Another type, or a file that is not the
         image its type says, is a 400; a bigger one is a 413 (refused before more of it is read). GET /shop-logo
@@ -446,7 +550,7 @@ paths:
       responses:
         '204': { description: Saved. }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '413':
           description: The image is over 256 KiB.
@@ -456,10 +560,10 @@ paths:
     delete:
       operationId: removeLogo
       tags: [settings]
-      summary: Remove the shop's logo (admin)
+      summary: Remove the shop's logo (admin; sensitive)
       responses:
         '204': { description: Removed (or there was none). }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
 
   /api/oil-change:
@@ -1015,7 +1119,7 @@ paths:
     delete:
       operationId: deleteOwnBill
       tags: [bills]
-      summary: Delete our bill - its ticket goes back to approved; the number is skipped (admin)
+      summary: Delete our bill - its ticket goes back to approved; the number is skipped (admin; sensitive)
       description: |
         Not one of our bills (an InvoMax bill, a typed final, unknown, or deleted
         already): 404. In one transaction: checks the version (the ticket's), puts the ticket back to approved
@@ -1041,7 +1145,7 @@ paths:
                 properties:
                   ticket: { $ref: '#/components/schemas/Ticket' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -1074,7 +1178,7 @@ paths:
     post:
       operationId: fixOwnBill
       tags: [bills]
-      summary: Fix our bill - edit its ticket and store a new revision under the same number (admin)
+      summary: Fix our bill - edit its ticket and store a new revision under the same number (admin; sensitive)
       description: |
         `fields` are the ticket's, as POST /api/tickets/{id} takes them (the desk's
         rules; the filled ticket may change; it keeps a mechanic and a line); `version` is the ticket's. The new
@@ -1095,7 +1199,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BillSnapshot' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/SignIn' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -1133,6 +1237,14 @@ components:
       example: '9000003'
 
   responses:
+    SignInOrConfirm:
+      description: |
+        No live session (`sign in`), or a sensitive action with no passkey confirmation in the last 15 minutes
+        (`confirm`): confirm (POST /api/passkeys/confirm) and send it again.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: confirm }
     BadRequest:
       description: |
         Bad input. Field-level problems from the ticket rules carry `errors`
@@ -1146,7 +1258,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotAllowed:
-      description: The wrong role, someone else's job, or a POST from another site.
+      description: The wrong role, someone else's job, a POST from another site, or an admin with no passkey yet (`enrol`).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1191,6 +1303,40 @@ components:
       properties:
         error: { type: string, examples: ['changed on another device'] }
         ticket: { $ref: '#/components/schemas/Ticket' }
+
+    PasskeyList:
+      type: object
+      required: [passkeys]
+      properties:
+        passkeys:
+          type: array
+          items:
+            type: object
+            required: [label, created, lastUsed]
+            properties:
+              label: { type: string }
+              created: { type: string }
+              lastUsed: { type: [string, 'null'] }
+
+    WebAuthnJSON:
+      type: object
+      description: WebAuthn's options or the browser's response, as @simplewebauthn's JSON.
+      additionalProperties: true
+
+    PasskeyRegistration:
+      type: object
+      required: [response]
+      additionalProperties: false
+      properties:
+        response: { $ref: '#/components/schemas/WebAuthnJSON' }
+        label: { type: string, x-checked-in: route }
+
+    PasskeyAssertion:
+      type: object
+      required: [response]
+      additionalProperties: false
+      properties:
+        response: { $ref: '#/components/schemas/WebAuthnJSON' }
 
     Me:
       type: object

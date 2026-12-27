@@ -2,6 +2,7 @@
 // through the API.
 import { randomInt } from 'node:crypto';
 import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+import { type CreationOptions, type RequestOptions, softPasskey } from '@shop/oidc-testing';
 
 export const PORT = 18081;
 export const BASE = `http://127.0.0.1:${PORT}`;
@@ -12,9 +13,9 @@ export const TECHS = ['Al Fixit', 'Bo Wrench'] as const;
 export const SHOP_NAME = 'TEST AUTO REPAIR';
 /**
  * The shops in the run's Postgres database (global-setup makes them): the main shop, the own-billing spec's and the
- * Shop settings spec's (each spec runs its own server, signed in to its own shop).
+ * Shop settings spec's and the passkey spec's (each spec runs its own server, signed in to its own shop).
  */
-export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings' } as const;
+export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings', passkeys: 'passkeys' } as const;
 export type ShopSlug = (typeof SHOPS)[keyof typeof SHOPS];
 
 /**
@@ -58,8 +59,30 @@ export function car(): Record<string, string> {
 }
 
 /**
+ * An admin's passkey, through the API with a software passkey (the same key for `name` of `shop` in every process
+ * of the run, counting nothing): enrolled if they have none yet, then confirmed, so a sensitive action goes through.
+ * `url` is any address on the server (its origin is the passkey's; its host the relying party).
+ */
+async function confirmPasskey(request: APIRequestContext, url: string, shop: ShopSlug, name: string): Promise<void> {
+  const origin = new URL(url).origin;
+  const key = softPasskey(origin, new URL(origin).hostname, { seed: `${shop} ${name}` });
+  const ok = async (r: Awaited<ReturnType<APIRequestContext['post']>>, status: number, what: string): Promise<unknown> => {
+    expect(r.status(), `${what} as ${name}: ${await r.text()}`).toBe(status);
+    return status === 204 ? undefined : r.json();
+  };
+  const had = (await ok(await request.get('/api/passkeys'), 200, 'passkeys')) as { passkeys: unknown[] };
+  if (!had.passkeys.length) {
+    const options = (await ok(await request.post('/api/passkeys/register/options'), 200, 'enrol')) as CreationOptions;
+    await ok(await request.post('/api/passkeys/register', { data: { response: key.register(options) } }), 201, 'enrol');
+  }
+  const options = (await ok(await request.post('/api/passkeys/confirm/options'), 200, 'confirm')) as RequestOptions;
+  await ok(await request.post('/api/passkeys/confirm', { data: { response: key.assert(options, { counter: 0 }) } }), 204, 'confirm');
+}
+
+/**
  * Signs `request` (a browser context's, so the page shares the cookie) in as `name` of `shop`, through the whole
- * Continue with Google flow against the fake Google (the account named by login_hint), back to the role's home.
+ * Continue with Google flow against the fake Google (the account named by login_hint), back to the role's home. An
+ * admin then has a passkey and has just confirmed with it (confirmPasskey).
  */
 export async function signIn(
   request: APIRequestContext,
@@ -77,6 +100,7 @@ export async function signIn(
   const to = new URL(back.headers()['location'] as string);
   const r = await request.get(to.pathname + to.search, { maxRedirects: 0, headers });
   expect([r.status(), r.headers()['location']], `sign-in as ${name}`).toEqual([303, role === 'admin' ? '/admin' : '/tech']);
+  if (role === 'admin') await confirmPasskey(request, r.url(), shop, name);
 }
 
 /**

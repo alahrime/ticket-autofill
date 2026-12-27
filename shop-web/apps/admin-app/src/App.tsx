@@ -1,6 +1,7 @@
 // The admin app's shell: the header (AppHeader: back to the board, New ticket, Bill history, the menu) and the page for
-// location.pathname. /bills, /jobs, /tax-report, /estimates, /settings, /bills/<no>/print and /estimates/<id>/print are served by the shop server to a signed-in admin only.
-// The print pages are bare (no header): they are what goes to the printer.
+// location.pathname. /bills, /jobs, /tax-report, /estimates, /settings, /passkey, /bills/<no>/print and /estimates/<id>/print are served by the shop server to a signed-in admin only.
+// The print pages are bare (no header): they are what goes to the printer. So is /passkey (an admin's passkeys,
+// and the first sign-in's enrolment). ConfirmPasskey is on every page.
 import { AppHeader } from './AppHeader';
 import { BillHistory } from './bills/BillHistory';
 import { Estimates } from './estimates/Estimates';
@@ -10,6 +11,8 @@ import { usePathname } from './lib/useQueryState';
 import { BillPrint, EstimatePrint } from './print/BillPrint';
 import { TaxReport } from './reports/TaxReport';
 import { ShopSettings } from './settings/ShopSettings';
+import { ConfirmPasskey } from './signin/ConfirmPasskey';
+import { EnrolPasskey } from './signin/EnrolPasskey';
 
 const PAGES = [
   { path: '/bills', title: 'Bill history', Page: BillHistory },
@@ -47,10 +50,21 @@ function Shell({ path }: { path: string }) {
 const PRINT = /^\/bills\/(\d{1,7})\/print$/;
 const PRINT_ESTIMATE = /^\/estimates\/(\d{1,9})\/print$/;
 
-export function App() {
-  const path = usePathname();
+function Page({ path }: { path: string }) {
+  if (path === '/passkey') return <EnrolPasskey />; // bare: before enrolment it is the only page they can reach
   const estimate = PRINT_ESTIMATE.exec(path);
   if (estimate) return <EstimatePrint id={estimate[1]} />;
   const print = PRINT.exec(path);
   return print ? <BillPrint no={print[1]} /> : <Shell path={path} />;
+}
+
+/** The page, and the passkey confirmation any page's sensitive action may ask for. */
+export function App() {
+  const path = usePathname();
+  return (
+    <>
+      <Page path={path} />
+      <ConfirmPasskey />
+    </>
+  );
 }

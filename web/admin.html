@@ -286,6 +286,14 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
   <div class="actions"><button value="use" class="go" id="numYes">Use it</button><button value="cancel" class="light" id="numCancel">Cancel</button></div>
  </form>
 </dialog>
+<dialog id="pkDlg" aria-labelledby="pkTitle">
+ <form method="dialog" novalidate>
+  <h2 id="pkTitle">Confirm it's you</h2>
+  <p>This change needs your passkey. You won't be asked again for 15 minutes.</p>
+  <div class="ferr" id="pkErr" role="status" aria-live="polite"></div>
+  <div class="actions"><button value="ok" class="go" id="pkYes">Use passkey</button><button value="cancel" class="light" id="pkNo">Cancel</button></div>
+ </form>
+</dialog>
 <datalist id="year-list"></datalist>
 <datalist id="part-list"></datalist>
 <script>
@@ -465,8 +473,40 @@ function timeoutSignal(ms) {
   return c.signal;
 }
 
-// signal: lets the caller drop a request it no longer wants; ms: a longer wait than TIMEOUT_MS
-async function api(method, path, body, headers, signal, ms) {
+/* ---------- passkey confirmation: a sensitive action answered 401 {error: "confirm"} ---------- */
+
+let pkAsk = null;  // the confirmation on screen: every request asking meanwhile waits for the same answer
+function confirmPasskey() {  // -> true once confirmed, false when cancelled
+  if (pkAsk) return pkAsk;
+  const dlg = $("pkDlg");
+  $("pkErr").textContent = "";
+  dlg.returnValue = "";
+  dlg.showModal();
+  $("pkYes").focus();
+  pkAsk = new Promise(ok => dlg.addEventListener("close", () => { pkAsk = null; ok(dlg.returnValue === "ok"); }, {once: true}));
+  return pkAsk;
+}
+$("pkYes").addEventListener("click", async ev => {
+  ev.preventDefault();  // open until the passkey checks out
+  const b = $("pkYes");
+  if (b.disabled) return;
+  b.disabled = true;
+  $("pkErr").textContent = "";
+  try {
+    let m;
+    try { m = await import("/app/assets/passkey.js"); } catch (e) { throw new Error(OFFLINE); }  // the admin app's build, our own code
+    await m.confirmWithPasskey();
+    $("pkDlg").close("ok");
+  } catch (e) {
+    $("pkErr").textContent = (e && e.message) || "That passkey didn't work. Try again.";
+  } finally {
+    b.disabled = false;
+  }
+});
+
+// signal: lets the caller drop a request it no longer wants; ms: a longer wait than TIMEOUT_MS;
+// again: this is the one resend after a passkey confirmation
+async function api(method, path, body, headers, signal, ms, again) {
   let sig = timeoutSignal(ms || TIMEOUT_MS);
   if (signal) sig = AbortSignal.any ? AbortSignal.any([signal, sig]) : signal;
   const opt = {method, headers: {...(headers || {})}, cache: "no-store", signal: sig};
@@ -487,7 +527,12 @@ async function api(method, path, body, headers, signal, ms) {
   } catch (e) {  // offline, timed out, dropped
     throw new Http(0, {error: OFFLINE});
   }
+  if (r.status === 401 && data && data.error === "confirm") {  // a 401 the page shows nothing for: cancelled, as it was
+    if (!again && await confirmPasskey()) return api(method, path, body, headers, signal, ms, true);
+    throw new Http(401, {error: "Not saved: this change needs your passkey."});
+  }
   if (r.status === 401) { on401(); throw new Http(401, {error: "Sign-in needed"}); }
+  if (r.status === 403 && data && data.error === "enrol") { location.assign("/passkey"); throw new Http(403, {error: "Add a passkey first."}); }
   if (r.status === 403) throw new Http(403, {error: "Not allowed — this account can't do that."});
   if (data === undefined || data === null || typeof data !== "object") {
     throw new Http(r.status, {error: r.ok ? "Unexpected reply from the server" : "Server error (" + r.status + ")"});

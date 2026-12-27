@@ -230,7 +230,11 @@ test('a person in two shops chooses', async () => {
   const picked = await s.call('/signin/choose', { shop: String(b) }, first.pending);
   expect([picked.status, picked.headers.location]).toEqual([303, '/admin']);
   const inB = cookie(picked, 'myopic') as string;
-  expect(((await s.call('/api/me', undefined, inB)).body as { shop: unknown }).shop).toEqual({ slug: 'shop-b', name: 'Shop shop-b' });
+  const me = (await s.call('/api/me', undefined, inB)).body as { id: number; shop: unknown };
+  expect(me.shop).toEqual({ slug: 'shop-b', name: 'Shop shop-b' });
+  await s.pg.withShop(b, (q) =>
+    s.deps.passkeys.add(q, { membershipId: me.id, credentialId: 'made-up-key', publicKey: Buffer.from([1]), counter: 0, transports: [], label: 'Made up' }),
+  ); // an admin's passkey first
   expect((await s.call('/api/tickets', undefined, inB)).body).toEqual({ tickets: [] }); // B's data only
   // the pending choice is used once
   expect(cookie(await s.call('/signin/choose', { shop: String(b) }, first.pending), 'myopic')).toBeNull();

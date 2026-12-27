@@ -8,6 +8,6 @@
 import type { Error } from './error.js';
 
 /**
- * The wrong role, someone else's job, or a POST from another site.
+ * The wrong role, someone else's job, a POST from another site, or an admin with no passkey yet (`enrol`).
  */
 export type NotAllowedResponse = Error;

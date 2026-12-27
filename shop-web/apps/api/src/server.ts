@@ -14,6 +14,7 @@ import { JobMap } from './jobs/jobmap';
 import { Audit } from './people/audit';
 import { Invites } from './people/invites';
 import { Memberships } from './people/memberships';
+import { Passkeys } from './people/passkeys';
 import { People } from './people/people';
 import { RateLimit } from './people/ratelimit';
 import { Db } from './pg/db';
@@ -21,6 +22,7 @@ import { pending } from './pg/migrate';
 import { SettingsStore } from './settings/store';
 import { type PurgeOpts, startPurge } from './purge';
 import { Google } from './signin/google';
+import { PasskeyCeremonies } from './signin/passkeys';
 import { Sessions } from './signin/sessions';
 import { TicketStore } from './store';
 
@@ -93,12 +95,16 @@ export function openSignIn(pg: Db, config: Config, now: () => number = () => Dat
     config.google && config.appOrigin
       ? new Google({ issuer: config.oidcIssuer, ...config.google, redirectUri: `${config.appOrigin}/auth/google/callback` })
       : null;
+  const sessions = new Sessions(pg, { techSignIn: config.techSignIn, now });
+  const passkeys = new Passkeys(now);
   return {
     google,
-    sessions: new Sessions(pg, { techSignIn: config.techSignIn, now }),
+    sessions,
     people: new People(now),
     memberships: new Memberships(now),
     invites: new Invites(now),
+    passkeys,
+    webauthn: new PasskeyCeremonies(sessions, passkeys, config.appOrigin, now),
     audit: new Audit(now),
     rateLimit: new RateLimit(now),
     now,

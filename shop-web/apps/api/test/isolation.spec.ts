@@ -351,8 +351,9 @@ describe('one shop never sees or changes another', () => {
     };
 
     const before = await snapshotB();
-    // B's admin and technician, and stockPeople's member; its invite, passkey and audit entry
-    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 1], ['audit_log', 1]] as const)
+    // B's admin and technician, and stockPeople's member; its invite, passkey and audit entry (and the passkey
+    // signInAs gave B's admin)
+    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 2], ['audit_log', 1]] as const)
       expect([table, before[table]?.length]).toEqual([table, n]);
     const exercised = new Set<string>();
     const problems: string[] = [];

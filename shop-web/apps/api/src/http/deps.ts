@@ -10,11 +10,13 @@ import type { JobIndex } from '../jobs/index';
 import type { Audit } from '../people/audit';
 import type { Invites } from '../people/invites';
 import type { Memberships } from '../people/memberships';
+import type { Passkeys } from '../people/passkeys';
 import type { People } from '../people/people';
 import type { RateLimit } from '../people/ratelimit';
 import type { Db } from '../pg/db';
 import type { SettingsStore } from '../settings/store';
 import type { Google } from '../signin/google';
+import type { PasskeyCeremonies } from '../signin/passkeys';
 import type { Sessions } from '../signin/sessions';
 import type { TicketStore } from '../store';
 
@@ -33,13 +35,20 @@ export type Deps = {
   catalog: CatalogStore;
 } & SignInParts;
 
-/** Who signs in: Google (null until its values are set), sessions, people and their shops, the audit log, limits. */
+/**
+ * Who signs in: Google (null until its values are set), sessions, people and their shops, the admins' passkeys, the
+ * audit log, limits.
+ */
 export type SignInParts = {
   google: Google | null;
   sessions: Sessions;
   people: People;
   memberships: Memberships;
   invites: Invites;
+  /** The admins' passkeys. */
+  passkeys: Passkeys;
+  /** Enrolling and confirming with a passkey (WebAuthn). */
+  webauthn: PasskeyCeremonies;
   audit: Audit;
   rateLimit: RateLimit;
   /** The sign-in clock, in seconds (tests move it). */

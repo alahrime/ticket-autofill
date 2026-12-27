@@ -1,14 +1,19 @@
 // The admin app's entry: one QueryClient for the page; a reply saying the session is gone goes back to
-// /admin to sign in again (the server sends a signed-out /bills there too).
+// /admin to sign in again (the server sends a signed-out /bills there too). Every request goes through
+// confirmedFetch: a sensitive action asks for the passkey, an admin with none goes to /passkey.
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ApiError } from '@shop/api-client';
+import { ApiError, sendThrough } from '@shop/api-client';
 import { App } from './App';
+import { confirmedFetch } from './lib/confirm';
 import './styles.css';
 
+sendThrough(confirmedFetch);
+
+/** A 401 that isn't a passkey confirmation the admin cancelled: signed out. */
 const signedOut = (e: unknown): void => {
-  if (e instanceof ApiError && e.status === 401) window.location.assign('/admin');
+  if (e instanceof ApiError && e.status === 401 && e.data?.error !== 'confirm') window.location.assign('/admin');
 };
 
 const client = new QueryClient({

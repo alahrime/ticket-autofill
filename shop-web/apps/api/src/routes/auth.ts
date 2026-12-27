@@ -1,12 +1,12 @@
 // The pages and sign-out (shop.py: get()'s page routes): the sign-in screen at /, each role's page, /api/me and
 // /logout. Signing in is Continue with Google (signin/routes.ts).
 import { type Request, type Response, Router } from 'express';
-import type { User } from '../accounts';
 import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
 import { redirect, sendHtml, signInPage, webPage } from '../http/pages';
-import { clientIp, sessionCookie, sessionOf, tokenOf } from '../http/security';
+import { clientIp, sessionCookie, sessionOf, type SignedIn, tokenOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
+import { ENROL_PAGE } from '../signin/passkey-routes';
 import { HOME } from '../signin/routes';
 
 const PAGES = [
@@ -14,12 +14,11 @@ const PAGES = [
   ['/tech', 'mechanic', 'tech'],
 ] as const; // page, the role it's served to, its web/ file
 
-/** The caller's signed-in user, recorded for the log line. */
-async function signedIn(req: Request, res: Response): Promise<User | null> {
+/** The caller's live session, recorded for the log line. */
+async function signedIn(req: Request, res: Response): Promise<SignedIn | null> {
   const found = await sessionOf(req, res);
-  const user = found?.user ?? null;
-  noteActor(res, user);
-  return user;
+  noteActor(res, found?.user ?? null);
+  return found;
 }
 
 /** The sign-in screen ("Continue with Google" once Google's values are set). */
@@ -29,7 +28,7 @@ export function authRoutes(): Router {
   const r = Router({ caseSensitive: true, strict: true });
 
   r.get('/', async (req, res) => {
-    const u = await signedIn(req, res);
+    const u = (await signedIn(req, res))?.user;
     if (u) return redirect(res, 302, HOME[u.role]);
     signInScreen(req, res);
   });
@@ -40,8 +39,11 @@ export function authRoutes(): Router {
     r.get(path, async (req, res) => {
       // technicians don't sign in while MYOPIC_TECH_SIGNIN is off: no phone page at all
       if (role === 'mechanic' && !depsOf(req).config.techSignIn) return void res.status(404).json({ error: 'not found' });
-      const u = await signedIn(req, res);
-      if (u?.role === role) return sendHtml(res, 200, await webPage(depsOf(req).config.web, file));
+      const found = await signedIn(req, res);
+      if (found?.user.role === role) {
+        if (role === 'admin' && !found.enrolled) return redirect(res, 302, ENROL_PAGE); // a passkey first
+        return sendHtml(res, 200, await webPage(depsOf(req).config.web, file));
+      }
       signInScreen(req, res);
     });
   }
@@ -50,7 +52,7 @@ export function authRoutes(): Router {
     shopRoute('any', async ({ q, user }, req, res) => {
       // the pages' header: the settings name, else the shop's own (a shop with no settings yet)
       res.json({ role: user.role, name: user.name, id: user.id, shop: await depsOf(req).settings.shop(q) });
-    }),
+    }, { unenrolled: true }),
   );
   r.post('/logout', async (req, res) => {
     const found = await sessionOf(req, res);

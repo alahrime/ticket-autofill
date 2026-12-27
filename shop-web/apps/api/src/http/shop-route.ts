@@ -4,7 +4,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import type { Role, User } from '../accounts';
 import type { Q } from '../pg/db';
-import { admit } from '../view';
+import { admit, type Gate } from '../view';
 import { depsOf } from './deps';
 
 export type ShopCtx = {
@@ -56,15 +56,17 @@ function holdReply(res: Response): { send(): void; drop(): void } {
 }
 
 /**
- * 401 / 403 as signedIn answers them; otherwise `handler` in one transaction for the caller's shop
- * (`role` 'any': every signed-in role), its reply sent once that transaction has committed.
+ * 401 / 403 as signedIn answers them, and an admin's passkey gate (`gate`: sensitive, or open before enrolment);
+ * otherwise `handler` in one transaction for the caller's shop (`role` 'any': every signed-in role), its reply sent
+ * once that transaction has committed.
  */
 export function shopRoute(
   role: Role | 'any',
   handler: (ctx: ShopCtx, req: Request, res: Response) => Promise<void>,
+  gate: Gate = {},
 ): RequestHandler {
   return async (req, res) => {
-    const found = await admit(req, res, role === 'any' ? [] : [role]);
+    const found = await admit(req, res, role === 'any' ? [] : [role], gate);
     if (!found) return;
     const { user, shopId } = found;
     const reply = holdReply(res);

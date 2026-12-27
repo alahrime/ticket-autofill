@@ -9,10 +9,13 @@ import { noteActor } from '../http/log';
 import { page, redirect, sendHtml } from '../http/pages';
 import { sessionOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
+import { ENROL_PAGE } from '../signin/passkey-routes';
 
-export const APP_PAGES = ['/bills', '/jobs', '/tax-report', '/estimates', '/settings', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
+export const APP_PAGES = ['/passkey', '/bills', '/jobs', '/tax-report', '/estimates', '/settings', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
 const ASSETS = '/app/assets/';
 export const ASSET_CACHE = 'public, max-age=31536000, immutable';
+/** The one built file whose name has no hash (the desk imports it by name): asked for afresh each time. */
+export const DESK_PASSKEY = 'passkey.js';
 
 /** The types Vite's build writes (and nothing else is served). */
 export const ASSET_TYPES: Record<string, string> = {
@@ -63,7 +66,7 @@ export function assetPath(dir: string, raw: string): string | null {
 
 const notFound = (res: Response): void => void res.status(404).json({ error: 'not found' });
 
-/** A file in config.app/assets: its own type, cached for good (the build names each by its hash). */
+/** A file in config.app/assets: its own type, cached for good (the build names each by its hash; passkey.js not). */
 const asset: RequestHandler = async (req: Request, res: Response) => {
   const dir = join(depsOf(req).config.app, 'assets');
   const file = assetPath(dir, req.path.slice(ASSETS.length));
@@ -78,14 +81,19 @@ const asset: RequestHandler = async (req: Request, res: Response) => {
   } catch {
     return notFound(res); // missing (or gone meanwhile)
   }
-  res.status(200).set({ 'Content-Type': type, 'Cache-Control': ASSET_CACHE }).send(body);
+  const cache = req.path === `${ASSETS}${DESK_PASSKEY}` ? 'no-cache' : ASSET_CACHE;
+  res.status(200).set({ 'Content-Type': type, 'Cache-Control': cache }).send(body);
 };
 
-/** /bills, /jobs and /bills/<no>/print: the app's index.html, read fresh, to an admin; anyone else goes to /admin (its sign-in). */
+/**
+ * /bills, /jobs, /bills/<no>/print and the rest: the app's index.html, read fresh, to an admin (one with no passkey
+ * yet: only /passkey, the others send them there); anyone else goes to /admin (its sign-in).
+ */
 const appPage: RequestHandler = async (req, res) => {
-  const s = (await sessionOf(req, res))?.user ?? null;
-  noteActor(res, s);
-  if (s?.role !== 'admin') return redirect(res, 303, '/admin');
+  const found = await sessionOf(req, res);
+  noteActor(res, found?.user ?? null);
+  if (found?.user.role !== 'admin') return redirect(res, 303, '/admin');
+  if (!found.enrolled && req.path !== ENROL_PAGE) return redirect(res, 302, ENROL_PAGE);
   let html: Buffer | string;
   try {
     html = await readFile(join(depsOf(req).config.app, 'index.html'));
