@@ -33,6 +33,8 @@ import type { SettingsStore, ShopHeader, ShopSettings } from '../settings/store'
 import type { TicketStore } from '../store';
 
 const SHOP = "current_setting('app.shop_id')::int";
+/** The advisory lock class of a shop's first-number confirm (the second key is the shop id). */
+const CONFIRM_FIRST = 0x6f776e31; // 'own1'
 
 /** Everything a bill prints, as stored for one revision (cents). */
 export type BillSnapshot = {
@@ -230,11 +232,13 @@ export class OwnBills {
 
   /**
    * Confirms the first number, once: BadInput unless 7 digits above the highest used; Refused (409) once
-   * confirmed, a confirm at the same moment included (the counter row is the shop's primary key: the second
-   * insert waits for the first and then finds it).
+   * confirmed, a confirm at the same moment included. The shop's confirms take turns (an advisory lock held to the
+   * end of the transaction), so the second one sees the first's counter at its first check and is Refused, never
+   * judged against the first's number (BadInput).
    */
   async confirmFirst(q: Q, no: string, by: string): Promise<void> {
     if (typeof no !== 'string' || !OWN_NO.test(no)) throw new BadInput('invoice_no must be 7 digits');
+    await q.one(`SELECT pg_advisory_xact_lock(${CONFIRM_FIRST}, ${SHOP})`);
     if (await this.counter(q)) throw new Refused('the first invoice number is already confirmed');
     const high = (await this.highestUsed(q)).n;
     if (Number(no) <= high) throw new BadInput(`invoice_no must be above ${high}, the highest number used`);

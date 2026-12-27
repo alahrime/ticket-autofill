@@ -3741,8 +3741,9 @@ export const getRemovePersonUrl = (id: number,) => {
 }
 
 /**
- * Their sessions end at once; signing in again they get "You don't have access…" until invited again. The shop's
- * last active admin can't be removed (400 "A shop needs at least one admin.").
+ * Their sessions end and their passkeys are deleted at once; signing in again they get "You don't have access…"
+ * until invited again, and then set up a passkey again. The shop's last active admin can't be removed (400 "A shop
+ * needs at least one admin.").
  * @summary Remove someone from the shop (admin; sensitive)
  */
 export const removePerson = async (id: number, options?: Parameters<typeof shopFetch>[1]): Promise<removePersonResponse> => {

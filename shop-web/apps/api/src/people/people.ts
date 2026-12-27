@@ -18,6 +18,10 @@ export class People {
     )) as Person;
   }
 
+  async bySub(q: Q, sub: string): Promise<Person | null> {
+    return (await q.one<Person>(`SELECT ${COLUMNS} FROM people WHERE sub = $1`, [sub])) ?? null;
+  }
+
   async get(q: Q, id: number): Promise<Person | null> {
     return (await q.one<Person>(`SELECT ${COLUMNS} FROM people WHERE id = $1`, [id])) ?? null;
   }

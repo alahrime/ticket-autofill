@@ -9,6 +9,12 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 3. **019c966, admin passkeys** (`@simplewebauthn`). An admin with no passkey reaches only `/passkey`, `/api/me` and sign-out (403 `enrol`). People changes, shop settings and logo, the parts list, bill fix and delete, and reading the audit log need a confirmation in the last 15 minutes (401 `confirm`; the pages ask and send the request again). A second passkey needs a confirmation too.
 4. **68e0250, People and the Audit log.** `/people` (invite, withdraw, role, remove, passkey reset; the last three end that person's sessions; a shop keeps one active admin) and `/audit`. Every change writes its entry in its own transaction, with ids, numbers and field names only.
 5. **The next commit, the installable app and the public pages.** `web/brand/` (a **placeholder** logo, its icons and the manifest; see its README), `web/home.html` (the sign-in screen), `web/privacy.html` (a draft for a lawyer, with `<company name>`, `<domain>`, `<hosting provider>` and `<privacy contact email>` for the owner to fill in) and the runbook. `/privacy`, `/brand/*` and `/manifest.webmanifest` are public; the last two are cached for an hour. A server's `SHOP_ROOT/web` must now hold `home.html`, `privacy.html` and `brand/`.
+6. **The final-review fixes (the last commit).**
+   - A Google sign-in with no invite and no membership keeps nothing: the callback looks the person up by `sub` first, and someone unknown with no live invite (`Invites.anyLive`, through `withPerson(null, email)`) is refused (`signin.refused`, actor `unknown`) with no `people` row. Someone already a person (removed, say) is refused as before, by `person#<id>`.
+   - Removing a member deletes their passkeys too (`member.remove`'s detail is `{ passkeys: <count> }`), so someone invited back enrols again.
+   - The privacy draft says a refused sign-in is noted with its internet address and no shop, and that nothing else is kept about someone no shop has invited. `/privacy` without `web/privacy.html` is a placeholder page, not a 500.
+   - `OwnBills.confirmFirst` takes a per-shop advisory lock first, so of two confirms at once the second is always `Refused` (409), never `BadInput` (the `ownbills.spec` flake).
+   - `package-lock.json` has its `libc` entries back, and records `@simplewebauthn/server` under `apps/api` (written with npm 11).
 
 **Deliberate changes from v1 in phase 4:**
 
@@ -23,22 +29,22 @@ Branch `claude/friendly-johnson-lfr2ev`; v1's December features are merged forwa
 - **`APP_ORIGIN` must be a host name** (browsers refuse passkeys on an IP address). The server does not check this at start yet. Locally use `http://localhost:<port>`.
 - **Audit times are shown as stored,** in the server's local time: a host in UTC shows UTC. Phase 5 adds a per-shop time zone.
 - **The audit actor is stored as `person#<id>`** (the CLI's is `cli`) and shown by the person's current name. A refused sign-in has no shop, so no app query can read it; the owner console's role will need to.
-- **Removing a member keeps their passkeys,** so someone invited back gets them again. If a device was lost, an admin resets their passkeys after re-inviting.
 - **Node 26 or later** (`engines`): `openid-client` and `jose` are ES modules only, loaded through `require(esm)`.
 - **The privacy draft promises things phases 5 and 6 must make true** (or the draft changes): encryption at rest and in transit, backups at a second provider that age out within 12 months, deletion of a closed shop's records after 30 days, and access by Myopic's staff only when needed. It says audit entries are kept at least 2 years; nothing deletes older ones yet (the app role can't). There is no tool to erase a person's row on request.
 - **The only admin who loses their passkey** can't be reset by anyone until the owner console: the runbook's way is to invite a second admin with the CLI, who resets it. The console's own sign-in (platform-owner list, a passkey every time) is phase 6.
+- **The privacy page's real values** (`<company name>`, `<domain>`, `<hosting provider>`, `<privacy contact email>`) must not be committed: the repo holds no real domain or email. How `web/` is deployed with the real values (a copy filled in at deploy, or a file kept with the host's secrets) is phase 5's hosting decision; the runbook says the values go in the deployed copy.
+- **Before `MYOPIC_TECH_SIGNIN=on` (the technician step):** `mine()` (`apps/api/src/view.ts`) matches a technician's tickets by name (`t.mechanic === s.name`), and a signed-in person's name now comes from Google and is updated at each sign-in. A technician who renames their Google account would lose their tickets. Key tickets by membership id first.
 - **Data exports** (spec §5: audited, and sensitive) don't exist yet; phase 6 adds both with the export.
 
 ## Left open from phase 4's reviews (minor)
 
-- `ownbills.spec` "two confirms at once" fails now and then under load (older than phase 4): the second `confirmFirst` can see the first's counter in `highestUsed` and answer 400 (`BadInput`) where 409 (`Refused`) is meant. Lock or re-check in `OwnBills.confirmFirst`.
 - `Invites.accept` is not one transaction across shops, and a unique violation in `join` would be a 500. `withPerson` trusts its caller to pass a normalised email. `passkeys.membership_id`, `invites.used_by` and `invited_by` have no foreign keys.
 - `OIDC_ISSUER` is checked by pattern only, and an `http` issuer allows insecure requests. `openapi.yaml`'s security scheme still names the cookie `sid`.
 - A Google account with no name is listed by its email (also as a technician's name). A Technician invite made while technicians' sign-in is off would still be accepted (the CLI and the API refuse to make one).
 - Registration refusals (expired or reused challenge, wrong origin, user not verified) have no tests. A second tab's ceremony replaces the first's challenge.
 - The confirm-passkey and "Are you sure?" dialogs have no focus trap. Removing yourself has no special wording. A logo saved with the same bytes is still audited. `validRequest` is used unevenly on the people routes.
 - Confirming the first invoice number and job-map rules are not audited.
-- `package-lock.json` lost some `libc` entries in 019c966 (another npm wrote it): regenerate it with the repo's npm.
+- The runbook's Google console menu names (**Google Auth Platform**, **Audience**, **Branding**, **Data Access**, **Clients**) were written from Google's documentation and not checked against the live console.
 
 ## What phase 3 changed, by commit
 

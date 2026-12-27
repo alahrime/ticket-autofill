@@ -190,11 +190,22 @@ test('a forged or replayed return is refused', async () => {
 
 test('no invite, no access', async () => {
   s = await server();
+  const count = async (): Promise<number> => (await owner<{ n: number }>(s, 'SELECT count(*)::int AS n FROM people'))[0]?.n ?? 0;
+  const before = await count();
   await refusedFor(s, () => viaGoogle(s, 'made-up-sub-nobody'), 'no-access', NO_ACCESS);
-  const people = await owner<{ id: number }>(s, "SELECT id FROM people WHERE sub = 'made-up-sub-nobody'");
-  expect(people).toHaveLength(1); // the upsert, and nothing else
-  expect(await owner(s, 'SELECT 1 FROM memberships WHERE person_id = $1', [people[0]?.id])).toEqual([]);
-  expect(await owner(s, 'SELECT 1 FROM sessions WHERE person_id = $1', [people[0]?.id])).toEqual([]);
+  // nothing is kept about them: no person, and the refusal names no one
+  expect(await owner(s, "SELECT id FROM people WHERE sub = 'made-up-sub-nobody'")).toHaveLength(0);
+  expect(await count()).toBe(before);
+  expect(await owner(s, "SELECT actor, shop_id FROM audit_log WHERE action = 'signin.refused'")).toEqual([{ actor: 'unknown', shop_id: null }]);
+
+  // someone who was a member and was removed (no invite now): no access either, and still the same one person
+  await invite(s, s.shopId, 'ada@example.test');
+  expect((await viaGoogle(s, 'made-up-sub-ada')).status).toBe(303);
+  const [ada] = await owner<{ id: number }>(s, "SELECT id FROM people WHERE sub = 'made-up-sub-ada'");
+  await s.pg.withShop(s.shopId, (q) => q.run('UPDATE memberships SET active = false WHERE person_id = $1', [ada?.id]));
+  await refusedFor(s, () => viaGoogle(s, 'made-up-sub-ada'), 'no-access', NO_ACCESS);
+  expect(await owner(s, "SELECT actor FROM audit_log WHERE action = 'signin.refused' ORDER BY id DESC LIMIT 1")).toEqual([{ actor: `person#${ada?.id}` }]);
+  expect(await count()).toBe(before + 1);
 });
 
 test('two first sign-ins race', async () => {

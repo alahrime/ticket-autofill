@@ -8,7 +8,7 @@ Google Cloud project: `project-3f85b98c-f4ef-42f2-9a6`. Sign in to <https://cons
 
 - You own `<domain>` and have verified it in Google Search Console with the same Google account as the project.
 - `https://app.<domain>/` shows the sign-in screen and `https://app.<domain>/privacy` the privacy page.
-- A lawyer has checked the privacy page (`web/privacy.html`) and you have filled in its `<company name>`, `<domain>`, `<hosting provider>` and `<privacy contact email>`.
+- A lawyer has checked the privacy page (`web/privacy.html`) and its `<company name>`, `<domain>`, `<hosting provider>` and `<privacy contact email>` are filled in in the deployed copy that `https://app.<domain>/privacy` serves. Never in the repository: it holds no real domain or email.
 - Myopic's own logo has replaced the placeholder in `web/brand/` (see its `README.md`).
 
 ## 1. The consent screen

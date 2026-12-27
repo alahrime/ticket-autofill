@@ -2,7 +2,7 @@
 // 10 minutes, used once) and in a cookie of the browser that started it. Joining is by invite only; the shop comes
 // from the person's memberships, never from the URL, the body or Google. Every sign-in writes signin.ok or
 // signin.refused (its reason: state, token, unverified, no-access or rate) to the audit log; nothing about a refused
-// one is kept but that entry (and, past the token checks, the person's row).
+// one is kept but that entry (and the person's row, for someone already a person or with a live invite).
 import { randomBytes } from 'node:crypto';
 import { type Request, type Response, Router } from 'express';
 import { clientKey, type Role } from '../accounts';
@@ -136,6 +136,9 @@ export function signInRoutes(): Router {
       return refuse(req, res, 'token');
     }
     if (!account.emailVerified) return refuse(req, res, 'unverified');
+    // someone new becomes a person only with an invite: with none, nothing about them is kept but the refusal
+    const known = await pg.platform((q) => people.bySub(q, account.sub));
+    if (!known && !(await invites.anyLive(pg, account.email))) return refuse(req, res, 'no-access');
     const person = await pg.platform((q) =>
       people.upsertBySub(q, { sub: account.sub, email: account.email, name: account.name || account.email }),
     );

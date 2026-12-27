@@ -109,12 +109,14 @@ export function peopleRoutes(): Router {
     sensitive(),
     validId,
     shopRoute('admin', async (ctx, req, res) => {
-      const { memberships, sessions } = depsOf(req);
+      const { memberships, passkeys, sessions } = depsOf(req);
       const id = idOf(req);
       keepsAnAdmin(await lockMember(ctx.q, id));
       await memberships.remove(ctx.q, id);
+      // invited back later, they enrol again: an old passkey never comes back with them
+      const count = await passkeys.removeAll(ctx.q, id);
       await sessions.endFor(ctx.q, id);
-      await ctx.audit('member.remove', `membership#${id}`);
+      await ctx.audit('member.remove', `membership#${id}`, { passkeys: count });
       res.status(204).end();
     }, SENSITIVE),
   );

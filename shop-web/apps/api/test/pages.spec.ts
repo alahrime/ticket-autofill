@@ -1,6 +1,6 @@
 // The installable app and the public pages: the manifest and its icons, /privacy, the signed-out sign-in screen
 // (web/home.html), and on every page the manifest link, the icons and a CSP that lets no outside script run.
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { type FakeGoogle, startFakeGoogle } from '@shop/oidc-testing';
 import { choosePage } from '../src/http/pages';
@@ -112,8 +112,21 @@ test('/privacy is public, a draft for a lawyer, with no script and nothing real 
   expect(r.text).toContain('erased after 14 days, unless money was taken on it (a deposit); those are kept.');
   expect(r.text).toContain('A deleted ticket that was already approved or finished is kept too.');
   expect(r.text).toContain('If the shop deletes a bill, the bill is erased; its ticket is kept');
+  // a refused sign-in is noted with its internet address only; nothing about someone with no access is kept
+  expect(r.text).toContain('A refused sign-in is noted with the internet address it came from, and no shop;');
   expect(linked(r.text)).toEqual([]);
   expect((await s.call('/privacy', undefined, await s.admin())).status).toBe(200);
+});
+
+test('/privacy without web/privacy.html: a placeholder page, not a 500', async () => {
+  const file = join(s.deps.config.web, 'privacy.html');
+  renameSync(file, `${file}.away`);
+  try {
+    const r = await s.call('/privacy');
+    expect([r.status, r.headers['content-type'], r.text.includes('Not built yet')]).toEqual([200, 'text/html; charset=utf-8', true]);
+  } finally {
+    renameSync(`${file}.away`, file);
+  }
 });
 
 test('every page links the manifest and icons and runs no outside script', async () => {

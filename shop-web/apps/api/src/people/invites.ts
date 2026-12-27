@@ -76,19 +76,29 @@ export class Invites {
    */
   async accept(db: Db, personId: number, email: string): Promise<Accepted | null> {
     const to = normalEmail(email);
-    const shops = await db.withPerson(personId, to, (q) =>
-      q.rows<{ shop_id: number }>(
-        `SELECT i.shop_id FROM invites i JOIN shops s ON s.id = i.shop_id AND s.status = 'active'
-         WHERE i.email_norm = $1 AND ${OPEN} AND i.expires > $2 GROUP BY i.shop_id ORDER BY min(i.created), min(i.id)`,
-        [to, this.at()],
-      ),
-    );
+    const shops = await this.invitedTo(db, personId, to);
     let first: Accepted | null = null;
     for (const { shop_id: shopId } of shops) {
       const membershipId = await db.withShop(shopId, (q) => this.join(q, personId, to));
       if (membershipId !== null) first ??= { shopId, membershipId };
     }
     return first;
+  }
+
+  /** True when an active shop has a live invite for `email`: someone not yet a person may then become one. */
+  async anyLive(db: Db, email: string): Promise<boolean> {
+    return (await this.invitedTo(db, null, normalEmail(email))).length > 0;
+  }
+
+  /** The active shops with a live invite for the normalized address `to`, oldest invite first. */
+  private invitedTo(db: Db, personId: number | null, to: string): Promise<Array<{ shop_id: number }>> {
+    return db.withPerson(personId, to, (q) =>
+      q.rows<{ shop_id: number }>(
+        `SELECT i.shop_id FROM invites i JOIN shops s ON s.id = i.shop_id AND s.status = 'active'
+         WHERE i.email_norm = $1 AND ${OPEN} AND i.expires > $2 GROUP BY i.shop_id ORDER BY min(i.created), min(i.id)`,
+        [to, this.at()],
+      ),
+    );
   }
 
   /** Uses q's shop's live invite for `email` -> the membership it made or turned back on, else null. */

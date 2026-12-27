@@ -125,10 +125,17 @@ describe('people', () => {
     expect((await call(ada, 'GET', '/api/me')).status).toBe(200);
     const id = ((await people(admin)).members as J[]).find((m) => m.name === 'Ada Testperson').id as number;
     expect(await sessionsOf(id)).toBe(1);
+    await s.inShop((q) =>
+      s.deps.passkeys.add(q, { membershipId: id, credentialId: 'made-up-ada-key', publicKey: Buffer.from([1]), counter: 0, transports: [], label: 'Made up' }),
+    );
 
-    // removed: their sessions end in the same transaction, the next request is a 401 with no shop data
+    // removed: their sessions and passkeys go in the same transaction, the next request is a 401 with no shop data
     expect((await call(admin, 'DELETE', `/api/people/${id}`)).status).toBe(204);
     expect(await sessionsOf(id)).toBe(0);
+    expect(((await people(admin)).members as J[]).find((m) => m.id === id)).toMatchObject({ passkeys: 0 });
+    expect(
+      await s.inShop((q) => q.rows("SELECT detail FROM audit_log WHERE action = 'member.remove' AND target = $1", [`membership#${id}`])),
+    ).toEqual([{ detail: { passkeys: 1 } }]);
     const next = await call(ada, 'GET', '/api/me');
     expect([next.status, next.body]).toEqual([401, { error: 'sign in' }]);
     expect(((await people(admin)).members as J[]).find((m) => m.id === id)).toMatchObject({ active: false });
@@ -138,6 +145,12 @@ describe('people', () => {
     // removing them twice, or someone who isn't a member here: 404
     expect((await call(admin, 'DELETE', `/api/people/${id}`)).status).toBe(404);
     expect((await call(admin, 'DELETE', '/api/people/999')).status).toBe(404);
+    // invited back: the same membership, but the old passkey is gone, so they enrol again
+    expect((await call(admin, 'POST', '/api/people/invites', { email: 'ada@example.test', role: 'admin' })).status).toBe(201);
+    const back = await viaGoogle('made-up-sub-ada');
+    expect(back.r.status).toBe(303);
+    expect((await call(back.cookie as string, 'GET', '/api/me')).body).toMatchObject({ id });
+    expect(await answer(call(back.cookie as string, 'GET', '/api/tickets'))).toEqual([403, 'enrol']);
 
     // a role change ends their sessions too (two of them)
     const al = s.ids['Al Fixit'] as number;

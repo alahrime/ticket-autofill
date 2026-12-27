@@ -68,7 +68,7 @@ export function choosePage(shops: ReadonlyArray<{ id: number; name: string }>): 
 }
 
 /** web/<name>.html read fresh each time (edit and reload); a placeholder until it's built. name is ours, never the URL's. */
-export async function webPage(webDir: string, name: 'admin' | 'tech'): Promise<Buffer | string> {
+export async function webPage(webDir: string, name: 'admin' | 'tech' | 'privacy'): Promise<Buffer | string> {
   try {
     return await readFile(join(webDir, `${name}.html`));
   } catch {

@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { type Request, type RequestHandler, type Response, Router } from 'express';
 import { depsOf } from '../http/deps';
 import { noteActor } from '../http/log';
-import { page, redirect, sendHtml } from '../http/pages';
+import { page, redirect, sendHtml, webPage } from '../http/pages';
 import { BRAND_CACHE, sessionOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import { ENROL_PAGE } from '../signin/passkey-routes';
@@ -110,9 +110,9 @@ const brand: RequestHandler = async (req, res) => {
   await brandFile(req, res, name, type);
 };
 
-/** The public privacy policy (web/privacy.html, read fresh). */
+/** The public privacy policy (web/privacy.html, read fresh; a placeholder when it's missing). */
 const privacy: RequestHandler = async (req, res) => {
-  sendHtml(res, 200, await readFile(join(depsOf(req).config.web, 'privacy.html')));
+  sendHtml(res, 200, await webPage(depsOf(req).config.web, 'privacy'));
 };
 
 /**
