@@ -4,12 +4,17 @@
 // Made-up data only: B's customer QUENTIN XYLOPHONE, (555)013-7777, ZQX-9071, bills 6600417+ and 7300100+.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SHOP_TABLES } from '@shop/pg';
+import { APPEND_ONLY, SHOP_TABLES } from '@shop/pg';
 import { freshDb, seedLegacy } from '@shop/pg-testing';
 import pg from 'pg';
 import { parse } from 'yaml';
 import { parseParts } from '../src/catalog/csv';
 import { loadConfig } from '../src/config';
+import { Audit } from '../src/people/audit';
+import { Invites } from '../src/people/invites';
+import { Memberships } from '../src/people/memberships';
+import { Passkeys } from '../src/people/passkeys';
+import { People } from '../src/people/people';
 import { startServer } from '../src/server';
 import { CAR, makeServer, PINS, send, type Reply, type TestServer } from './helpers';
 import { tempDir } from './tmp';
@@ -115,7 +120,24 @@ const B_MARKERS = [
   'grizzlethorp', 'vorpalnotice', 'ottoline', 'mumblefroth', 'snorkelwig',
   // its parts catalog: a code and a description of its own
   'qxvorn', 'flibberwock',
+  // its people: a member, an invite, a passkey and an audit entry
+  'thistlewood', 'brindlemoor', 'pellucidkey', 'marrowgate',
 ];
+
+/** B's member, invite, passkey and audit entry (made up), written by the sign-in stores. */
+async function stockPeople(shopId: number): Promise<void> {
+  const person = await s.pg.platform((q) =>
+    new People().upsertBySub(q, { sub: 'sub-b', email: 'thistlewood@example.test', name: 'Thistlewood Made-Up' }),
+  );
+  await s.pg.withShop(shopId, async (q) => {
+    const member = await new Memberships().create(q, person.id, 'admin');
+    await new Invites().create(q, 'brindlemoor@example.test', 'admin', member.id);
+    await new Passkeys().add(q, {
+      membershipId: member.id, credentialId: 'pellucidkey', publicKey: Buffer.from([1]), counter: 0, transports: [], label: 'PELLUCIDKEY',
+    });
+    await new Audit().write(q, { actor: `member#${member.id}`, action: 'signin.ok', target: 'marrowgate' });
+  });
+}
 
 /** B's shop settings (made up), set as the owner would before B's bills are made. */
 const B_SETTINGS = {
@@ -223,7 +245,7 @@ async function stock(shopId: number, d: ShopData, admin: string): Promise<Stocke
 function snapshotB(): Promise<Record<string, string[]>> {
   return s.pg.withShop(shopB, async (q) => {
     const out: Record<string, string[]> = {};
-    for (const table of [...SHOP_TABLES, 'sessions']) {
+    for (const table of [...SHOP_TABLES, ...APPEND_ONLY, 'sessions']) {
       const rows = await q.rows<{ r: string }>(
         `SELECT to_jsonb(t)::text AS r FROM ${table} t${table === 'sessions' ? ' WHERE shop_id = $1' : ''}`,
         table === 'sessions' ? [shopB] : [],
@@ -251,6 +273,7 @@ describe('one shop never sees or changes another', () => {
       await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
       await s.deps.catalog.replace(q, parseParts(B_CATALOG));
     });
+    await stockPeople(shopB);
     aAdmin = await cookieFor(s.shopId, A.admin, 'made-up-pass-1', 'admin');
     aTech = await cookieFor(s.shopId, A.tech, A.techPin, 'mechanic');
     bAdmin = await cookieFor(shopB, B.admin, 'made-up-pass-2', 'admin');
@@ -336,6 +359,7 @@ describe('one shop never sees or changes another', () => {
     };
 
     const before = await snapshotB();
+    for (const table of ['memberships', 'invites', 'passkeys', 'audit_log']) expect([table, before[table]?.length]).toEqual([table, 1]);
     const exercised = new Set<string>();
     const problems: string[] = [];
     let answered = 0;

@@ -197,3 +197,36 @@ test('006 adds the catalog position to a table that already has rows (they read 
     await d.drop();
   }
 });
+
+test('007 adds the sign-in tables to a database that already has rows', async () => {
+  const d = await freshDb();
+  try {
+    const shop = await d.shop();
+    // the database as 006 left it, with a user, their session and the shop's counter in it
+    await asOwner(
+      d.ownerUrl,
+      `DROP TABLE audit_log, signins, rate_limits, passkeys, invites, memberships, people;
+       ALTER TABLE sessions DROP COLUMN person_id, DROP COLUMN confirmed_at, DROP COLUMN last_seen,
+         DROP COLUMN challenge, DROP COLUMN challenge_at;
+       REVOKE UPDATE ON sessions FROM myopic_app;
+       DELETE FROM schema_migrations WHERE name = '007_sign_in'`,
+    );
+    await d.db.withShop(shop, async (q) => {
+      await q.run('INSERT INTO shop_counters (shop_id, next_user) VALUES ($1, 5)', [shop]);
+      await q.run("INSERT INTO users (shop_id, id, name, role, hash, created) VALUES ($1, 4, 'Al Fixit', 'admin', 'x', '')", [shop]);
+      await q.run("INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('old', $1, 4, 'admin', 4e9, 0)", [shop]);
+    });
+    expect(await migrate(d.ownerUrl)).toEqual(['007_sign_in']);
+    await d.db.withShop(shop, async (q) => {
+      expect(await q.rows('SELECT token_hash, user_id, person_id, confirmed_at, last_seen, challenge, challenge_at FROM sessions')).toEqual([
+        { token_hash: 'old', user_id: 4, person_id: null, confirmed_at: null, last_seen: null, challenge: null, challenge_at: null },
+      ]);
+      expect(await q.run('UPDATE sessions SET last_seen = 1, challenge = $1, challenge_at = 2', ['made-up'])).toBe(1);
+      expect(await q.rows('SELECT id, name FROM users')).toEqual([{ id: 4, name: 'Al Fixit' }]);
+      expect(await q.rows('SELECT next_user FROM shop_counters')).toEqual([{ next_user: 5 }]);
+      expect(await q.rows('SELECT id FROM memberships')).toEqual([]);
+    });
+  } finally {
+    await d.drop();
+  }
+});

@@ -1,6 +1,7 @@
 // The app's Postgres access: a pool, and every piece of work in one transaction. withShop sets the transaction's
 // app.shop_id (transaction-local), which the row-level security policies on every shop table match; platform sets
-// none, so shop tables read as empty there. A throw rolls the whole transaction back and is rethrown.
+// none, so shop tables read as empty there; withPerson sets no shop but names a person, who then reads their own
+// memberships and invites. A throw rolls the whole transaction back and is rethrown.
 import pg from 'pg';
 
 export type Row = Record<string, unknown>;
@@ -42,24 +43,34 @@ export class Db {
   /** `fn` in one transaction for shop `shopId`. */
   withShop<T>(shopId: number, fn: (q: Q) => Promise<T>): Promise<T> {
     if (!Number.isSafeInteger(shopId) || shopId < 1) return Promise.reject(new Error(`bad shop id: ${String(shopId)}`));
-    return this.tx(String(shopId), fn);
+    return this.tx({ 'app.shop_id': String(shopId) }, fn);
   }
 
   /** `fn` in one transaction with no shop set: platform tables only. */
   platform<T>(fn: (q: Q) => Promise<T>): Promise<T> {
-    return this.tx(null, fn);
+    return this.tx({}, fn);
+  }
+
+  /**
+   * `fn` in one transaction with no shop set, for the person signing in: app.person_id and app.email (their
+   * normalized address) open their own memberships and invites. null names none.
+   */
+  withPerson<T>(personId: number | null, email: string | null, fn: (q: Q) => Promise<T>): Promise<T> {
+    if (personId !== null && (!Number.isSafeInteger(personId) || personId < 1))
+      return Promise.reject(new Error(`bad person id: ${String(personId)}`));
+    return this.tx({ 'app.person_id': String(personId ?? ''), 'app.email': email ?? '' }, fn);
   }
 
   close(): Promise<void> {
     return this.pool.end();
   }
 
-  private async tx<T>(shop: string | null, fn: (q: Q) => Promise<T>): Promise<T> {
+  private async tx<T>(settings: Record<string, string>, fn: (q: Q) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let broken: Error | undefined;
     try {
       await client.query('BEGIN');
-      if (shop !== null) await client.query("SELECT set_config('app.shop_id', $1, true)", [shop]);
+      for (const [name, value] of Object.entries(settings)) await client.query('SELECT set_config($1, $2, true)', [name, value]);
       const out = await fn(executor(client));
       // A statement failed earlier and fn caught it: the transaction is aborted, and Postgres answers COMMIT with
       // ROLLBACK, raising nothing. Nothing was kept, so the call must not look like it succeeded.

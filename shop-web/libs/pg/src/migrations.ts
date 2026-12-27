@@ -28,8 +28,14 @@ const INIT_TABLES = [
 /** The shop tables 005 made and walled. */
 const SETTINGS_TABLES = ['shop_settings', 'shop_logos', 'parts_catalog'] as const;
 
+/** The shop tables 007 made and walled (memberships and invites also have a no-shop read, below). */
+const SIGN_IN_TABLES = ['memberships', 'invites', 'passkeys'] as const;
+
 /** Every table that holds a shop's own data: RLS forced, the app role may read and write its shop's rows. */
-export const SHOP_TABLES = [...INIT_TABLES, ...SETTINGS_TABLES] as const;
+export const SHOP_TABLES = [...INIT_TABLES, ...SETTINGS_TABLES, ...SIGN_IN_TABLES] as const;
+
+/** Tables with a shop_id the app role may only read and add to, never change or delete. */
+export const APPEND_ONLY = ['audit_log'] as const;
 
 const SHOP = 'shop_id int NOT NULL REFERENCES shops';
 
@@ -324,6 +330,119 @@ ALTER TABLE parts_catalog ADD COLUMN position integer NOT NULL DEFAULT 0 CHECK (
 ALTER TABLE parts_catalog ALTER COLUMN position DROP DEFAULT;
 `;
 
+/**
+ * Sign-in by Google (spec §5). people is shared by every shop, keyed by Google's sub. memberships, invites and
+ * passkeys are walled; before a shop is chosen (Db.withPerson) a person also reads their own memberships, and reads
+ * and updates the invites to their email, as sessions are read with no shop set (004). audit_log: the app role only
+ * reads and inserts; a row with no shop (a refused sign-in) is written only with no shop set and read by no shop.
+ * signins (sign-ins under way) and rate_limits are platform tables. sessions gains who signed in, when they last
+ * confirmed with a passkey, when they were last seen and a passkey challenge; sessions_update (004) walls the new
+ * UPDATE grant. sessions.user_id holds the membership id from now on.
+ */
+const SIGN_IN = `
+CREATE TABLE people (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sub text UNIQUE NOT NULL,
+  email text NOT NULL,
+  name text NOT NULL,
+  created text NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE ON people TO {{app}};
+
+CREATE TABLE memberships (
+  ${SHOP},
+  id int NOT NULL,
+  person_id int NOT NULL REFERENCES people,
+  role text NOT NULL CHECK (role IN ('admin','mechanic')),
+  active boolean NOT NULL DEFAULT true,
+  created text NOT NULL,
+  PRIMARY KEY (shop_id, id),
+  UNIQUE (shop_id, person_id)
+);
+CREATE INDEX memberships_person ON memberships (person_id);
+CREATE TABLE invites (
+  ${SHOP},
+  id int GENERATED ALWAYS AS IDENTITY,
+  email_norm text NOT NULL,
+  role text NOT NULL CHECK (role IN ('admin','mechanic')),
+  invited_by int,
+  created text NOT NULL,
+  expires text NOT NULL,
+  used_at text,
+  used_by int,
+  withdrawn_at text,
+  PRIMARY KEY (shop_id, id)
+);
+CREATE INDEX invites_email ON invites (email_norm);
+CREATE TABLE passkeys (
+  ${SHOP},
+  membership_id int NOT NULL,
+  credential_id text NOT NULL,
+  public_key bytea NOT NULL,
+  counter bigint NOT NULL,
+  transports text[] NOT NULL DEFAULT '{}',
+  label text NOT NULL,
+  created text NOT NULL,
+  last_used text,
+  PRIMARY KEY (shop_id, credential_id)
+);
+${SIGN_IN_TABLES.map(walled).join('')}
+CREATE POLICY memberships_own ON memberships FOR SELECT
+  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
+    AND person_id = NULLIF(current_setting('app.person_id', true), '')::int);
+CREATE POLICY invites_own_read ON invites FOR SELECT
+  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
+    AND email_norm = NULLIF(current_setting('app.email', true), ''));
+CREATE POLICY invites_own_update ON invites FOR UPDATE
+  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
+    AND email_norm = NULLIF(current_setting('app.email', true), ''));
+
+CREATE TABLE audit_log (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  shop_id int REFERENCES shops,
+  at text NOT NULL,
+  actor text NOT NULL,
+  action text NOT NULL,
+  target text NOT NULL DEFAULT '',
+  ip text NOT NULL DEFAULT '',
+  detail jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX audit_log_shop ON audit_log (shop_id, id);
+ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_log FORCE ROW LEVEL SECURITY;
+CREATE POLICY audit_log_read ON audit_log FOR SELECT
+  USING (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+CREATE POLICY audit_log_insert ON audit_log FOR INSERT
+  WITH CHECK (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int
+    OR (shop_id IS NULL AND NULLIF(current_setting('app.shop_id', true), '') IS NULL));
+GRANT SELECT, INSERT ON audit_log TO {{app}};
+
+CREATE TABLE signins (
+  state_hash text PRIMARY KEY,
+  verifier text,
+  nonce text,
+  expires double precision NOT NULL,
+  person_id int,
+  step text NOT NULL CHECK (step IN ('google','choose'))
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON signins TO {{app}};
+CREATE TABLE rate_limits (
+  key text NOT NULL,
+  bucket text NOT NULL,
+  count int NOT NULL,
+  PRIMARY KEY (key, bucket)
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON rate_limits TO {{app}};
+
+ALTER TABLE sessions
+  ADD COLUMN person_id int,
+  ADD COLUMN confirmed_at double precision,
+  ADD COLUMN last_seen double precision,
+  ADD COLUMN challenge text,
+  ADD COLUMN challenge_at double precision;
+GRANT UPDATE ON sessions TO {{app}};
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { name: '001_init', sql: INIT },
   { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
@@ -331,4 +450,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { name: '004_sessions_walled', sql: SESSIONS_WALLED },
   { name: '005_shop_settings', sql: SHOP_SETTINGS },
   { name: '006_parts_catalog_position', sql: CATALOG_POSITION },
+  { name: '007_sign_in', sql: SIGN_IN },
 ];
