@@ -332,8 +332,8 @@ ALTER TABLE parts_catalog ALTER COLUMN position DROP DEFAULT;
 
 /**
  * Sign-in by Google (spec §5). people is shared by every shop, keyed by Google's sub. memberships, invites and
- * passkeys are walled; before a shop is chosen (Db.withPerson) a person also reads their own memberships, and reads
- * and updates the invites to their email, as sessions are read with no shop set (004). audit_log: the app role only
+ * passkeys are walled; before a shop is chosen (Db.withPerson) a person also reads (never writes) their own
+ * memberships and the invites to their email, as sessions are read with no shop set (004). audit_log: the app role only
  * reads and inserts; a row with no shop (a refused sign-in) is written only with no shop set and read by no shop.
  * signins (sign-ins under way) and rate_limits are platform tables. sessions gains who signed in, when they last
  * confirmed with a passkey, when they were last seen and a passkey challenge; sessions_update (004) walls the new
@@ -391,9 +391,6 @@ CREATE POLICY memberships_own ON memberships FOR SELECT
   USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
     AND person_id = NULLIF(current_setting('app.person_id', true), '')::int);
 CREATE POLICY invites_own_read ON invites FOR SELECT
-  USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
-    AND email_norm = NULLIF(current_setting('app.email', true), ''));
-CREATE POLICY invites_own_update ON invites FOR UPDATE
   USING (NULLIF(current_setting('app.shop_id', true), '') IS NULL
     AND email_norm = NULLIF(current_setting('app.email', true), ''));
 

@@ -176,7 +176,7 @@ test('a person sees only their own memberships and invites', async () => {
     expect(await memberships.forPerson(q)).toEqual([{ shopId: a, id: 1, role: 'admin', active: true, shopName: expect.any(String) }]);
     expect(await q.rows(persons)).toEqual([{ person_id: p1.id }]);
     expect(await q.rows(emails)).toEqual([{ email_norm: p1.email }]);
-    expect(await q.run('UPDATE invites SET used_at = NULL WHERE email_norm = $1', [p2.email])).toBe(0);
+    expect(await q.run('UPDATE invites SET used_at = NULL')).toBe(0); // their own too: read only until in the shop
     expect(await q.run('UPDATE memberships SET active = false')).toBe(0);
     expect(await q.run('DELETE FROM invites')).toBe(0);
   });
