@@ -3,9 +3,11 @@
 // throws or COMMIT fails, nothing the handler queued is sent, and the error goes to the app's error mapping.
 import type { Request, RequestHandler, Response } from 'express';
 import type { Role, User } from '../accounts';
+import { actorOf, type AuditAction, type AuditDetail } from '../people/audit';
 import type { Q } from '../pg/db';
 import { admit, type Gate } from '../view';
 import { depsOf } from './deps';
+import { clientIp } from './security';
 
 export type ShopCtx = {
   q: Q;
@@ -13,6 +15,11 @@ export type ShopCtx = {
   user: User;
   /** `fn` runs once the transaction has committed, just before the reply goes; never when it rolls back. */
   onCommit(fn: () => void): void;
+  /**
+   * An audit entry by the caller, from their address, in this transaction: kept only if the change is. `detail`: ids,
+   * numbers and field names only, never a value typed in, a customer's details or anyone's email.
+   */
+  audit(action: AuditAction, target: string, detail?: AuditDetail): Promise<void>;
 };
 
 /** The ServerResponse methods that put bytes on the wire. */
@@ -73,7 +80,14 @@ export function shopRoute(
     const committed: Array<() => void> = [];
     const onCommit = (fn: () => void): void => void committed.push(fn);
     try {
-      await depsOf(req).pg.withShop(shopId, (q) => handler({ q, shopId, user, onCommit }, req, res));
+      const { pg, audit } = depsOf(req);
+      await pg.withShop(shopId, (q) =>
+        handler(
+          { q, shopId, user, onCommit, audit: (action, target, detail) => audit.write(q, { actor: actorOf(user), action, target, ip: clientIp(req), detail }) },
+          req,
+          res,
+        ),
+      );
     } catch (e) {
       reply.drop();
       throw e;

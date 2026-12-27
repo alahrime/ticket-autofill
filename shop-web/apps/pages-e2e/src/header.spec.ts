@@ -24,6 +24,8 @@ test('desk: New ticket and Bill history are big and visible; the rest is in the 
   await menuButton(page).click();
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
   for (const name of ['Deleted', 'Sign out']) await expect(header.getByRole('button', { name })).toBeVisible();
+  await expect(header.getByRole('link', { name: 'People' })).toHaveAttribute('href', '/people');
+  await expect(header.getByRole('link', { name: 'Audit log' })).toHaveAttribute('href', '/audit');
   await expect(header.getByRole('link', { name: 'Job mapping' })).toHaveCount(0);
   await expect(header.getByText('Technicians & admins')).toHaveCount(0); // passwords are gone: so is their screen
   await expect(header.getByText('Signed in as Owner Test')).toBeVisible();

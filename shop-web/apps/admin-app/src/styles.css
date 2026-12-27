@@ -1004,3 +1004,45 @@ select {
   background: #fff;
   border-radius: 8px;
 }
+
+/* People: the invite form on one line where it fits, each member's changes side by side */
+.people {
+  max-width: 1100px;
+}
+.people h2 {
+  margin: 24px 0 10px;
+  font-size: 18px;
+}
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.invite .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.invite input[type='email'] {
+  min-width: min(320px, 80vw);
+}
+.people .hint {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.people .you {
+  color: var(--muted);
+}
+.people .confirm {
+  margin: 12px 0;
+  max-width: 640px;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}

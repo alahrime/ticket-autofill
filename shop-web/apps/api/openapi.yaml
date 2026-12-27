@@ -33,6 +33,8 @@ tags:
   - name: jobs
   - name: settings
   - name: passkeys
+  - name: people
+  - name: audit
 
 paths:
   /api/me:
@@ -626,6 +628,145 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/people:
+    get:
+      operationId: listPeople
+      tags: [people]
+      summary: The shop's members and live invites (admin)
+      description: |
+        Members by id, removed ones included (`active` false), with how many passkeys each has; the invites that can
+        still be accepted, oldest first. The emails are the shop's staff's (Google accounts), shown to its admins only.
+        `techSignIn`: whether technicians can sign in now (while not, the page can't invite one).
+      responses:
+        '200':
+          description: The members and invites.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PeopleList' }
+        '401': { $ref: '#/components/responses/SignIn' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/people/invites:
+    post:
+      operationId: invitePerson
+      tags: [people]
+      summary: Invite someone by their Google email (admin; sensitive)
+      description: |
+        The invite lasts 7 days; the first Continue with Google with that address (any case, spaces trimmed) accepts
+        it. A bad address, an address already invited or already a member's, or a Technician while technicians can't
+        sign in ("Technicians don't sign in yet.") is a 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewInvite' }
+            example: { email: newcomer@example.test, role: admin }
+      responses:
+        '201':
+          description: The invite.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invite' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+
+  /api/people/invites/{id}:
+    delete:
+      operationId: withdrawInvite
+      tags: [people]
+      summary: Withdraw an invite (admin; sensitive)
+      parameters:
+        - $ref: '#/components/parameters/InviteId'
+      responses:
+        '204': { description: Withdrawn; it can't be accepted now. }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/people/{id}/role:
+    put:
+      operationId: setPersonRole
+      tags: [people]
+      summary: Change someone's role (admin; sensitive)
+      description: |
+        Their sessions end at once (they sign in again in the new role); the same role again changes nothing. The
+        shop's last active admin can't be made a Technician (400 "A shop needs at least one admin."), nor can anyone
+        while technicians can't sign in (400 "Technicians don't sign in yet.").
+      parameters:
+        - $ref: '#/components/parameters/MemberId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleChange' }
+            example: { role: mechanic }
+      responses:
+        '204': { description: Changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/people/{id}/passkeys:
+    delete:
+      operationId: resetPasskeys
+      tags: [people]
+      summary: Remove all of someone's passkeys (admin; sensitive)
+      description: Their sessions end at once; at their next sign-in they set up a passkey again.
+      parameters:
+        - $ref: '#/components/parameters/MemberId'
+      responses:
+        '204': { description: Reset. }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/people/{id}:
+    delete:
+      operationId: removePerson
+      tags: [people]
+      summary: Remove someone from the shop (admin; sensitive)
+      description: |
+        Their sessions end at once; signing in again they get "You don't have access…" until invited again. The shop's
+        last active admin can't be removed (400 "A shop needs at least one admin.").
+      parameters:
+        - $ref: '#/components/parameters/MemberId'
+      responses:
+        '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/audit:
+    get:
+      operationId: listAudit
+      tags: [audit]
+      summary: The shop's audit log, newest first (admin; sensitive)
+      description: |
+        Every sign-in, sign-out and change, as written in the change's own transaction. `actor` is the member's name,
+        or `cli` for the server's command line. `detail` holds ids, numbers and field names only: never what was
+        typed, a customer's details or an email.
+      parameters:
+        - name: before
+          in: query
+          description: The last id of the page before (the next page is older).
+          schema: { type: string, pattern: '^[1-9][0-9]{0,14}$', x-error: before must be a whole number from 1 }
+        - name: limit
+          in: query
+          description: How many, 1 to 200 (default 50).
+          schema: { type: string, pattern: '^[0-9]{1,3}$', x-error: limit must be a whole number from 1 to 200 }
+      responses:
+        '200':
+          description: One page of entries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/SignInOrConfirm' }
         '403': { $ref: '#/components/responses/NotAllowed' }
 
   /api/invoices:
@@ -1236,6 +1377,21 @@ components:
       schema: { type: string, pattern: '^[0-9]{1,9}$' }
       example: '9000003'
 
+    MemberId:
+      name: id
+      in: path
+      required: true
+      description: A member's id in this shop (1 to 9 digits; anything else is 404).
+      schema: { type: integer, minimum: 0, maximum: 999999999 }
+      example: 3
+    InviteId:
+      name: id
+      in: path
+      required: true
+      description: An invite's id (1 to 9 digits; anything else is 404).
+      schema: { type: integer, minimum: 0, maximum: 999999999 }
+      example: 1
+
   responses:
     SignInOrConfirm:
       description: |
@@ -1621,6 +1777,74 @@ components:
         role: { $ref: '#/components/schemas/Role' }
         active: { type: boolean }
         created: { type: string }
+
+    PeopleList:
+      type: object
+      required: [members, invites, techSignIn]
+      properties:
+        members:
+          type: array
+          items:
+            type: object
+            required: [id, name, email, role, active, passkeys]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              email: { type: string }
+              role: { $ref: '#/components/schemas/Role' }
+              active: { type: boolean }
+              passkeys: { type: integer, description: How many passkeys they have. }
+        invites:
+          type: array
+          items: { $ref: '#/components/schemas/Invite' }
+        techSignIn: { type: boolean }
+
+    Invite:
+      type: object
+      required: [id, email, role, expires]
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        expires: { type: string, description: 'Local time, YYYY-MM-DDTHH:MM:SS.' }
+
+    NewInvite:
+      type: object
+      required: [email, role]
+      additionalProperties: false
+      properties:
+        email: { type: string, maxLength: 320, x-error: email must be text }
+        role: { $ref: '#/components/schemas/Role' }
+
+    RoleChange:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+
+    AuditPage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEntry' }
+
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action, target, ip, detail]
+      properties:
+        id: { type: integer }
+        at: { type: string, description: 'Local time, YYYY-MM-DDTHH:MM:SS.' }
+        actor: { type: string, description: "The member's name, or cli." }
+        action: { type: string, examples: [bill.approve] }
+        target: { type: string, description: 'What it was done to: ticket#<id>, bill#<number>, membership#<id>, invite#<id>, settings, logo or catalog.', examples: ['bill#1000123'] }
+        ip: { type: string }
+        detail:
+          type: object
+          description: Ids, numbers and field names only.
+          additionalProperties: { type: [string, number, boolean] }
 
     Hint:
       type: object

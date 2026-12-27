@@ -233,6 +233,8 @@ dialog p{margin:0 0 10px;overflow-wrap:anywhere}
     <p id="me"></p>
     <a href="/estimates" id="linkSavedEst" class="btn" hidden>Saved estimates</a>
     <a href="/settings" id="linkSettings" class="btn" hidden>Shop settings</a>
+    <a href="/people" id="linkPeople" class="btn" hidden>People</a>
+    <a href="/audit" id="linkAudit" class="btn" hidden>Audit log</a>
     <button type="button" id="btnDeleted" class="light">Deleted</button>
     <form id="logoutForm" method="post" action="/logout"><button type="submit" class="light">Sign out</button></form>
    </div>
@@ -675,6 +677,7 @@ function show(view) {
   $("linkBills").hidden = view !== "board";
   $("linkTax").hidden = view !== "board";
   $("linkEstimates").hidden = $("linkSavedEst").hidden = $("linkSettings").hidden = view !== "board";
+  $("linkPeople").hidden = $("linkAudit").hidden = view !== "board";
   if (view !== "ticket") $("title").textContent = view === "deleted" ? "Deleted" : "Desk";
   window.scrollTo(0, 0);
 }

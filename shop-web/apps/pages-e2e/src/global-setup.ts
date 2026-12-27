@@ -14,7 +14,7 @@ import { type APIRequestContext, request } from '@playwright/test';
 import { V1_NOTICE } from '@shop/domain';
 import { startFakeGoogle } from '@shop/oidc-testing';
 import { freshDb, prepareTemplate, seedLegacy, type TestDb } from '@shop/pg-testing';
-import { account, ADMIN, BASE, PORT, SHOP_NAME, SHOPS, type ShopSlug, signIn, TECHS } from './shop';
+import { account, ADMIN, BASE, NEWCOMER, PORT, SHOP_NAME, SHOPS, type ShopSlug, signIn, TECHS } from './shop';
 
 export const REPO = resolve(__dirname, '../../../..'); // the folder holding web/
 export const MAIN = resolve(__dirname, '../../api/dist/main.js');
@@ -160,7 +160,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await pg.drop();
     throw e;
   });
-  for (const shop of Object.values(SHOPS)) for (const name of [ADMIN, ...TECHS]) google.addAccount(account(shop, name));
+  for (const shop of Object.values(SHOPS)) for (const name of [ADMIN, ...TECHS, NEWCOMER]) google.addAccount(account(shop, name));
   // the workers see these too: every server this run starts uses this database and signs in through the fake Google
   process.env['DATABASE_URL'] = pg.url;
   process.env['OIDC_ISSUER'] = google.issuer;

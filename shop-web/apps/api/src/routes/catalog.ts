@@ -88,8 +88,10 @@ export function catalogRoutes(): Router {
   r.put('/api/catalog/csv', sensitive(), csvBody, validRequest, async (req, res, next) => {
     res.locals['parts'] = parseParts(req.body as string);
     next();
-  }, shopRoute('admin', async ({ q }, req, res) => {
-    res.json({ count: await depsOf(req).catalog.replace(q, res.locals['parts'] as Part[]) });
+  }, shopRoute('admin', async ({ q, audit }, req, res) => {
+    const count = await depsOf(req).catalog.replace(q, res.locals['parts'] as Part[]);
+    await audit('catalog.upload', 'catalog', { count });
+    res.json({ count });
   }, SENSITIVE));
   return r;
 }

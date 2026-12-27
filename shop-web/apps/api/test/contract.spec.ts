@@ -61,6 +61,11 @@ const EXPECT: Record<string, number> = {
   'DELETE /api/settings/logo': 204,
   'POST /api/passkeys/register': 400, // the example is no real authenticator's: "That passkey didn't work."
   'POST /api/passkeys/confirm': 400,
+  'POST /api/people/invites': 201, // a new invite
+  'DELETE /api/people/invites/{id}': 204, // that invite withdrawn
+  'PUT /api/people/{id}/role': 204, // Bo Wrench, a technician already: nothing changes
+  'DELETE /api/people/{id}/passkeys': 204, // he had none
+  'DELETE /api/people/{id}': 204, // removed
 };
 
 /** Ticket 2 filled on 2026-11-20 with Jane Testcase's phone, and InvoMax bill 9000001 of the same day. */

@@ -9,13 +9,16 @@ export const BASE = `http://127.0.0.1:${PORT}`;
 export const ADMIN = 'Owner Test';
 /** The main shop's technicians. */
 export const TECHS = ['Al Fixit', 'Bo Wrench'] as const;
+/** Someone no shop has invited yet: the People spec invites them. */
+export const NEWCOMER = 'Nell Newcomer';
 /** The main shop's made-up name, as global-setup loads its settings: every page's header shows it. */
 export const SHOP_NAME = 'TEST AUTO REPAIR';
 /**
  * The shops in the run's Postgres database (global-setup makes them): the main shop, the own-billing spec's and the
- * Shop settings spec's and the passkey spec's (each spec runs its own server, signed in to its own shop).
+ * Shop settings spec's, the passkey spec's and the People spec's (each spec runs its own server, signed in to its own
+ * shop).
  */
-export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings', passkeys: 'passkeys' } as const;
+export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings', passkeys: 'passkeys', people: 'people' } as const;
 export type ShopSlug = (typeof SHOPS)[keyof typeof SHOPS];
 
 /**

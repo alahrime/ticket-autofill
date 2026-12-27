@@ -11,7 +11,7 @@ import { sessionOf } from '../http/security';
 import { shopRoute } from '../http/shop-route';
 import { ENROL_PAGE } from '../signin/passkey-routes';
 
-export const APP_PAGES = ['/passkey', '/bills', '/jobs', '/tax-report', '/estimates', '/settings', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
+export const APP_PAGES = ['/passkey', '/bills', '/jobs', '/tax-report', '/estimates', '/settings', '/people', '/audit', /^\/bills\/\d{1,7}\/print$/, /^\/estimates\/\d{1,9}\/print$/] as const;
 const ASSETS = '/app/assets/';
 export const ASSET_CACHE = 'public, max-age=31536000, immutable';
 /** The one built file whose name has no hash (the desk imports it by name): asked for afresh each time. */

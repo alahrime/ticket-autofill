@@ -264,6 +264,14 @@ describe('one shop never sees or changes another', () => {
       await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
       await s.deps.catalog.replace(q, parseParts(B_CATALOG));
     });
+    // B's member ids start at 100, so no B id is also one of A's: A's people routes with B's ids find nothing of A's
+    // own to change, and the sweep's identities stay signed in
+    await s.pg.withShop(shopB, (q) =>
+      q.run(
+        `INSERT INTO shop_counters (shop_id, next_user) VALUES (current_setting('app.shop_id')::int, 100)
+         ON CONFLICT (shop_id) DO UPDATE SET next_user = 100`,
+      ),
+    );
     bAdmin = await signInAs(s, 'shop-b', 'admin', B.admin);
     await signInAs(s, 'shop-b', 'mechanic', B.tech); // B's technician, a member there
     await stockPeople(shopB);
@@ -306,10 +314,12 @@ describe('one shop never sees or changes another', () => {
     await seen('/api/oil-change', 'mumblefroth');
     await seen('/api/catalog/csv', 'qxvorn', 'flibberwock');
     await seen('/api/catalog?q=gasket', 'qxvorn', 'flibberwock');
+    await seen('/api/people', 'thistlewood', 'brindlemoor', 'bexley', 'quarrel');
+    await seen('/api/audit?limit=200', 'marrowgate', 'bexley');
   });
 
   it("A's /shop-logo and A's pages never give B's settings or logo", async () => {
-    for (const path of ['/shop-logo', '/api/settings', '/api/oil-change', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin']) {
+    for (const path of ['/shop-logo', '/api/settings', '/api/oil-change', '/api/mechanics', '/api/reports/tax?from=2026-11-01&to=2099-12-31', '/bills', '/admin', '/api/people', '/api/audit?limit=200']) {
       const text = (await call(aAdmin, 'get', path)).text.toLowerCase();
       expect([path, B_MARKERS.filter((m) => text.includes(m))]).toEqual([path, []]);
     }
@@ -323,8 +333,12 @@ describe('one shop never sees or changes another', () => {
       q.rows<{ ticket_id: number; invoice_no: string | null }>('SELECT ticket_id, invoice_no FROM invoice_finals'),
     );
     const bNos = [...b.ownBills, B.oldBill, B.typed];
+    const bInvites = (await s.pg.withShop(shopB, (q) => q.rows<{ id: number }>('SELECT id FROM invites'))).map((r) => String(r.id));
+    expect(bInvites).toHaveLength(1);
+    expect(b.users.every((id) => id >= 100)).toBe(true);
     const pathValues = (path: string, name: string): string[] => {
-      if (name === 'id') return path.startsWith('/api/users/') ? b.users.map(String) : bTicketIds;
+      if (name === 'id' && path.startsWith('/api/people/invites/')) return bInvites;
+      if (name === 'id') return path.startsWith('/api/people/') ? b.users.map(String) : bTicketIds;
       if (name === 'key') return [`im${B.oldBill}`, `im${B.typed}`, ...bTicketIds.map((id) => `t${id}`)];
       if (name === 'phone') return ['5550137777', '(555)013-7777'];
       if (name === 'no') return bNos;
@@ -351,10 +365,12 @@ describe('one shop never sees or changes another', () => {
     };
 
     const before = await snapshotB();
-    // B's admin and technician, and stockPeople's member; its invite, passkey and audit entry (and the passkey
-    // signInAs gave B's admin)
-    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 2], ['audit_log', 1]] as const)
+    // B's admin and technician, and stockPeople's member; its invite and passkey (and the passkey signInAs gave B's
+    // admin); its audit entries: stockPeople's and those of B's changes above
+    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 2]] as const)
       expect([table, before[table]?.length]).toEqual([table, n]);
+    expect(before['audit_log']?.filter((r) => r.includes('marrowgate'))).toHaveLength(1);
+    expect(before['audit_log']?.length).toBeGreaterThan(20);
     const exercised = new Set<string>();
     const problems: string[] = [];
     let answered = 0;
@@ -376,7 +392,7 @@ describe('one shop never sees or changes another', () => {
       if (name === undefined) urls.push({ url: path });
       else
         for (const v of pathValues(path, name)) {
-          const ticketId = name === 'no' ? ticketOfNo(v) : name === 'id' && !path.startsWith('/api/users/') ? Number(v) : undefined;
+          const ticketId = name === 'no' ? ticketOfNo(v) : name === 'id' && !path.startsWith('/api/people/') ? Number(v) : undefined;
           urls.push({ url: path.replace(`{${name}}`, encodeURIComponent(v)), ticketId });
         }
       // the spec's examples for the query, then each naming parameter alone with B's value
