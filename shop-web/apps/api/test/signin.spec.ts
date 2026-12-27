@@ -308,9 +308,13 @@ test('rate limit', async () => {
   const r = await s.call('/auth/google/start', undefined, undefined, from('203.0.113.7'));
   expect([r.status, shows(r, TOO_MANY)]).toEqual([429, true]);
   expect((await s.call('/auth/google/start', undefined, undefined, from('203.0.113.8'))).status).toBe(302);
+  // one IPv6 /64 hopping addresses is one client
+  for (let i = 1; i <= 20; i++) expect((await s.call('/auth/google/start', undefined, undefined, from(`2001:db8:1:2::${i.toString(16)}`))).status).toBe(302);
+  expect((await s.call('/auth/google/start', undefined, undefined, from('2001:db8:1:2::ffff'))).status).toBe(429);
+  expect((await s.call('/auth/google/start', undefined, undefined, from('2001:db8:1:3::1'))).status).toBe(302);
   for (let i = 0; i < 20; i++) expect((await s.call('/auth/google/callback?state=x&code=y', undefined, undefined, from('203.0.113.9'))).status).toBe(400);
   expect((await s.call('/auth/google/callback?state=x&code=y', undefined, undefined, from('203.0.113.9'))).status).toBe(429);
-  expect(await refusals(s, 'rate')).toBe(2); // the first refusal in each window
+  expect(await refusals(s, 'rate')).toBe(3); // the first refusal of each client in each window
 });
 
 test('old routes are gone', async () => {
