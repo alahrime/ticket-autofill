@@ -108,6 +108,10 @@ test('/privacy is public, a draft for a lawyer, with no script and nothing real 
   expect(r.text).toContain('<h1>Draft — to be checked by a lawyer.</h1>');
   expect(r.text).not.toContain('<script');
   expect(r.text).not.toMatch(/[\w.+-]+@[\w-]+\.[a-z]{2,}/i); // no real address: a placeholder
+  // what the purge and bill deletion do today (libs/domain delete.ts, OwnBills.remove)
+  expect(r.text).toContain('erased after 14 days, unless money was taken on it (a deposit); those are kept.');
+  expect(r.text).toContain('A deleted ticket that was already approved or finished is kept too.');
+  expect(r.text).toContain('If the shop deletes a bill, the bill is erased; its ticket is kept');
   expect(linked(r.text)).toEqual([]);
   expect((await s.call('/privacy', undefined, await s.admin())).status).toBe(200);
 });
