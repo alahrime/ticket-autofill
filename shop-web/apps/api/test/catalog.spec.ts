@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseParts, toCsv } from '../src/catalog/csv';
 import { BadInput } from '../src/errors';
 import { hints } from '../src/routes/catalog';
-import { makeServer, send, type Reply, type TestServer } from './helpers';
+import { makeServer, send, signInAs, type Reply, type TestServer } from './helpers';
 import { REPO_ROOT } from './tmp';
 
 jest.setTimeout(60_000);
@@ -37,9 +37,6 @@ function upload(body: string | Buffer, cookie: string, headers: Record<string, s
 
 const download = (cookie: string): Promise<Reply> => s.call('/api/catalog/csv', undefined, cookie);
 
-/** A cookie for `name` of `shopId` (the sign-in pages serve shop-1 only). */
-const cookieFor = async (shopId: number, name: string, secret: string, role: 'admin' | 'mechanic'): Promise<string> =>
-  `sid=${await s.accounts.login(shopId, name, secret, role, '127.0.0.1')}`;
 
 it('catalog', async () => {
   const c = await s.admin();
@@ -233,9 +230,8 @@ it("a technician can't upload or download, and can still look up parts", async (
 
 it("hints, suggestions and job-map codes use the shop's own catalog", async () => {
   const a = await s.admin();
-  const shopB = await s.pgDb.shop('shop-b');
-  await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Made Up Bee', 'admin', 'made-up-pass-2'));
-  const b = await cookieFor(shopB, 'Made Up Bee', 'made-up-pass-2', 'admin');
+  await s.pgDb.shop('shop-b');
+  const b = await signInAs(s, 'shop-b', 'admin', 'Made Up Bee');
   expect((await upload(`${HEADER}ZQP,ZIPPY QUUX PART,quux,no,12.34,56.78\n`, b)).body).toEqual({ count: 1 });
   // hints
   expect((await s.call('/api/catalog?q=quux', undefined, b)).body).toEqual([

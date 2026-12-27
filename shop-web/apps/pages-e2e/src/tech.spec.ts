@@ -118,7 +118,7 @@ test('tech sign-out clears a half-typed customer', async ({ browser }) => {
     }),
   );
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.locator('input[name="secret"]')).toBeVisible(); // signed out: the sign-in page
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible(); // signed out: the sign-in screen
   expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem('left'))) ?? 'null')).toEqual({
     last: '',
     hidden: true,

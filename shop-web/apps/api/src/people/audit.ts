@@ -4,7 +4,7 @@
 import { nowIso } from '@shop/domain';
 import type { Q } from '../pg/db';
 
-export type AuditAction = 'signin.ok' | 'signin.refused' | 'signout';
+export type AuditAction = 'signin.ok' | 'signin.refused' | 'signout' | 'invite.create';
 export type AuditDetail = Record<string, string | number | boolean>;
 export type AuditEntry = {
   id: number;

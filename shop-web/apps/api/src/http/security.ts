@@ -4,14 +4,16 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import type { Request, RequestHandler, Response } from 'express';
-import { LIFETIME, type User } from '../accounts';
+import type { Role } from '../accounts';
 import { BadInput, Gone } from '../errors';
+import { LIFETIME, type SignedIn } from '../signin/sessions';
 import { depsOf } from './deps';
 import { beforeHeaders } from './hooks';
 
-export const CSP =
+/** The pages' CSP. `signInAt`, the sign-in issuer's origin, is allowed only as a form's target (never a script). */
+export const csp = (signInAt: string): string =>
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-  "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  `connect-src 'self'; form-action 'self' ${signInAt}; frame-ancestors 'none'; base-uri 'none'`;
 export const MAX_BODY = 1024 * 1024;
 const TOO_BIG = 'Request too big.';
 
@@ -19,13 +21,14 @@ const TOO_BIG = 'Request too big.';
 export const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 
 /** no-store, nosniff, same-origin referrers on every reply; the CSP on HTML ones, a no-script one on SVG. */
-export const securityHeaders: RequestHandler = (_req, res, next) => {
+export const securityHeaders: RequestHandler = (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin'); // our own forms keep a real Origin
+  const pages = csp(new URL(depsOf(req).config.oidcIssuer).origin);
   beforeHeaders(res, () => {
     const type = String(res.getHeader('Content-Type') ?? '');
-    if (type.startsWith('text/html')) res.setHeader('Content-Security-Policy', CSP);
+    if (type.startsWith('text/html')) res.setHeader('Content-Security-Policy', pages);
     else if (type.startsWith('image/svg+xml')) res.setHeader('Content-Security-Policy', SVG_CSP);
     else res.removeHeader('Content-Security-Policy');
   });
@@ -155,35 +158,58 @@ export const jsonBody: RequestHandler = async (req, _res, next) => {
   next();
 };
 
-/** The sid cookie's value, or null (no cookie header, or no sid in it). */
-export function sidOf(req: { headers: IncomingHttpHeaders }): string | null {
+/** A cookie's value from the request (the first with that name), or null. */
+export function cookieOf(req: { headers: IncomingHttpHeaders }, name: string): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const eq = part.indexOf('=');
-    if (eq < 0 || part.slice(0, eq).trim() !== 'sid') continue;
+    if (eq < 0 || part.slice(0, eq).trim() !== name) continue;
     const v = part.slice(eq + 1).trim();
     return v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v;
   }
   return null;
 }
 
-/** A live session: who, and the shop it signs in to (the only place a request's shop comes from). */
-export type SignedIn = { user: User; shopId: number };
+/** On an https APP_ORIGIN: the __Host- prefix and Secure (host-only, never sent over http). */
+const secure = (appOrigin: string): boolean => appOrigin.startsWith('https://');
+
+/** The session cookie's name: __Host-myopic on https, myopic on http (local runs and e2e). */
+export const sessionName = (appOrigin: string): string => (secure(appOrigin) ? '__Host-myopic' : 'myopic');
+
+/** The cookie of a sign-in under way (its state), named as the session's with -signin. */
+export const pendingName = (appOrigin: string): string => `${sessionName(appOrigin)}-signin`;
+
+/** Set-Cookie for `name`: HttpOnly, SameSite=Lax (sent on the return from Google), Path=/, Secure on https. */
+function cookie(name: string, value: string, maxAge: number, appOrigin: string): string {
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure(appOrigin) ? '; Secure' : ''}`;
+}
+
+/** The browser's own cap on a cookie's life (400 days): a technician's session slides, the server ends it. */
+const COOKIE_CAP = 400 * 86_400;
+
+/** Set-Cookie for a new session token of `role`, or one that clears the cookie (token null). */
+export function sessionCookie(token: string | null, role: Role | null, appOrigin: string): string {
+  const age = token && role ? (LIFETIME[role].life ?? COOKIE_CAP) : 0;
+  return cookie(sessionName(appOrigin), token ?? '', age, appOrigin);
+}
+
+/** Set-Cookie for a sign-in's state (it lasts `maxAge` seconds), or one that clears it (state null). */
+export function pendingCookie(state: string | null, maxAge: number, appOrigin: string): string {
+  return cookie(pendingName(appOrigin), state ?? '', state ? maxAge : 0, appOrigin);
+}
+
+/** The session token this request carries, or null. */
+export const tokenOf = (req: Request): string | null => cookieOf(req, sessionName(depsOf(req).config.appOrigin));
+
+export type { SignedIn };
 
 const SIGNED_IN = 'signedIn';
 
 /** The caller's live session, or null; looked up once per request (a guard and the route share it). */
 export async function sessionOf(req: Request, res: Response): Promise<SignedIn | null> {
   if (Object.hasOwn(res.locals, SIGNED_IN)) return res.locals[SIGNED_IN] as SignedIn | null;
-  const found = await depsOf(req).accounts.session(sidOf(req));
+  const found = await depsOf(req).sessions.find(tokenOf(req));
   res.locals[SIGNED_IN] = found;
   return found;
-}
-
-/** Set-Cookie for a new session token (the role sets its lifetime), or one that clears sid (token null). */
-export function sessionCookie(token: string | null, role: string | null, req: { headers: IncomingHttpHeaders }): string {
-  const secure = header(req.headers, 'x-forwarded-proto') === 'https' ? '; Secure' : '';
-  const age = token ? (LIFETIME[role ?? ''] ?? 0) : 0;
-  return `sid=${token ?? ''}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Strict${secure}`;
 }
 
 const LOOPBACK = new BlockList();
@@ -197,7 +223,7 @@ const isLoopback = (ip: string): boolean => {
 };
 
 /**
- * The caller's IP for the lockout: cloudflared (on this PC) passes it in CF-Connecting-IP, so that header
+ * The caller's IP for the sign-in rate limit and the audit log: cloudflared (on this PC) passes it in CF-Connecting-IP, so that header
  * counts only when the socket peer is loopback. Never X-Forwarded-For, req.ip or trust proxy.
  */
 export function clientIp(req: { headers: IncomingHttpHeaders; socket: { remoteAddress?: string } }): string {

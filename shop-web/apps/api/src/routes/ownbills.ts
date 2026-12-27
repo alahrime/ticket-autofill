@@ -167,8 +167,8 @@ export function ownBillRoutes(): Router {
     jsonBody,
     validRequest,
     shopRoute('admin', async ({ q, user }, req, res) => {
-      const { ownBills, store, accounts, settings } = depsOf(req);
-      const choices = await technicianChoices(q, accounts, settings);
+      const { ownBills, store, memberships, settings } = depsOf(req);
+      const choices = await technicianChoices(q, memberships, settings);
       const no = String(req.params['no']);
       const d = req.body as Body;
       const v = version(d['version']);

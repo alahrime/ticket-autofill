@@ -13,7 +13,6 @@ const NOW = '2026-12-10T09:00:00';
 
 /** One made-up row per shop table, for shop $1. */
 const ROWS: Record<string, string> = {
-  users: `INSERT INTO users (shop_id, id, name, role, hash, created) VALUES ($1, 1, 'Al Fixit', 'mechanic', 'x', '${NOW}')`,
   tickets: `INSERT INTO tickets (shop_id, id, status, data, updated) VALUES ($1, 1, 'open', '{"a": 1}', '${NOW}')`,
   shop_counters: 'INSERT INTO shop_counters (shop_id) VALUES ($1)',
   invoice_finals: `INSERT INTO invoice_finals (shop_id, ticket_id, invoice_no, source, linked_at, linked_by) VALUES ($1, 1, '9000001', 'typed', '${NOW}', 'admin#1')`,
@@ -40,7 +39,8 @@ const ROWS: Record<string, string> = {
   passkeys: `INSERT INTO passkeys (shop_id, membership_id, credential_id, public_key, counter, label, created)
     VALUES ($1, 1, 'cred-1', '\\x0102'::bytea, 0, 'Phone', '${NOW}')`,
   audit_log: `INSERT INTO audit_log (shop_id, at, actor, action) VALUES ($1, '${NOW}', 'member#1', 'signin.ok')`,
-  sessions: `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('tok-' || $1::text, $1::int, 1, 'admin', 4e9, 0)`,
+  sessions: `INSERT INTO sessions (token_hash, shop_id, user_id, person_id, role, expires, created, last_seen)
+    VALUES ('tok-' || $1::text, $1::int, 1, 1, 'admin', 4e9, 0, 0)`,
 };
 
 let t: Awaited<ReturnType<typeof freshDb>>;
@@ -151,7 +151,8 @@ test('append-only tables: no UPDATE or DELETE grant or policy, and a row with no
 test("sessions: a shop never sees, deletes or writes another shop's; with no shop set a token is found and deleted, never added or changed", async () => {
   const a = await t.shop();
   const b = await t.shop();
-  const ins = 'INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, $3, 4e9, 0)';
+  const ins =
+    'INSERT INTO sessions (token_hash, shop_id, user_id, person_id, role, expires, created, last_seen) VALUES ($1, $2, 1, 1, $3, 4e9, 0, 0)';
   await t.db.withShop(a, (q) => q.run(ins, [`a-${a}`, a, 'admin']));
   await t.db.withShop(b, (q) => q.run(ins, [`b-${b}`, b, 'admin']));
   const find = (q: Q, tok: string) => q.rows('SELECT shop_id FROM sessions WHERE token_hash = $1', [tok]);
@@ -174,13 +175,13 @@ test("sessions: a shop never sees, deletes or writes another shop's; with no sho
   await expect(t.db.platform((q) => q.run(ins, [`p-${a}`, a, 'admin']))).rejects.toThrow(/row-level security/);
   expect(await t.db.platform((q) => touch(q, `b-${b}`))).toBe(0);
   expect(await t.db.withPerson(1, 'al@example.test', (q) => touch(q, `b-${b}`))).toBe(0);
-  expect(await t.db.withShop(b, (q) => q.rows('SELECT last_seen FROM sessions'))).toEqual([{ last_seen: null }]); // nothing changed it
+  expect(await t.db.withShop(b, (q) => q.rows('SELECT last_seen FROM sessions'))).toEqual([{ last_seen: 0 }]); // nothing changed it
   expect(await t.db.platform((q) => q.run('DELETE FROM sessions WHERE token_hash = $1', [`b-${b}`]))).toBe(1); // logout
   expect(await t.db.withShop(b, (q) => find(q, `b-${b}`))).toEqual([]);
   expect(await t.db.withShop(a, (q) => find(q, `a-${a}`))).toEqual([{ shop_id: a }]);
 });
 
-/** The app role's privileges as migrations 001-007 grant them: nothing more, nothing less. */
+/** The app role's privileges as migrations 001-008 grant them (008 dropped users): nothing more, nothing less. */
 const PLANNED = [
   ...SHOP_TABLES.flatMap((table) => ['DELETE', 'INSERT', 'SELECT', 'UPDATE'].map((p) => `${table} ${p}`)),
   ...['rate_limits', 'signins'].flatMap((table) => ['DELETE', 'INSERT', 'SELECT', 'UPDATE'].map((p) => `${table} ${p}`)),

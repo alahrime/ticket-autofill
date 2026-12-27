@@ -20,13 +20,14 @@ NX_DAEMON=false npx nx e2e pages-e2e
 
 The tests need `TEST_DATABASE_URL`: an owner or superuser URL of a scratch Postgres 16 server (`tools/pg-local.sh` makes one; CI uses a `postgres:16` service).
 
-The server reads three variables:
+The server reads these variables:
 
 - `DATABASE_URL`: the database as the app role `myopic_app` (required).
 - `DATABASE_OWNER_URL`: the same database as its owner, read only by `node shop-web/apps/api/dist/main.js migrate`. The server refuses to start until every migration is applied.
-- `MYOPIC_SHOP`: the slug of the one shop the sign-in pages serve (default `shop-1`). This holds until phase 4 brings Google sign-in.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_ORIGIN` (e.g. `https://app.example.com`): Continue with Google. Until all three are set the server starts and the sign-in screen says "Sign-in isn't set up yet."
+- `OIDC_ISSUER` (default Google's) and `MYOPIC_TECH_SIGNIN` (`on` or `off`, the default: technicians don't sign in in v2.0).
 
-`shop-web/README.md` has the full steps: the app role, `migrate`, adding a shop, and the first admin (`node shop-web/apps/api/dist/main.js admin <name>`). Run `npx nx build api` before `node shop-web/apps/api/dist/main.js`. `SHOP_ROOT` is optional: the server walks up from its own folder to the one holding `web/admin.html`, and that folder holds `vehicles.json`. A shop's settings (bill header, technicians, notice, Oil Change, tax rule, first invoice number, logo) and its parts catalog are in Postgres: the owner loads them with `node shop-web/apps/api/dist/main.js shop-setup --shop <slug> <folder>` from a `shop-settings.json`, `logo.*` and `parts.csv` in v1's format. `/bills` and `/jobs` need the admin app built (`npx nx build admin-app`).
+`shop-web/README.md` has the full steps: the app role, `migrate`, adding a shop, and the first admin's invite (`node shop-web/apps/api/dist/main.js invite --shop <slug> <email>`). Run `npx nx build api` before `node shop-web/apps/api/dist/main.js`. `SHOP_ROOT` is optional: the server walks up from its own folder to the one holding `web/admin.html`, and that folder holds `vehicles.json`. A shop's settings (bill header, technicians, notice, Oil Change, tax rule, first invoice number, logo) and its parts catalog are in Postgres: the owner loads them with `node shop-web/apps/api/dist/main.js shop-setup --shop <slug> <folder>` from a `shop-settings.json`, `logo.*` and `parts.csv` in v1's format. `/bills` and `/jobs` need the admin app built (`npx nx build admin-app`).
 
 ## Design and plans
 

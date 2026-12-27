@@ -1,19 +1,33 @@
-// The test shop: where it listens, its made-up accounts, and seeding tickets through the API.
+// The test shop: where it listens, its made-up people, signing in through the fake Google, and seeding tickets
+// through the API.
+import { randomInt } from 'node:crypto';
 import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 
 export const PORT = 18081;
 export const BASE = `http://127.0.0.1:${PORT}`;
 export const ADMIN = 'Owner Test';
-export const PASSWORD = 'made-up-pass-1';
-export const PINS: Record<string, string> = { 'Al Fixit': '246810', 'Bo Wrench': '135790' };
+/** The main shop's technicians. */
+export const TECHS = ['Al Fixit', 'Bo Wrench'] as const;
 /** The main shop's made-up name, as global-setup loads its settings: every page's header shows it. */
 export const SHOP_NAME = 'TEST AUTO REPAIR';
 /**
- * The shops in the run's Postgres database (global-setup makes them): the main server's, the own-billing spec's
- * second server's, the Shop settings spec's own server's, and the bundle walk-up check's. Each server serves one
- * (MYOPIC_SHOP), so their accounts stay apart.
+ * The shops in the run's Postgres database (global-setup makes them): the main shop, the own-billing spec's and the
+ * Shop settings spec's (each spec runs its own server, signed in to its own shop).
  */
-export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings', walkUp: 'walk-up' } as const;
+export const SHOPS = { main: 'shop-1', ownBills: 'own-bills', settings: 'settings' } as const;
+export type ShopSlug = (typeof SHOPS)[keyof typeof SHOPS];
+
+/**
+ * The made-up Google account of `name` at `shop`: one person per shop, so no one has a shop to choose. global-setup
+ * adds these to the fake Google for every shop and person.
+ */
+export function account(shop: ShopSlug, name: string): { sub: string; email: string; name: string } {
+  const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return { sub: `made-up-sub-${shop}-${key}`, email: `${key}.${shop}@example.test`, name };
+}
+
+/** A made-up client address of its own for each sign-in (as cloudflared passes it), so the run stays under the limit. */
+const clientAddress = (): string => `2001:db8:${randomInt(0x10000).toString(16)}:${randomInt(0x10000).toString(16)}::1`;
 
 export type Ticket = {
   id: number;
@@ -43,14 +57,40 @@ export function car(): Record<string, string> {
   };
 }
 
-/** Signs `request` (a browser context's, so the page shares the cookie) in. */
-export async function signIn(request: APIRequestContext, role: 'admin' | 'mechanic', name: string): Promise<void> {
-  const admin = role === 'admin';
-  const r = await request.post(admin ? '/login/admin' : '/login/tech', {
-    form: { name, secret: admin ? PASSWORD : (PINS[name] as string) },
-    maxRedirects: 0,
+/**
+ * Signs `request` (a browser context's, so the page shares the cookie) in as `name` of `shop`, through the whole
+ * Continue with Google flow against the fake Google (the account named by login_hint), back to the role's home.
+ */
+export async function signIn(
+  request: APIRequestContext,
+  role: 'admin' | 'mechanic',
+  name: string,
+  shop: ShopSlug = SHOPS.main,
+): Promise<void> {
+  const headers = { 'CF-Connecting-IP': clientAddress() };
+  const start = await request.get('/auth/google/start', { maxRedirects: 0, headers });
+  expect(start.status(), `sign-in as ${name}: start`).toBe(302);
+  const google = new URL(start.headers()['location'] as string);
+  google.searchParams.set('login_hint', account(shop, name).sub);
+  const back = await request.get(google.href, { maxRedirects: 0 });
+  expect(back.status(), `sign-in as ${name}: Google`).toBe(302);
+  const to = new URL(back.headers()['location'] as string);
+  const r = await request.get(to.pathname + to.search, { maxRedirects: 0, headers });
+  expect([r.status(), r.headers()['location']], `sign-in as ${name}`).toEqual([303, role === 'admin' ? '/admin' : '/tech']);
+}
+
+/**
+ * Has the browser's trips to the fake Google sign `name` of `shop` in, for a sign-in clicked on the page: the fake has
+ * no account picker, so the start's redirect to it gets the account as login_hint. (A route sees only the first
+ * request of a redirect chain: the start's, not Google's.)
+ */
+export async function pickAccount(page: Page, name: string, shop: ShopSlug = SHOPS.main): Promise<void> {
+  await page.route('**/auth/google/start', async (route) => {
+    const r = await route.fetch({ maxRedirects: 0 });
+    const to = new URL(r.headers()['location'] as string);
+    to.searchParams.set('login_hint', account(shop, name).sub);
+    await route.fulfill({ response: r, headers: { ...r.headers(), location: to.href } });
   });
-  expect(r.status(), `sign-in as ${name}`).toBe(303);
 }
 
 async function json<T>(r: Awaited<ReturnType<APIRequestContext['post']>>): Promise<T> {

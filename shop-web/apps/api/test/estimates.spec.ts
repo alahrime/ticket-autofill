@@ -3,7 +3,7 @@
 import { purgeable } from '@shop/domain';
 import type { Q } from '@shop/pg';
 import { AlreadyBilled } from '../src/errors';
-import { CAR, makeServer, type TestServer } from './helpers';
+import { CAR, makeServer, signInAs, type TestServer } from './helpers';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
@@ -259,9 +259,8 @@ describe('who can see an estimate', () => {
     expect((await get(`/api/tickets/${t.id}`, al)).status).toBe(404);
     expect((await get(`/api/estimates/${t.id}`, al)).status).toBe(403);
     // shop B's admin, with A's estimate id
-    const shopB = await s.pgDb.shop('shop-b');
-    await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Quillon Bexley', 'admin', 'made-up-pass-b'));
-    const b = `sid=${await s.accounts.login(shopB, 'Quillon Bexley', 'made-up-pass-b', 'admin', '127.0.0.1')}`;
+    await s.pgDb.shop('shop-b');
+    const b = await signInAs(s, 'shop-b', 'admin', 'Quillon Bexley');
     expect((await get(`/api/estimates/${t.id}`, b)).status).toBe(404);
     expect((await get('/api/estimates', b)).body.estimates).toEqual([]);
     expect((await get(`/api/tickets/${t.id}`, b)).status).toBe(404);

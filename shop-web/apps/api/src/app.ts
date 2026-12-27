@@ -2,7 +2,6 @@
 // mapping. Nothing here listens; server.ts does.
 import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
 import { Invalid, Refused, Stale } from '@shop/domain';
-import { Locked, LoginFailed } from './accounts';
 import type { Config } from './config';
 import { contract } from './http/contract';
 import { AlreadyBilled, BadInput, Conflict, Gone, NotConfirmed, NotFound, TooBig } from './errors';
@@ -16,11 +15,12 @@ import { catalogRoutes } from './routes/catalog';
 import { ownBillRoutes } from './routes/ownbills';
 import { jobMapRoutes } from './routes/jobmap';
 import { settingsRoutes } from './routes/settings';
+import { signInRoutes } from './signin/routes';
 import { suggestRoutes } from './routes/suggest';
 import { ticketRoutes } from './routes/tickets';
 import { userRoutes } from './routes/users';
 
-type Mapped = { status: number; body: Record<string, unknown>; headers?: Record<string, string> } | 'drop';
+type Mapped = { status: number; body: Record<string, unknown> } | 'drop';
 
 const statusOf = (e: object): unknown => (e as { status?: unknown }).status;
 
@@ -30,9 +30,6 @@ function mapError(e: unknown): Mapped | null {
   if (e instanceof Invalid) return { status: 400, body: { error: e.message, errors: e.errors } };
   if (e instanceof BadInput) return { status: 400, body: { error: e.message } };
   if (e instanceof TooBig) return { status: 413, body: { error: e.message } };
-  if (e instanceof LoginFailed) return { status: 401, body: { error: e.message } };
-  if (e instanceof Locked)
-    return { status: 429, body: { error: e.message }, headers: { 'Retry-After': String(e.retryAfter) } };
   if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
   if (e instanceof NotConfirmed) return { status: 428, body: { error: e.message } };
   if (e instanceof AlreadyBilled) return { status: 409, body: { error: e.message, invoice_no: e.invoice_no } };
@@ -67,7 +64,7 @@ export function errorHandler(config: Config): ErrorRequestHandler {
         res.status(500).json({ error: 'server error' });
         return;
       }
-      res.status(mapped.status).set(mapped.headers ?? {}).json(mapped.body);
+      res.status(mapped.status).json(mapped.body);
     } catch {
       req.socket.destroy();
     }
@@ -89,6 +86,7 @@ export function createApp(deps: Deps): Express {
   app.use(refuseCrossSite);
   app.use(refuseHugeBody);
   app.use(authRoutes());
+  app.use(signInRoutes());
   app.use(ticketRoutes());
   app.use(catalogRoutes());
   app.use(userRoutes());

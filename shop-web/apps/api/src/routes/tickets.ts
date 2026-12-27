@@ -21,13 +21,14 @@ import {
   STATUSES,
   type Ticket,
 } from '@shop/domain';
-import { type Accounts, asSession, casefold, type Session } from '../accounts';
+import { asSession, casefold, type Session } from '../accounts';
 import { BadInput } from '../errors';
 import { validRequest } from '../http/contract';
 import { depsOf } from '../http/deps';
 import { validId } from '../http/ids';
 import { jsonBody } from '../http/security';
 import { type ShopCtx, shopRoute } from '../http/shop-route';
+import type { Memberships } from '../people/memberships';
 import type { Q } from '../pg/db';
 import type { SettingsStore } from '../settings/store';
 import { asJson, mine, queryValues, reach, sees, signedIn } from '../view';
@@ -59,11 +60,14 @@ const same = (a: unknown, b: unknown): boolean =>
   casefold(squash(a)) === casefold(squash(b));
 
 /**
- * The technicians the desk can pick: the active mechanic accounts' names, then the shop's names-only technicians
- * (its settings' `technicianNames`) that no account already has (case and spaces ignored).
+ * The technicians the desk can pick: the active technician members' names (by name), then the shop's names-only
+ * technicians (its settings' `technicianNames`) that no member already has (case and spaces ignored).
  */
-export async function technicianChoices(q: Q, accounts: Accounts, settings: SettingsStore): Promise<string[]> {
-  const names = (await accounts.list(q, 'mechanic', true)).map((u) => u.name);
+export async function technicianChoices(q: Q, memberships: Memberships, settings: SettingsStore): Promise<string[]> {
+  const names = (await memberships.list(q))
+    .filter((m) => m.active && m.role === 'mechanic')
+    .map((m) => m.name)
+    .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0));
   for (const n of (await settings.get(q)).technicianNames) if (!names.some((m) => same(m, n))) names.push(n);
   return names;
 }
@@ -140,8 +144,8 @@ async function changeTicket(
   res: Response,
   change: Change,
 ): Promise<void> {
-  const { store, ownBills, accounts, settings } = depsOf(req);
-  const choices = await technicianChoices(q, accounts, settings);
+  const { store, ownBills, memberships, settings } = depsOf(req);
+  const choices = await technicianChoices(q, memberships, settings);
   const id = idOf(req);
   const s = asSession(user);
   const role = s.role as keyof typeof WHO;
@@ -241,8 +245,8 @@ export function ticketRoutes(): Router {
 
   // the desk may type the whole invoice at once; a mechanic checks a customer in (their first details only)
   r.post('/api/tickets', staff, jsonBody, validRequest, shopRoute('any', async ({ q, shopId, user, onCommit }, req, res) => {
-    const { store, accounts, settings } = depsOf(req);
-    const choices = await technicianChoices(q, accounts, settings);
+    const { store, memberships, settings } = depsOf(req);
+    const choices = await technicianChoices(q, memberships, settings);
     const s = asSession(user);
     const body = req.body as Body;
     const estimate = s.role === 'admin' && body['estimate'] === true;

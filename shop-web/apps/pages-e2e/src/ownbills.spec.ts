@@ -2,7 +2,7 @@
 // print page in a new tab, Reprint, Fix bill and Save & reprint, and Bill history's "Revised". This runs its own
 // shop (made-up shop details, made-up old InvoMax bills 9000001-9000005 in its legacy_invoices) on a spare port and
 // temp root, beside the shared test shop. Own billing is always on. window.print is stubbed: no print window ever opens.
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,8 +12,8 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 import { Db } from '@shop/pg';
 import { type SeedInvoice, seedLegacy } from '@shop/pg-testing';
 import { V1_NOTICE } from '@shop/domain';
-import { MAIN, REPO, setupShop } from './global-setup';
-import { ADMIN, PASSWORD, PINS, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
+import { invite, MAIN, REPO, setupShop } from './global-setup';
+import { ADMIN, SHOPS, car, createTicket, moveTicket, signIn } from './shop';
 
 const SHOP = {
   name: 'TEST AUTO REPAIR',
@@ -76,10 +76,10 @@ async function startOwnShop(): Promise<void> {
   }));
   // the old bills, in the shop's legacy_invoices: own bills number above them; Bill history and job mapping read them
   await seedShopLegacy(SHOPS.ownBills, old);
-  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), MYOPIC_SHOP: SHOPS.ownBills }; // its own accounts
+  const env = { ...process.env, SHOP_ROOT: root, SHOP_PORT: String(port), APP_ORIGIN: OWN };
   setupShop(SHOPS.ownBills, { shop: SHOP, billNotice: V1_NOTICE }, env);
-  const made = spawnSync(process.execPath, [MAIN, 'admin', ADMIN], { env, input: `${PASSWORD}\n${PASSWORD}\n`, encoding: 'utf8' });
-  if (made.status !== 0) throw new Error(`admin command failed: ${made.stdout} ${made.stderr}`);
+  invite(SHOPS.ownBills, ADMIN, 'admin', env); // its own people
+  invite(SHOPS.ownBills, 'Al Fixit', 'technician', env);
   const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server = child;
   let output = '';
@@ -103,7 +103,7 @@ async function ownContext(browser: Browser): Promise<BrowserContext> {
       (window as unknown as { printed: number }).printed += 1;
     };
   });
-  await signIn(context.request, 'admin', ADMIN);
+  await signIn(context.request, 'admin', ADMIN, SHOPS.ownBills);
   return context;
 }
 
@@ -113,9 +113,7 @@ test.describe('own billing on', () => {
   test.beforeAll(async ({ browser }) => {
     await startOwnShop();
     const context = await browser.newContext({ baseURL: OWN });
-    await signIn(context.request, 'admin', ADMIN);
-    const r = await context.request.post('/api/users', { data: { name: 'Al Fixit', role: 'mechanic', secret: PINS['Al Fixit'] } });
-    expect(r.status(), await r.text()).toBeLessThan(300);
+    await signIn(context.request, 'mechanic', 'Al Fixit', SHOPS.ownBills); // accepts the invite: a technician member
     await context.close();
   });
 

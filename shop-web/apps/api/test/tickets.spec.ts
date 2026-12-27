@@ -10,8 +10,7 @@ import {
   ADMIN,
   CAR,
   makeServer,
-  PASSWORD,
-  PINS,
+  signInAs,
   type TestServer,
 } from './helpers';
 
@@ -249,7 +248,7 @@ describe('tickets', () => {
       expect([code, Object.keys(r.errors ?? {})]).toEqual([400, ['mechanic']]);
     }
     await call(u3, { version: t.version, mechanic: 'al fixit' }, a);
-    await s.inShop((q) => s.accounts.setActive(q, s.ids['Al Fixit'] as number, false)); // /api/users comes in a later task
+    await s.inShop((q) => s.deps.memberships.remove(q, s.ids['Al Fixit'] as number)); // the People page comes in a later task
     [code, t] = await call(
       u3,
       { version: t.version + 1, mechanic: 'AL FIXIT', notes: 'kept' },
@@ -289,8 +288,6 @@ describe('tickets', () => {
       'FIXIT',
       'WRENCH',
       ADMIN.toUpperCase(),
-      PASSWORD.toUpperCase(),
-      ...Object.values(PINS),
       ...[a, al, bo].map((c) => (c.split('=')[1] as string).toUpperCase()),
     ]) {
       expect(log.toUpperCase()).not.toContain(secret);
@@ -523,8 +520,7 @@ describe('tickets', () => {
     }
     expect(await count()).toBe(n + 6);
     // the token is the admin's own: another admin sending the same one makes their own ticket
-    const other = (await s.inShop((q) => s.accounts.add(q, 'Second Desk', 'admin', PASSWORD))).id;
-    const a2 = await s.signIn('admin', 'Second Desk', PASSWORD);
+    const a2 = await signInAs(s, 'shop-1', 'admin', 'Second Desk');
     const theirs = (
       await call(
         '/api/tickets',
@@ -533,7 +529,6 @@ describe('tickets', () => {
       )
     )[1];
     expect(theirs.id).not.toBe(first.id);
-    expect(other).toBeGreaterThan(0);
   });
 
   it('a create whose transaction rolls back after the handler remembers nothing: the retry makes a new ticket', async () => {

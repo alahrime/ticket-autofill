@@ -31,8 +31,11 @@ const SETTINGS_TABLES = ['shop_settings', 'shop_logos', 'parts_catalog'] as cons
 /** The shop tables 007 made and walled (memberships and invites also have a no-shop read, below). */
 const SIGN_IN_TABLES = ['memberships', 'invites', 'passkeys'] as const;
 
+/** 001's tables still there: 008 dropped users (memberships took its place). */
+const KEPT_INIT_TABLES = INIT_TABLES.filter((t): t is Exclude<(typeof INIT_TABLES)[number], 'users'> => t !== 'users');
+
 /** Every table that holds a shop's own data: RLS forced, the app role may read and write its shop's rows. */
-export const SHOP_TABLES = [...INIT_TABLES, ...SETTINGS_TABLES, ...SIGN_IN_TABLES] as const;
+export const SHOP_TABLES = [...KEPT_INIT_TABLES, ...SETTINGS_TABLES, ...SIGN_IN_TABLES] as const;
 
 /** Tables with a shop_id the app role may only read and add to, never change or delete. */
 export const APPEND_ONLY = ['audit_log'] as const;
@@ -440,6 +443,20 @@ ALTER TABLE sessions
 GRANT UPDATE ON sessions TO {{app}};
 `;
 
+/**
+ * Passwords and PINs are gone: Google sign-in and memberships replace users. Every session made before this goes
+ * (each was a user's, not a person's), so everyone signs in again; a session now always has its person and when it
+ * was last used. memberships.id keeps taking shop_counters.next_user, so an old ticket's user id never names a new
+ * member.
+ */
+const PASSWORDS_GONE = `
+DROP TABLE users;
+DELETE FROM sessions;
+ALTER TABLE sessions
+  ALTER COLUMN person_id SET NOT NULL,
+  ALTER COLUMN last_seen SET NOT NULL;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { name: '001_init', sql: INIT },
   { name: '002_own_bill_deletions_seq', sql: DELETIONS_ORDER },
@@ -448,4 +465,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { name: '005_shop_settings', sql: SHOP_SETTINGS },
   { name: '006_parts_catalog_position', sql: CATALOG_POSITION },
   { name: '007_sign_in', sql: SIGN_IN },
+  { name: '008_passwords_gone', sql: PASSWORDS_GONE },
 ];

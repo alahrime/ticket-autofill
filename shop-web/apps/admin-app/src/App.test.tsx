@@ -33,7 +33,6 @@ describe('App', () => {
     expect(links).toEqual([
       ['Saved estimates', '/estimates'],
       ['Shop settings', '/settings'],
-      ['Technicians & admins', '/admin#users'],
       ['Deleted', '/admin#deleted'],
     ]);
     expect(within(panel).getByRole('button', { name: 'Sign out' }).closest('form')).toHaveAttribute('action', '/logout');

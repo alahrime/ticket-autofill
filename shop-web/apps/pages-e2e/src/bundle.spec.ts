@@ -1,13 +1,12 @@
 // The built bundle finds its files: openapi.yaml (specPath, or the server under test wouldn't answer) and, with
 // no SHOP_ROOT, its root by walking up to web/admin.html (loadConfig). The walk-up runs on a copy of the bundle in a
 // throwaway tree outside the repo (an empty web/admin.html at its top), never near the real tickets.db.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { MAIN, REPO } from './global-setup';
-import { SHOPS } from './shop';
 
 /** child is parent or below it. */
 const inside = (child: string, parent: string): boolean => {
@@ -19,7 +18,7 @@ test('the bundle finds openapi.yaml', async ({ request }) => {
   expect((await request.get('/api/me')).status()).toBe(401); // served through the contract: the spec loaded
 });
 
-test('the bundle walks up to the nearest web/admin.html', () => {
+test('the bundle walks up to the nearest web/admin.html', async () => {
   const root = mkdtempSync(join(tmpdir(), 'shop-walkup-'));
   try {
     expect(inside(root, REPO) || inside(REPO, root)).toBe(false); // nowhere near the real tickets.db
@@ -28,20 +27,26 @@ test('the bundle walks up to the nearest web/admin.html', () => {
     const dist = join(root, 'shop-web', 'apps', 'api', 'dist');
     mkdirSync(dist, { recursive: true });
     copyFileSync(MAIN, join(dist, 'main.js'));
+    // the @shop/api package it belongs to, with its openapi.yaml (the first test's lookup)
+    for (const f of ['package.json', 'openapi.yaml']) copyFileSync(join(REPO, 'shop-web', 'apps', 'api', f), join(dist, '..', f));
     // the copy's packages, from where the real bundle finds them (the api's own, then the workspace's)
     const modules = [join(REPO, 'shop-web', 'apps', 'api', 'node_modules'), join(REPO, 'shop-web', 'node_modules')];
-    const env: NodeJS.ProcessEnv = { ...process.env, NODE_PATH: modules.join(delimiter) };
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_PATH: modules.join(delimiter), SHOP_PORT: '0' };
     delete env['SHOP_ROOT'];
-    env['MYOPIC_SHOP'] = SHOPS.walkUp; // its own shop in the run's database: the main shop's accounts stay as they are
-    const pass = 'made-up-pass-9';
-    const r = spawnSync(process.execPath, [join(dist, 'main.js'), 'admin', 'Walk Test'], {
-      cwd: dist,
-      env,
-      input: `${pass}\n${pass}\n`,
-      encoding: 'utf8',
-    });
-    expect(r.stderr).not.toMatch(/web\/admin\.html not found|Cannot find module/);
-    expect([r.status, r.stdout]).toEqual([0, expect.stringContaining('Admin Walk Test is ready')]); // found a root
+    // serving needs the shop folder: it starts only if it found one
+    const child = spawn(process.execPath, [join(dist, 'main.js')], { cwd: dist, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    child.stdout.on('data', (c: Buffer) => (output += c.toString()));
+    child.stderr.on('data', (c: Buffer) => (output += c.toString()));
+    const exited = new Promise<void>((ok) => child.once('exit', () => ok()));
+    try {
+      await expect.poll(() => output, { timeout: 15_000 }).toMatch(/Serving on|not found|Cannot find module/);
+      expect(output).not.toMatch(/web\/admin\.html not found|Cannot find module/);
+      expect(output).toContain('Serving on 127.0.0.1:'); // found a root
+    } finally {
+      child.kill();
+      await exited;
+    }
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }

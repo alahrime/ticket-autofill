@@ -16,7 +16,7 @@ import { Memberships } from '../src/people/memberships';
 import { Passkeys } from '../src/people/passkeys';
 import { People } from '../src/people/people';
 import { startServer } from '../src/server';
-import { CAR, makeServer, PINS, send, type Reply, type TestServer } from './helpers';
+import { CAR, makeServer, send, signInAs, type Reply, type TestServer } from './helpers';
 import { tempDir } from './tmp';
 
 jest.setTimeout(180_000);
@@ -37,12 +37,11 @@ const operations = (): Array<[string, string, J]> =>
 const paramsOf = (op: J): J[] =>
   (op.parameters ?? []).map((p: J) => (p.$ref ? SPEC.components.parameters[String(p.$ref).replace('#/components/parameters/', '')] : p));
 
-/** What one shop holds, all made up. Names differ between the shops (sign-in lockouts are keyed by name alone). */
+/** What one shop holds, all made up. Names differ between the shops. */
 type ShopData = {
   car: Record<string, string>;
   admin: string;
   tech: string;
-  techPin: string;
   /** Its one old InvoMax bill (in legacy_invoices), a v1 typed final's number and its first own number. */
   oldBill: string;
   typed: string;
@@ -60,7 +59,6 @@ const A: ShopData = {
   car: { ...CAR, vin: '', notes: 'customer will call' },
   admin: 'Owner Test', // makeServer's admin of shop-1
   tech: 'Al Fixit',
-  techPin: PINS['Al Fixit'] as string,
   oldBill: '9000001',
   typed: '9000050',
   firstNo: '9100000',
@@ -89,7 +87,6 @@ const B: ShopData = {
   },
   admin: 'Quillon Bexley',
   tech: 'Zebulon Quarrel',
-  techPin: '975310',
   oldBill: '6600417',
   typed: '6600999',
   firstNo: '7300100',
@@ -157,10 +154,6 @@ const B_LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!-- snorkel
 let s: TestServer;
 let shopB: number;
 
-/** A signed-in cookie for `name` of `shopId`, made by accounts.login directly (the sign-in pages serve shop-1 only). */
-async function cookieFor(shopId: number, name: string, secret: string, role: 'admin' | 'mechanic'): Promise<string> {
-  return `sid=${await s.accounts.login(shopId, name, secret, role, '127.0.0.1')}`;
-}
 
 /** method path [body] with `cookie`; a JSON body always (DELETE too, with its length, as Node sends it only then). */
 function call(cookie: string, method: string, path: string, body?: unknown): Promise<Reply> {
@@ -267,16 +260,15 @@ describe('one shop never sees or changes another', () => {
     s = await makeServer(); // shop-1 is A, with its admin and two technicians
     shopB = await s.pgDb.shop('shop-b');
     await s.pg.withShop(shopB, async (q) => {
-      await s.accounts.add(q, B.admin, 'admin', 'made-up-pass-2');
-      await s.accounts.add(q, B.tech, 'mechanic', B.techPin);
       await s.deps.settings.setOwnerFields(q, B_SETTINGS, '2026-12-24T09:00:00');
       await s.deps.settings.setLogo(q, { type: 'image/svg+xml', bytes: B_LOGO }, '2026-12-24T09:00:00');
       await s.deps.catalog.replace(q, parseParts(B_CATALOG));
     });
+    bAdmin = await signInAs(s, 'shop-b', 'admin', B.admin);
+    await signInAs(s, 'shop-b', 'mechanic', B.tech); // B's technician, a member there
     await stockPeople(shopB);
-    aAdmin = await cookieFor(s.shopId, A.admin, 'made-up-pass-1', 'admin');
-    aTech = await cookieFor(s.shopId, A.tech, A.techPin, 'mechanic');
-    bAdmin = await cookieFor(shopB, B.admin, 'made-up-pass-2', 'admin');
+    aAdmin = await signInAs(s, 'shop-1', 'admin', A.admin);
+    aTech = await signInAs(s, 'shop-1', 'mechanic', A.tech);
     // B first and with more tickets: B's highest ticket ids are not A's, its lower ones are A's too
     b = await stock(shopB, B, bAdmin);
     b.tickets.push((await ok(bAdmin, 'post', '/api/tickets', { ...B.car, mechanic: B.tech })).id);
@@ -359,7 +351,9 @@ describe('one shop never sees or changes another', () => {
     };
 
     const before = await snapshotB();
-    for (const table of ['memberships', 'invites', 'passkeys', 'audit_log']) expect([table, before[table]?.length]).toEqual([table, 1]);
+    // B's admin and technician, and stockPeople's member; its invite, passkey and audit entry
+    for (const [table, n] of [['memberships', 3], ['invites', 1], ['passkeys', 1], ['audit_log', 1]] as const)
+      expect([table, before[table]?.length]).toEqual([table, n]);
     const exercised = new Set<string>();
     const problems: string[] = [];
     let answered = 0;
@@ -455,26 +449,20 @@ test('the server refuses to start when a migration is missing', async () => {
   }
 });
 
-test('a fresh database with no shops: sign-in pages answer and say setup is needed, nothing crashes', async () => {
+test('a fresh database with no shops: the sign-in screen answers, nothing crashes', async () => {
   const { dir, done } = tempDir();
   const t = await freshDb(); // no shops at all
   try {
     const config = loadConfig({ SHOP_ROOT: join(__dirname, '..', '..', '..', '..'), SHOP_PORT: '0', DATABASE_URL: t.url });
-    const server = await startServer({ ...config, setup: join(dir, 'setup_code.txt'), log: join(dir, 'shop.log') });
+    const server = await startServer({ ...config, log: join(dir, 'shop.log') });
     try {
       const base = `http://127.0.0.1:${server.port}`;
-      const NOT_SET_UP = 'This shop isn&#x27;t set up yet.'; // as the page escapes it
-      expect((await send(base, 'GET', '/')).status).toBe(200);
-      for (const page of ['/admin', '/tech']) {
+      const NOT_SET_UP = 'Sign-in isn&#x27;t set up yet.'; // as the page escapes it
+      for (const page of ['/', '/admin']) {
         const r = await send(base, 'GET', page);
         expect([page, r.status, r.text.includes(NOT_SET_UP)]).toEqual([page, 200, true]);
       }
-      for (const page of ['/login/admin', '/login/tech']) {
-        const form = Buffer.from(new URLSearchParams({ name: 'Nobody Yet', secret: 'whatever-1' }).toString());
-        const r = await send(base, 'POST', page, form, { 'Content-Type': 'application/x-www-form-urlencoded' });
-        expect([page, r.status, r.text.includes(NOT_SET_UP)]).toEqual([page, 401, true]);
-      }
-      expect((await send(base, 'GET', '/setup')).status).toBe(404);
+      expect((await send(base, 'GET', '/tech')).status).toBe(404); // technicians don't sign in yet
       expect((await send(base, 'GET', '/api/me')).status).toBe(401);
       expect((await send(base, 'GET', '/admin')).status).toBe(200); // still serving
     } finally {

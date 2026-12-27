@@ -65,7 +65,6 @@ import type {
   Move,
   NewTicket,
   NewTicketFields,
-  NewUser,
   NotAllowedResponse,
   NotFoundResponse,
   OwnBill,
@@ -81,8 +80,6 @@ import type {
   Ticket,
   TicketOwnBill,
   UploadCatalog200,
-  User,
-  UserChange,
   Vehicles,
   Versioned
 } from './model';
@@ -2324,7 +2321,7 @@ export const getListMechanicsUrl = () => {
 }
 
 /**
- * @summary Active mechanics' names (admin)
+ * @summary The technicians the desk can pick (admin)
  */
 export const listMechanics = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listMechanicsResponse> => {
 
@@ -2395,7 +2392,7 @@ export function useListMechanics<TData = Awaited<ReturnType<typeof listMechanics
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Active mechanics' names (admin)
+ * @summary The technicians the desk can pick (admin)
  */
 
 export function useListMechanics<TData = Awaited<ReturnType<typeof listMechanics>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
@@ -2449,7 +2446,7 @@ export const getListUsersUrl = () => {
 }
 
 /**
- * @summary Every account (admin)
+ * @summary The shop's members (admin)
  */
 export const listUsers = async ( options?: Parameters<typeof shopFetch>[1]): Promise<listUsersResponse> => {
 
@@ -2520,7 +2517,7 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Every account (admin)
+ * @summary The shop's members (admin)
  */
 
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<SignInResponse | NotAllowedResponse>>(
@@ -2540,249 +2537,6 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
 
 
 
-
-export type addUserResponse200 = {
-  data: User
-  status: 200
-}
-
-export type addUserResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type addUserResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type addUserResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type addUserResponseSuccess = (addUserResponse200) & {
-  headers: Headers;
-};
-export type addUserResponseError = (addUserResponse400 | addUserResponse401 | addUserResponse403) & {
-  headers: Headers;
-};
-
-export type addUserResponse = (addUserResponseSuccess | addUserResponseError)
-
-export const getAddUserUrl = () => {
-
-
-
-
-  return `/api/users`
-}
-
-/**
- * @summary A new account (admin)
- */
-export const addUser = async (newUser: NewUser, options?: Parameters<typeof shopFetch>[1]): Promise<addUserResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<addUserResponse>(getAddUserUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(newUser)
-  }
-);}
-
-
-
-
-
-export const getAddUserMutationKey = () => ['addUser'] as const;
-
-export const getAddUserMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext> => {
-
-const mutationKey = getAddUserMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addUser>>, AddUserMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  addUser(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AddUserMutationResult = NonNullable<Awaited<ReturnType<typeof addUser>>>
-    export type AddUserMutationBody = BodyType<NewUser>
-    export type AddUserMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>
-    export type AddUserMutationVariables = {data: BodyType<NewUser>}
-
-    /**
- * @summary A new account (admin)
- */
-export const useAddUser = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addUser>>, TError,AddUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof addUser>>,
-        TError,
-        AddUserMutationVariables,
-        TContext
-      > => {
-      return useMutation(getAddUserMutationOptions(options), queryClient);
-    }
-
-export type changeUserResponse200 = {
-  data: User
-  status: 200
-}
-
-export type changeUserResponse400 = {
-  data: BadRequestResponse
-  status: 400
-}
-
-export type changeUserResponse401 = {
-  data: SignInResponse
-  status: 401
-}
-
-export type changeUserResponse403 = {
-  data: NotAllowedResponse
-  status: 403
-}
-
-export type changeUserResponse404 = {
-  data: NotFoundResponse
-  status: 404
-}
-
-export type changeUserResponseSuccess = (changeUserResponse200) & {
-  headers: Headers;
-};
-export type changeUserResponseError = (changeUserResponse400 | changeUserResponse401 | changeUserResponse403 | changeUserResponse404) & {
-  headers: Headers;
-};
-
-export type changeUserResponse = (changeUserResponseSuccess | changeUserResponseError)
-
-export const getChangeUserUrl = (id: number,) => {
-
-
-
-
-  return `/api/users/${id}`
-}
-
-/**
- * All or nothing: everything is checked before anything is written. A new secret or turning an account
- * off signs it out everywhere; the last active admin stays on. Changing your own password signs this
- * device back in (a new Set-Cookie).
- * @summary Reset a PIN / password, or turn an account on or off (admin)
- */
-export const changeUser = async (id: number,
-    userChange: UserChange, options?: Parameters<typeof shopFetch>[1]): Promise<changeUserResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return shopFetch<changeUserResponse>(getChangeUserUrl(id),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(userChange)
-  }
-);}
-
-
-
-
-
-export const getChangeUserMutationKey = () => ['changeUser'] as const;
-
-export const getChangeUserMutationOptions = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext> => {
-
-const mutationKey = getChangeUserMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeUser>>, ChangeUserMutationVariables> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  changeUser(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ChangeUserMutationResult = NonNullable<Awaited<ReturnType<typeof changeUser>>>
-    export type ChangeUserMutationBody = BodyType<UserChange>
-    export type ChangeUserMutationError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>
-    export type ChangeUserMutationVariables = {id: number;data: BodyType<UserChange>}
-
-    /**
- * @summary Reset a PIN / password, or turn an account on or off (admin)
- */
-export const useChangeUser = <TError = ErrorType<BadRequestResponse | SignInResponse | NotAllowedResponse | NotFoundResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeUser>>, TError,ChangeUserMutationVariables, TContext>, request?: SecondParameter<typeof shopFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof changeUser>>,
-        TError,
-        ChangeUserMutationVariables,
-        TContext
-      > => {
-      return useMutation(getChangeUserMutationOptions(options), queryClient);
-    }
 
 export type listInvoicesResponse200 = {
   data: ListInvoices200

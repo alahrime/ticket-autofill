@@ -15,6 +15,12 @@ const COLUMNS = 'id, email_norm AS email, role, invited_by AS "invitedBy", creat
 export type Invite = { id: number; email: string; role: Role; invitedBy: number | null; created: string; expires: string };
 export type Accepted = { shopId: number; membershipId: number };
 
+/** The role an invite may give, while technicians' sign-in is on or off (BadInput while off). */
+export function checkInviteRole(role: Role, techSignIn: boolean): Role {
+  if (role === 'mechanic' && !techSignIn) throw new BadInput("Technicians don't sign in yet.");
+  return role;
+}
+
 /** How an address is stored and compared. */
 export const normalEmail = (email: string): string => email.trim().toLowerCase();
 

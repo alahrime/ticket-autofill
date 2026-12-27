@@ -1,7 +1,7 @@
 // GET /api/reports/tax: which bills count, once each, what was taxed, and which may be one job billed twice; and
 // the customer's address on a ticket and its bill (desk only, optional). Every name and number is made up.
 import { seedLegacy } from '@shop/pg-testing';
-import { makeServer, type TestServer } from './helpers';
+import { makeServer, signInAs, type TestServer } from './helpers';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
@@ -165,8 +165,7 @@ describe('the tax report across shops and dates', () => {
     await oldBill(shopB, '6600001', '2026-11-11', 'TST-0001', 'QUENTIN', 'XYLOPHONE');
     const bOurs = await ownBill(shopB, '7300100', '2026-11-12', { ...B_CAR, plate: 'xks-4827' });
     const bTyped = await typedFinal(shopB, '9000001', '2026-11-13', B_CAR);
-    await s.pg.withShop(shopB, (q) => s.accounts.add(q, 'Quillon Bexley', 'admin', 'made-up-pass-b'));
-    const b = `sid=${await s.accounts.login(shopB, 'Quillon Bexley', 'made-up-pass-b', 'admin', '127.0.0.1')}`;
+    const b = await signInAs(s, 'shop-b', 'admin', 'Quillon Bexley');
     const of = async (cookie: string): Promise<J[]> => {
       const r: J = await s.call('/api/reports/tax?from=2026-11-01&to=2026-11-30', undefined, cookie);
       expect([r.status, r.body.error]).toEqual([200, undefined]);

@@ -6,6 +6,8 @@ import { runMigrateCommand } from '../src/cli';
 import { Db } from '../src/pg/db';
 import { migrate, pending } from '../src/pg/migrate';
 import { MIGRATIONS } from '../src/pg/migrations';
+import { Memberships } from '../src/people/memberships';
+import { People } from '../src/people/people';
 
 jest.setTimeout(30_000);
 
@@ -75,7 +77,8 @@ test('a failed statement caught inside withShop or platform still fails the call
 
   // platform: a session row (made in its shop: sessions takes no writes without one) deleted, then a failed statement
   const token = `tok-${shop}`;
-  const session = `INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ($1, $2, 1, 'admin', 0, 0)`;
+  const session = `INSERT INTO sessions (token_hash, shop_id, user_id, person_id, role, expires, created, last_seen)
+    VALUES ($1, $2, 1, 1, 'admin', 0, 0, 0)`;
   await t.db.withShop(shop, (q) => q.run(session, [token, shop]));
   await expect(
     t.db.platform(async (q) => {
@@ -122,7 +125,7 @@ test('pending: what schema_migrations lacks, read as the app role; all of them w
 test('the migrate command: applies what is missing as the owner, then has nothing to do; no DATABASE_OWNER_URL: exit 1', async () => {
   const d = await freshDb();
   const out: string[] = [];
-  const io = { out: (x: string) => void out.push(x), prompt: () => Promise.reject(new Error('no prompts')) };
+  const io = { out: (x: string) => void out.push(x) };
   try {
     expect(await runMigrateCommand(io, '')).toBe(1);
     expect(out.pop()).toBe('Set DATABASE_OWNER_URL to the Postgres database (as its owner) to migrate it.');
@@ -198,34 +201,41 @@ test('006 adds the catalog position to a table that already has rows (they read 
   }
 });
 
-test('007 adds the sign-in tables to a database that already has rows', async () => {
+test('007 and 008 on a database that already has rows: sign-in tables in, users and every old session out', async () => {
   const d = await freshDb();
   try {
     const shop = await d.shop();
-    // the database as 006 left it, with a user, their session and the shop's counter in it
+    // the database as 006 left it (users as 001 made it), with a user, their session and the shop's counter in it
     await asOwner(
       d.ownerUrl,
       `DROP TABLE audit_log, signins, rate_limits, passkeys, invites, memberships, people;
        ALTER TABLE sessions DROP COLUMN person_id, DROP COLUMN confirmed_at, DROP COLUMN last_seen,
          DROP COLUMN challenge, DROP COLUMN challenge_at;
        REVOKE UPDATE ON sessions FROM myopic_app;
-       DELETE FROM schema_migrations WHERE name = '007_sign_in'`,
+       CREATE TABLE users (shop_id int NOT NULL REFERENCES shops, id integer NOT NULL, name text NOT NULL,
+         role text NOT NULL, hash text NOT NULL, active integer NOT NULL DEFAULT 1, created text NOT NULL,
+         PRIMARY KEY (shop_id, id));
+       ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+       ALTER TABLE users FORCE ROW LEVEL SECURITY;
+       CREATE POLICY users_shop ON users FOR ALL
+         USING (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int)
+         WITH CHECK (shop_id = NULLIF(current_setting('app.shop_id', true), '')::int);
+       GRANT SELECT, INSERT, UPDATE, DELETE ON users TO myopic_app;
+       DELETE FROM schema_migrations WHERE name IN ('007_sign_in', '008_passwords_gone')`,
     );
     await d.db.withShop(shop, async (q) => {
       await q.run('INSERT INTO shop_counters (shop_id, next_user) VALUES ($1, 5)', [shop]);
       await q.run("INSERT INTO users (shop_id, id, name, role, hash, created) VALUES ($1, 4, 'Al Fixit', 'admin', 'x', '')", [shop]);
       await q.run("INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('old', $1, 4, 'admin', 4e9, 0)", [shop]);
     });
-    expect(await migrate(d.ownerUrl)).toEqual(['007_sign_in']);
-    await d.db.withShop(shop, async (q) => {
-      expect(await q.rows('SELECT token_hash, user_id, person_id, confirmed_at, last_seen, challenge, challenge_at FROM sessions')).toEqual([
-        { token_hash: 'old', user_id: 4, person_id: null, confirmed_at: null, last_seen: null, challenge: null, challenge_at: null },
-      ]);
-      expect(await q.run('UPDATE sessions SET last_seen = 1, challenge = $1, challenge_at = 2', ['made-up'])).toBe(1);
-      expect(await q.rows('SELECT id, name FROM users')).toEqual([{ id: 4, name: 'Al Fixit' }]);
-      expect(await q.rows('SELECT next_user FROM shop_counters')).toEqual([{ next_user: 5 }]);
-      expect(await q.rows('SELECT id FROM memberships')).toEqual([]);
-    });
+    expect(await migrate(d.ownerUrl)).toEqual(['007_sign_in', '008_passwords_gone']);
+    expect(await d.db.withShop(shop, (q) => q.rows('SELECT token_hash FROM sessions'))).toEqual([]); // everyone signs in again
+    await expect(d.db.withShop(shop, (q) => q.rows('SELECT 1 FROM users'))).rejects.toThrow(/does not exist/);
+    // a session always has its person and its last use now; the shop's next member takes the old counter's number
+    const session = "INSERT INTO sessions (token_hash, shop_id, user_id, role, expires, created) VALUES ('new', $1, 5, 'admin', 4e9, 0)";
+    await expect(d.db.withShop(shop, (q) => q.run(session, [shop]))).rejects.toThrow(/person_id/);
+    const person = await d.db.platform((q) => new People().upsertBySub(q, { sub: 'made-up-sub', email: 'al@example.test', name: 'Al Fixit' }));
+    expect((await d.db.withShop(shop, (q) => new Memberships().create(q, person.id, 'admin'))).id).toBe(5);
   } finally {
     await d.drop();
   }

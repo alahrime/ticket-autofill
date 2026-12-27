@@ -1,26 +1,31 @@
 // A real server on a free port over a temp SHOP_ROOT and a fresh Postgres database with the shop-1 shop, and a
-// client like tests/test_shop.py's call().
+// client like tests/test_shop.py's call(). People are signed in through the stores (signInAs); signin.spec runs the
+// whole Google flow against the fake issuer.
 import { copyFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Ticket } from '@shop/domain';
 import { type Db, type Q } from '@shop/pg';
+import type { FakeGoogle } from '@shop/oidc-testing';
 import { freshDb, type SeedInvoice, seedLegacy, type TestDb } from '@shop/pg-testing';
-import { Accounts } from '../src/accounts';
+import type { Role } from '../src/accounts';
 import { parseParts } from '../src/catalog/csv';
 import { createApp } from '../src/app';
 import { type Config, loadConfig } from '../src/config';
 import type { History } from '../src/history/bills';
 import type { LinkStore } from '../src/history/links';
 import type { Deps } from '../src/http/deps';
-import { listen, openHistory } from '../src/server';
+import { sessionName } from '../src/http/security';
+import { listen, openHistory, openSignIn } from '../src/server';
 import { type SaveOpts, TicketStore } from '../src/store';
 import { REPO_ROOT, tempDir } from './tmp';
 
 export const ADMIN = 'Owner Test';
-export const PASSWORD = 'made-up-pass-1';
-export const PINS: Record<string, string> = { 'Al Fixit': '246810', 'Bo Wrench': '135790' };
+/** shop-1's two technician members. */
+export const TECHS = ['Al Fixit', 'Bo Wrench'] as const;
+/** A made-up Google client for the fake issuer. */
+export const CLIENT = { id: 'made-up-client-id', secret: 'made-up-client-secret' };
 export const CAR = {
   first: 'Jane',
   last: 'Testcase',
@@ -69,12 +74,8 @@ export function send(
   });
 }
 
-/** The sid cookie a reply set, as a Cookie header value. */
-export function sid(r: Reply): string {
-  const c = r.headers['set-cookie']?.[0];
-  if (!c) throw new Error(`no Set-Cookie (status ${r.status})`);
-  return c.split(';')[0] as string;
-}
+/** A signed-in session's Cookie header value. */
+export type Agent = string;
 
 export type TestServer = {
   base: string;
@@ -82,7 +83,7 @@ export type TestServer = {
   /** The test's Postgres database (pools as the app role and the owner); dropped on close. */
   pgDb: TestDb;
   pg: Db;
-  /** The shop-1 shop every sign-in page serves. */
+  /** The shop-1 shop the default people are members of. */
   shopId: number;
   /** fn in one transaction for shop-1. */
   inShop<T>(fn: (q: Q) => Promise<T>): Promise<T>;
@@ -90,18 +91,19 @@ export type TestServer = {
   store: TicketStore;
   /** shop-1's tickets through `store`, each call in its own transaction. */
   tickets: ShopTickets;
-  accounts: Accounts;
   server: Server;
   /** The links, Bill history (shop-1's old bills are its legacy_* rows) and the rest of the routes' parts. */
   links: LinkStore;
   history: History;
   deps: Deps;
+  /** shop-1's members by name -> membership id. */
   ids: Record<string, number>;
   /** GET without data; POST with it. Objects go as JSON to /api/ paths, as a form elsewhere. */
   call(path: string, data?: unknown, cookie?: string, headers?: Record<string, string>): Promise<Reply>;
-  signIn(role: 'admin' | 'mechanic', name: string, secret: string): Promise<string>;
-  admin(password?: string): Promise<string>;
-  tech(name: string): Promise<string>;
+  /** A new session for shop-1's admin (ADMIN). */
+  admin(): Promise<Agent>;
+  /** A new session for one of shop-1's technicians. */
+  tech(name: string): Promise<Agent>;
   log(): string;
   close(): Promise<void>;
 };
@@ -145,40 +147,81 @@ export function shopTickets(db: Db, shopId: number, store: TicketStore): ShopTic
   };
 }
 
+/** A made-up person's Google sub and email, from their name. */
+const madeUp = (label: string): { sub: string; email: string } => {
+  const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return { sub: `made-up-sub-${key}`, email: `${key}@example.test` };
+};
+
+/** The made-up person `label` as an active `role` member of `shopId` (made, or turned back on) -> the membership id. */
+async function member(deps: Deps, shopId: number, role: Role, label: string): Promise<{ id: number; personId: number }> {
+  const person = await deps.pg.platform((q) => deps.people.upsertBySub(q, { ...madeUp(label), name: label }));
+  const id = await deps.pg.withShop(shopId, async (q) => {
+    const had = await q.one<{ id: number }>('SELECT id FROM memberships WHERE person_id = $1', [person.id]);
+    if (!had) return (await deps.memberships.create(q, person.id, role)).id;
+    await q.run('UPDATE memberships SET role = $2, active = true WHERE id = $1', [had.id, role]);
+    return had.id;
+  });
+  return { id, personId: person.id };
+}
+
+/**
+ * Signs `label` (a made-up person, made on first use with their Google sub and email from the name) in to shop
+ * `shopSlug` as `role` through the stores: a person, an active membership and a session -> its cookie.
+ */
+export async function signInAs(s: Pick<TestServer, 'deps'>, shopSlug: string, role: Role, label: string): Promise<Agent> {
+  const { deps } = s;
+  const shop = await deps.pg.platform((q) => q.one<{ id: number }>('SELECT id FROM shops WHERE slug = $1', [shopSlug]));
+  if (!shop) throw new Error(`no shop ${shopSlug}`);
+  const m = await member(deps, shop.id, role, label);
+  const token = await deps.pg.withShop(shop.id, (q) => deps.sessions.create(q, { id: m.id, role }, { id: m.personId }));
+  return `${sessionName(deps.config.appOrigin)}=${token}`;
+}
+
+export type ServerOpts = {
+  /** Make shop-1's admin (default true). */
+  admin?: boolean;
+  stallMs?: number;
+  legacy?: SeedInvoice[];
+  /** Sign-in through this fake Google (none: Google's values unset, "Sign-in isn't set up yet."). */
+  google?: FakeGoogle;
+  /** MYOPIC_TECH_SIGNIN: on here unless false, so the technician flows stay tested. */
+  techSignIn?: boolean;
+  /** APP_ORIGIN (default http://app.example.test). */
+  appOrigin?: string;
+  /** The sign-in clock, in seconds. */
+  now?: () => number;
+};
+
 /**
  * Temp SHOP_ROOT holding a copy of web/ and vehicles.json, a fresh DB with the repo's parts.csv as shop-1's catalog,
- * and the admin and two mechanics.
+ * and shop-1's admin and two technicians as members (made-up people).
  * `legacy`: old bills seeded into shop-1's legacy_invoices before the server starts (none: the shop has no old bills
  * until seedLegacy adds some).
  */
-export async function makeServer(opts: { admin?: boolean; stallMs?: number; legacy?: SeedInvoice[] } = {}): Promise<TestServer> {
+export async function makeServer(opts: ServerOpts = {}): Promise<TestServer> {
   const { dir, done } = tempDir();
   cpSync(join(REPO_ROOT, 'web'), join(dir, 'web'), { recursive: true });
   copyFileSync(join(REPO_ROOT, 'vehicles.json'), join(dir, 'vehicles.json'));
   const pgDb = await freshDb();
   const shopId = await pgDb.shop('shop-1');
   const inShop = <T>(fn: (q: Q) => Promise<T>): Promise<T> => pgDb.db.withShop(shopId, fn);
-  const config = loadConfig({ SHOP_ROOT: dir, SHOP_PORT: '0', DATABASE_URL: pgDb.url });
+  const config = loadConfig({
+    SHOP_ROOT: dir,
+    SHOP_PORT: '0',
+    DATABASE_URL: pgDb.url,
+    APP_ORIGIN: opts.appOrigin ?? 'http://app.example.test',
+    MYOPIC_TECH_SIGNIN: opts.techSignIn === false ? 'off' : 'on',
+    ...(opts.google ? { OIDC_ISSUER: opts.google.issuer, GOOGLE_CLIENT_ID: CLIENT.id, GOOGLE_CLIENT_SECRET: CLIENT.secret } : {}),
+  });
   if (opts.legacy) await seedLegacy(pgDb.db, shopId, opts.legacy);
   const store = new TicketStore();
-  const accounts = new Accounts(pgDb.db, { iterations: 1000 }); // fast hashes
-  const ids: Record<string, number> = {};
-  if (opts.admin !== false) ids[ADMIN] = (await inShop((q) => accounts.add(q, ADMIN, 'admin', PASSWORD))).id;
-  for (const [name, pin] of Object.entries(PINS)) ids[name] = (await inShop((q) => accounts.add(q, name, 'mechanic', pin))).id;
   const parts = openHistory(store);
   await inShop((q) => parts.catalog.replace(q, parseParts(readFileSync(join(REPO_ROOT, 'parts.csv'), 'utf8'))));
-  const deps: Deps = {
-    pg: pgDb.db,
-    store,
-    accounts,
-    config,
-    links: parts.links,
-    history: parts.history,
-    jobs: parts.jobs,
-    ownBills: parts.ownBills,
-    settings: parts.settings,
-    catalog: parts.catalog,
-  };
+  const deps: Deps = { pg: pgDb.db, store, config, ...parts, ...openSignIn(pgDb.db, config, opts.now) };
+  const ids: Record<string, number> = {};
+  if (opts.admin !== false) ids[ADMIN] = (await member(deps, shopId, 'admin', ADMIN)).id;
+  for (const name of TECHS) ids[name] = (await member(deps, shopId, 'mechanic', name)).id;
   const server = await listen(createApp(deps), config, { stallMs: opts.stallMs });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -195,12 +238,6 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     }
     return send(base, data === undefined ? 'GET' : 'POST', path, body, { ...h, ...headers });
   };
-  const signIn: TestServer['signIn'] = async (role, name, secret) => {
-    const r = await call(role === 'admin' ? '/login/admin' : '/login/tech', { name, secret });
-    const home = role === 'admin' ? '/admin' : '/tech';
-    if (r.status !== 303 || r.headers.location !== home) throw new Error(`sign-in failed: ${r.status}`);
-    return sid(r);
-  };
   return {
     base,
     config,
@@ -210,16 +247,14 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
     inShop,
     store,
     tickets: shopTickets(pgDb.db, shopId, store),
-    accounts,
     server,
     links: parts.links,
     history: parts.history,
     deps,
     ids,
     call,
-    signIn,
-    admin: (password = PASSWORD) => signIn('admin', ADMIN, password),
-    tech: (name) => signIn('mechanic', name, PINS[name] as string),
+    admin: () => signInAs({ deps }, 'shop-1', 'admin', ADMIN),
+    tech: (name) => signInAs({ deps }, 'shop-1', 'mechanic', name),
     log: () => (existsSync(config.log) ? readFileSync(config.log, 'utf8') : ''),
     close: async () => {
       server.closeAllConnections();
@@ -228,10 +263,4 @@ export async function makeServer(opts: { admin?: boolean; stallMs?: number; lega
       done();
     },
   };
-}
-
-/** The sign-in / setup page's error line. */
-export function errLine(r: Reply): [number, string] {
-  const m = /class="err">(.*?)</.exec(r.text);
-  return [r.status, m ? (m[1] as string) : ''];
 }

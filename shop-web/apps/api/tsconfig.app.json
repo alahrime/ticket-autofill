@@ -20,6 +20,9 @@
   ],
   "references": [
     {
+      "path": "../../libs/oidc-testing/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/pg-testing/tsconfig.lib.json"
     },
     {

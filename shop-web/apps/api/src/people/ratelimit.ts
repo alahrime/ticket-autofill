@@ -11,6 +11,11 @@ export class RateLimit {
 
   /** Counts one more for `key` in the current window of `windowSec`; false once there are more than `limit`. */
   async hit(q: Q, key: string, limit: number, windowSec: number): Promise<boolean> {
+    return (await this.count(q, key, windowSec)) <= limit;
+  }
+
+  /** Counts one more for `key` in the current window of `windowSec` -> how many there are now. */
+  async count(q: Q, key: string, windowSec: number): Promise<number> {
     const t = this.now();
     if (t - this.pruned >= 60) {
       this.pruned = t; // once a minute is plenty
@@ -21,6 +26,6 @@ export class RateLimit {
        ON CONFLICT (key, bucket) DO UPDATE SET count = rate_limits.count + 1 RETURNING count`,
       [key, String(Math.floor(t / windowSec) * windowSec)],
     )) as { count: number };
-    return r.count <= limit;
+    return r.count;
   }
 }

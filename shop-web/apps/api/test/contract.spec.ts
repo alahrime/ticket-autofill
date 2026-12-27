@@ -276,13 +276,8 @@ describe('the OpenAPI contract', () => {
     delete noPhone['phone'];
     const [code, r] = await reply('/api/tickets', noPhone);
     expect([code, r.errors]).toEqual([400, { phone: 'phone is required' }]);
-    // NewUser: name / role / secret are the account rules'
-    const [ucode, u] = await reply('/api/users', {});
-    expect(ucode).toBe(400);
-    expect(Object.keys(u.errors).sort()).toEqual(['name', 'role']);
-    // Edit with only the version, UserChange with nothing: nothing to change, not refused
+    // Edit with only the version: nothing to change, not refused
     expect((await reply(`/api/tickets/${t.id}`, { version: 1 }))[0]).toBe(200);
-    expect((await reply(`/api/users/${s.ids['Al Fixit']}`, {}))[0]).toBe(200);
   });
 
   it('a request the spec refuses is 400 {error}, after the sign-in and role gates', async () => {
@@ -292,9 +287,9 @@ describe('the OpenAPI contract', () => {
     expect((await s.call(url, { version: '<b>x</b>', notes: 'x' })).status).toBe(401); // signed out: 401 first
     const r = await s.call(url, { version: '<b>x</b>', notes: 'x' }, a);
     expect([r.status, r.body]).toEqual([400, { error: 'version must be a whole number' }]); // the input isn't echoed
-    expect((await s.call('/api/users', { name: 7 }, await s.tech('Al Fixit'))).status).toBe(403); // role before body
-    const bad = await s.call('/api/users', { name: 7, role: 'mechanic', secret: '11223344' }, a);
+    expect((await s.call('/api/own-bills/first-number', { number: 7 }, await s.tech('Al Fixit'))).status).toBe(403); // role before body
+    const bad = await s.call('/api/tickets', { ...CAR, phone: 7 }, a);
     expect(bad.status).toBe(400);
-    expect(bad.body).toHaveProperty('errors.name'); // the domain's field errors keep their shape
+    expect(bad.body).toHaveProperty('errors.phone'); // the domain's field errors keep their shape
   });
 });
